@@ -1,0 +1,114 @@
+import * as THREE from 'three';
+import { noiseGLSL } from '../shaders/noise.glsl';
+
+// Uniforms shared by every procedural material, so the world can change as the player relights it.
+export const worldUniforms = {
+  uSeedOffset: { value: new THREE.Vector3() },
+  uTime: { value: 0 },
+  uWetness: { value: 0.6 },
+  uSoot: { value: 0.85 },
+  uGlow: { value: 1.0 },
+  uEmberColor: { value: new THREE.Color(1.0, 0.28, 0.04).multiplyScalar(6) },
+};
+
+export type SurfaceKind = 'bark' | 'ash' | 'rock';
+
+// Each surface writes height (for bump), albedo, roughness multiplier and emission from world position P and normal N.
+const SURFACES: Record<SurfaceKind, string> = {
+  ash: /* glsl */ `
+    float big = fbm(P * 0.18, 4);
+    float mid = triFbm(P * 1.4, N, 4);
+    float fine = snoise(P * 11.0);
+    float chunks = smoothstep(0.55, 0.75, snoise(P * 4.0 + 5.0));
+    lH = big * 0.5 + mid * 0.35 + fine * 0.06 + chunks * 0.25;
+    float up = smoothstep(0.35, 0.9, N.y);
+    float cover = smoothstep(0.1, 0.55, mid + big * 0.6) * up;
+    vec3 charcoal = vec3(0.03, 0.028, 0.026);
+    vec3 ashC = vec3(0.2, 0.195, 0.19) * (0.8 + 0.2 * fine);
+    lAlbedo = mix(charcoal * (0.7 + 0.6 * mid), ashC, cover * (1.0 - chunks));
+    float wet = uWetness * smoothstep(-0.1, -0.45, big) * (1.0 - cover);
+    lAlbedo *= 1.0 - 0.55 * wet;
+    lRough = mix(0.97, 0.22, wet);
+    float e = smoothstep(0.9, 0.97, snoise(P * 1.7 + 13.0) * 0.5 + 0.5) * (1.0 - cover) * smoothstep(0.2, 0.6, fine * 0.5 + 0.5);
+    lEmit = uEmberColor * e * uGlow * 0.35;
+  `,
+  bark: /* glsl */ `
+    float n = fbm(P * vec3(5.0, 0.7, 5.0), 4);
+    float c = 1.0 - abs(snoise(P * vec3(3.2, 0.45, 3.2)));
+    float c2 = 1.0 - abs(snoise(P * vec3(1.3, 4.0, 1.3) + 7.0));
+    float cracks = max(pow(c, 10.0), pow(c2, 14.0) * smoothstep(0.0, 0.5, n + 0.3));
+    lH = n * 0.45 - cracks * 0.7 + triFbm(P * 9.0, N, 2) * 0.08;
+    vec3 charred = vec3(0.022, 0.019, 0.017);
+    vec3 grey = vec3(0.17, 0.16, 0.15);
+    lAlbedo = mix(grey * (0.6 + 0.4 * n), charred, clamp(uSoot + 0.35 * n, 0.0, 1.0));
+    lAlbedo *= 1.0 - 0.6 * cracks;
+    lRough = 0.9 - 0.35 * smoothstep(0.2, 0.7, n);
+    float low = smoothstep(2.2, -0.5, vLWorld.y);
+    float patchy = smoothstep(0.4, 0.75, fbm(P * 0.35 + 3.0, 2));
+    lEmit = uEmberColor * cracks * low * patchy * uGlow * (0.6 + 0.4 * snoise(P * 2.0));
+  `,
+  rock: /* glsl */ `
+    float n = fbm(P * 0.55, 5);
+    float d = triFbm(P * 3.2, N, 3);
+    lH = n * 0.7 + d * 0.3;
+    vec3 base = mix(vec3(0.045, 0.045, 0.05), vec3(0.13, 0.125, 0.12), smoothstep(-0.45, 0.6, n));
+    float dust = smoothstep(0.55, 0.95, N.y) * smoothstep(-0.1, 0.4, d);
+    base = mix(base, vec3(0.27, 0.26, 0.25), dust);
+    float wet = uWetness * smoothstep(-0.15, 0.45, d + (1.0 - abs(N.y)) * 0.35) * (1.0 - dust);
+    lAlbedo = base * (1.0 - 0.5 * wet);
+    lRough = mix(0.85, 0.1, wet);
+  `,
+};
+
+const HEADER = /* glsl */ `
+${noiseGLSL}
+uniform vec3 uSeedOffset;
+uniform float uTime, uWetness, uSoot, uGlow, uBump;
+uniform vec3 uEmberColor;
+varying vec3 vLWorld;
+varying vec3 vLNormal;
+// Triplanar FBM: three axis-aligned slices of the 3D noise blended by the normal.
+float triFbm(vec3 p, vec3 n, int oct) {
+  vec3 w = pow(abs(n), vec3(4.0)); w /= (w.x + w.y + w.z);
+  return w.x * fbm(vec3(p.yz, 17.3), oct) + w.y * fbm(vec3(p.zx, 41.7), oct) + w.z * fbm(vec3(p.xy, 73.1), oct);
+}
+`;
+
+export function proceduralMaterial(kind: SurfaceKind, bump = 0.02, params: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, ...params });
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, worldUniforms, { uBump: { value: bump } });
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vLWorld;\nvarying vec3 vLNormal;`)
+      .replace('#include <project_vertex>', /* glsl */ `#include <project_vertex>
+        vec4 lw = vec4(transformed, 1.0);
+        vec3 ln = objectNormal;
+        #ifdef USE_INSTANCING
+          lw = instanceMatrix * lw;
+          ln = mat3(instanceMatrix) * ln;
+        #endif
+        vLWorld = (modelMatrix * lw).xyz;
+        vLNormal = normalize(mat3(modelMatrix) * ln);`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${HEADER}`)
+      .replace('#include <map_fragment>', /* glsl */ `
+        vec3 P = vLWorld + uSeedOffset; vec3 N = normalize(vLNormal);
+        float lH = 0.0; vec3 lAlbedo = vec3(0.5); float lRough = 1.0; vec3 lEmit = vec3(0.0);
+        ${SURFACES[kind]}
+        diffuseColor.rgb *= lAlbedo;`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * lRough;')
+      .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
+        {
+          // Bump from the procedural height via screen derivatives (Mikkelsen surface gradient).
+          vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
+          float hx = dFdx(lH) * uBump, hy = dFdy(lH) * uBump;
+          vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
+          float det = dot(sx, r1) * faceDirection;
+          vec3 grad = sign(det) * (hx * r1 + hy * r2);
+          normal = normalize(abs(det) * normal - grad);
+        }`)
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += lEmit;');
+  };
+  m.customProgramCacheKey = () => `lumen-${kind}`;
+  return m;
+}
