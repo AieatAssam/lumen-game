@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { fbm2, valueNoise2D } from '../rng';
 
 /** Play-strip extent and the Milestone 2 level dressing (wall and ledge). Physics and meshes both read this. */
-export const LEVEL = { x0: -60, x1: 190, wallX: 70, wallH: 4.2, ledgeX0: 100, ledgeX1: 112, ledgeH: 2.2 };
+export const LEVEL = { x0: -60, x1: 190, wallX: 70, wallH: 4.2, ledgeX0: 100, ledgeX1: 112, ledgeH: 1.4 };
 
 export interface Ground {
   /** The play plane's 1D height function. Collision (Milestone 2) must read this same function. */

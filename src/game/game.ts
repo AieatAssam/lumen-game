@@ -19,15 +19,19 @@ export class Game {
   camX: number; camY: number; camVX = 0; camVY = 0;
   prevCamX: number; prevCamY: number;
   tick = 0;
+  /** Last height the camera framed while the player was on a surface, so jumps do not bob the camera. */
+  private camFeetY: number;
   private acc = 0;
   private prevJump = false;
 
   constructor(private readonly ground: Ground, private readonly player: Player, private readonly camera: THREE.PerspectiveCamera, startX: number) {
     this.phys = new Physics(ground, startX);
+    player.reset(startX);
     this.x = this.prevX = startX;
     this.y = this.prevY = ground.height(startX) + CHAR_FOOT;
     this.camX = this.prevCamX = startX;
     this.camY = this.prevCamY = ground.height(startX) + 1.7;
+    this.camFeetY = ground.height(startX);
   }
 
   get simTime(): number { return this.tick * DT; }
@@ -67,7 +71,9 @@ export class Game {
   private stepCamera(): void {
     const k = 22, c = 2 * Math.sqrt(k) * 0.85;
     const tx = this.x + THREE.MathUtils.clamp(this.move.vx * 0.35, -4, 4);
-    const ty = this.ground.height(tx) + 1.7;
+    // Frame the higher of the terrain ahead and the feet, but only update the feet while on a surface.
+    if (this.move.grounded || this.move.wallSliding) this.camFeetY = this.y - CHAR_FOOT;
+    const ty = Math.max(this.ground.height(tx), this.camFeetY) + 1.7;
     this.camVX += (k * (tx - this.camX) - c * this.camVX) * DT;
     this.camVY += (k * (ty - this.camY) - c * this.camVY) * DT;
     this.camX += this.camVX * DT;
@@ -80,7 +86,6 @@ export class Game {
     const y = this.prevY + (this.y - this.prevY) * alpha;
     const cx = this.prevCamX + (this.camX - this.prevCamX) * alpha;
     const cy = this.prevCamY + (this.camY - this.prevCamY) * alpha;
-    this.player.group.position.set(x, y - CHAR_FOOT, 0);
     this.player.render(alpha);
     this.camera.position.set(cx, cy, this.camera.position.z);
     this.camera.lookAt(cx, cy + 0.2, 0);

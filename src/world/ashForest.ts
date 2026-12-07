@@ -6,6 +6,7 @@ import { createSky } from '../render/sky';
 import { Player, kelvin } from '../render/player';
 import { makeGround, type Ground } from './terrain';
 import { buildLevelMeshes } from './level';
+import { LEVEL } from './terrain';
 import { treeGeometry } from './trees';
 
 export const CAMERA_DISTANCE = 28;
@@ -100,7 +101,7 @@ export function buildAshForest(seed: number): AshForest {
   // Ground
   const groundMesh = new THREE.Mesh(ground.geometry, ash);
   groundMesh.receiveShadow = true;
-  groundMesh.castShadow = true;
+  groundMesh.castShadow = false; // receives only: its own shadow is invisible from this camera
   scene.add(groundMesh);
 
   // Level dressing: wall and ledge, collidable.
@@ -120,22 +121,21 @@ export function buildAshForest(seed: number): AshForest {
   const lists: Placement[][] = variants.map(() => []);
   const farLists: Placement[][] = variants.map(() => []);
   const put = (x: number, z: number, s: number) => (z < -30 ? farLists : lists)[Math.floor(rng() * variants.length)].push({ x, y: groundY(x, z), z, s, ry: rng() * Math.PI * 2 });
-  // Foreground, out of focus, framing the shot.
-  put(-4.6, 11, 1.1);
-  put(5.9, 8.5, 1.3);
-  // Play plane and near background, keeping the player's spot clear.
-  for (let i = 0; i < 26; i++) {
+  // The play strip runs LEVEL.x0..x1 and the camera follows the player, so dressing spans the whole strip.
+  const strip = (half: number) => range(rng, LEVEL.x0 - half, LEVEL.x1 + half);
+  const stripCount = (count: number, half: number) => Math.round(count * (LEVEL.x1 - LEVEL.x0 + 2 * half) / (2 * half));
+  // Foreground, out of focus, framing the shot: one every 14-22 m along the strip.
+  for (let x = LEVEL.x0; x < LEVEL.x1; x += range(rng, 14, 22)) put(x, range(rng, 4, 6), range(rng, 0.8, 0.95));
+  // Play plane and near background; the player's own band stays clear.
+  for (let i = 40; i > 0; i--) { // shadow casters: kept few for frame time
     const z = range(rng, -1.5, -30);
-    const half = 0.28 * (CAMERA_DISTANCE - z) + 4;
-    const x = range(rng, -half, half);
-    if (Math.abs(x) < 3 && z > -8) continue;
-    put(x, z, range(rng, 0.8, 1.25));
+    if (z > -2.5 && z < 2) continue;
+    put(strip(0.28 * (CAMERA_DISTANCE - z) + 4), z, range(rng, 0.8, 1.25));
   }
   // Mid-background tree lines, thinning into the fog.
   for (let i = 0; i < 170; i++) {
     const z = -30 - Math.pow(rng(), 1.2) * 330;
-    const half = 0.3 * (CAMERA_DISTANCE - z) + 15;
-    put(range(rng, -half, half), z, range(rng, 0.7, 1.2));
+    put(strip(0.3 * (CAMERA_DISTANCE - z) + 15), z, range(rng, 0.7, 1.2));
   }
   // Mid-background trees sit outside both shadow frusta: skip them in the shadow passes.
   variants.forEach((g, i) => scene.add(instanced(g, bark, lists[i]), instanced(g, bark, farLists[i], false)));
@@ -150,13 +150,13 @@ export function buildAshForest(seed: number): AshForest {
   // Rocks near, cliffs mid.
   const rocks = Array.from({ length: 6 }, () => rockGeometry(rng));
   const rockLists: Placement[][] = rocks.map(() => []);
-  for (let i = 0; i < 46; i++) {
+  const rockFarLists: Placement[][] = rocks.map(() => []);
+  for (let i = 0; i < 346; i++) {
     const z = range(rng, 4, -32);
-    const half = 0.28 * (CAMERA_DISTANCE - z) + 3;
-    const x = range(rng, -half, half);
-    if (Math.abs(x) < 2.2 && z > -2 && z < 5) continue; // keep the player's surroundings clean
+    const x = strip(0.28 * (CAMERA_DISTANCE - z) + 3);
+    if (z > -2.5 && z < 2) continue; // keep the player's band clean
     const s = range(rng, 0.15, 0.9) * (z < -10 ? 1.8 : 1);
-    rockLists[i % rocks.length].push({ x, y: groundY(x, z) - s * 0.3, z, s, ry: rng() * 6.28, tilt: range(rng, -0.3, 0.3) });
+    (i < 46 ? rockLists : rockFarLists)[i % rocks.length].push({ x, y: groundY(x, z) - s * 0.3, z, s, ry: rng() * 6.28, tilt: range(rng, -0.3, 0.3) });
   }
   for (let i = 0; i < 7; i++) {
     const z = range(rng, -90, -260);
@@ -165,6 +165,7 @@ export function buildAshForest(seed: number): AshForest {
     rockLists[i % rocks.length].push({ x, y: groundY(x, z) - s * 0.2, z, s, ry: rng() * 6.28 });
   }
   rocks.forEach((g, i) => scene.add(instanced(g, rock, rockLists[i])));
+  rocks.forEach((g, i) => scene.add(instanced(g, rock, rockFarLists[i], false))); // dressing: receives shadows, casts none
 
   // Embers: glowing coals at the stump's foot, plumes of sparks rising from the stump and two trunk hot
   // spots (drifting downwind, shrinking and cooling as they climb), and only a few strays elsewhere.
@@ -209,8 +210,7 @@ export function buildAshForest(seed: number): AshForest {
   for (let i = 0; i < 2600; i++) {
     const z = range(rng, -18, 22);
     if (z > 6 && rng() < 0.75) continue; // few out-of-focus flakes in front of the lens
-    const half = 0.3 * (CAMERA_DISTANCE - z) + 1;
-    const x = range(rng, -half, half);
+    const x = strip(0.3 * (CAMERA_DISTANCE - z) + 1);
     flakes.push({ x, y: groundY(x, Math.min(z, 2)) + range(rng, 0.1, 8), z, s: range(rng, 0.015, 0.04), ry: rng() * 6.28, tilt: rng() * 6.28 });
   }
   // Irregular pentagons rather than quads so no in-focus flake reads as a square.

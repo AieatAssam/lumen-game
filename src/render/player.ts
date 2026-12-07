@@ -4,6 +4,7 @@ import { mulberry32 } from '../rng';
 import { worldUniforms } from './materials';
 import type { Ground } from '../world/terrain';
 import { CHAR_FOOT } from '../game/physics';
+import { levelBoxes, type Box } from '../world/level';
 
 // Black-body colour (Tanner Helland's fit), returned in linear sRGB.
 export function kelvin(k: number, out = new THREE.Color()): THREE.Color {
@@ -24,6 +25,12 @@ const PROFILE: [number, number][] = [[0.46, 0.0], [0.4, 0.25], [0.32, 0.6], [0.2
 export const CLOAK_LAYER = 1;
 const SHOULDER_Y = 1.42;
 const CLOAK_NODES = 8;
+const TOP = 0.82 + 0.52; // shoulder height above the feet: HIP_H + TORSO
+const CLOAK_LEN = TOP - 0.12; // hem stops 0.12 m above flat ground
+const CLOAK_SEG = CLOAK_LEN / (CLOAK_NODES - 1);
+const MAX_BEND = 0.35;
+const STIFF = 0.06; // per iteration, see Chain.step
+const GROUP_TURN = 0.35; // fixed three-quarter turn of the figure
 const RIBBONS = 2, RIBBON_NODES = 10;
 const LEG = 0.42, ARM_UP = 0.3, ARM_LO = 0.27, TORSO = 0.52, HIP_H = 0.82;
 const OPENING = 1.0; // radians, facing +z
@@ -144,7 +151,7 @@ class Spring {
   }
 }
 
-/** Verlet chain pinned at node 0, with ground collision. World-space, so body motion carries inertia. */
+/** Verlet chain pinned at node 0, with ground and box collision and a bend limit, so cloth curves but never folds. */
 class Chain {
   readonly x: Float64Array; readonly y: Float64Array; readonly px: Float64Array; readonly py: Float64Array;
   private lastX: number; private lastY: number;
@@ -156,7 +163,16 @@ class Chain {
       this.y[i] = this.py[i] = ay - (down ? i * seg : 0);
     }
   }
-  step(dt: number, ax: number, ay: number, ground: Ground, damp = 0.92): void {
+  /** Re-seeds the chain at rest, anchored at (ax, ay). */
+  reset(ax: number, ay: number, seg: number): void {
+    this.lastX = ax; this.lastY = ay;
+    for (let i = 0; i < this.n; i++) {
+      this.x[i] = this.px[i] = ax;
+      this.y[i] = this.py[i] = ay - i * seg;
+    }
+  }
+
+  step(dt: number, ax: number, ay: number, ground: Ground, boxes: Box[], damp = 0.92): void {
     const g = 9.8 * dt * dt;
     // Damping acts relative to the pinned end's own velocity, so a steady run only lags the cloth, not drags it.
     const avx = ax - this.lastX, avy = ay - this.lastY;
@@ -171,16 +187,42 @@ class Chain {
       for (let i = 1; i < this.n; i++) {
         const dx = this.x[i] - this.x[i - 1], dy = this.y[i] - this.y[i - 1];
         const d = Math.hypot(dx, dy) || 1e-6;
-        const k = (d - this.seg) / d; // node i-1 is pinned for i=1 (anchor), so i takes the full correction there
+        const k = (d - this.seg) / d; // node i-1 is pinned for i=1, so i takes the full correction there
         const w = i === 1 ? 1 : 0.5;
         this.x[i] -= dx * k * w; this.y[i] -= dy * k * w;
         if (i > 1) { this.x[i - 1] += dx * k * 0.5; this.y[i - 1] += dy * k * 0.5; }
+      }
+      // Stiffness: a light pull of each node towards directly below its neighbour, so cloth hangs instead of
+      // settling into the bend limit's horizontal curl.
+      for (let i = 1; i < this.n; i++) {
+        this.x[i] += (this.x[i - 1] - this.x[i]) * STIFF;
+        this.y[i] += (this.y[i - 1] - this.seg - this.y[i]) * STIFF;
+      }
+      // Bend limit: each segment turns at most MAX_BEND from the one above it.
+      for (let i = 1; i < this.n; i++) {
+        const pdx = i === 1 ? 0 : this.x[i - 1] - this.x[i - 2], pdy = i === 1 ? -1 : this.y[i - 1] - this.y[i - 2];
+        const pa = Math.atan2(pdx, -pdy);
+        const dx = this.x[i] - this.x[i - 1], dy = this.y[i] - this.y[i - 1];
+        let a = Math.atan2(dx, -dy);
+        const d = a - pa;
+        if (Math.abs(d) > MAX_BEND) {
+          a = pa + Math.sign(d) * MAX_BEND;
+          this.x[i] = this.x[i - 1] + Math.sin(a) * this.seg; this.y[i] = this.y[i - 1] - Math.cos(a) * this.seg;
+        }
       }
       for (let i = 1; i < this.n; i++) {
         const gy = ground.height(this.x[i]) + 0.02;
         if (this.y[i] < gy) {
           this.y[i] = gy;
           this.px[i] = this.px[i] + (this.x[i] - this.px[i]) * 0.4; // friction on the ground
+        }
+        for (const b of boxes) {
+          const px = this.x[i] - b.cx, py = this.y[i] - b.cy;
+          const ox = b.hx + 0.05 - Math.abs(px), oy = b.hy + 0.05 - Math.abs(py);
+          if (ox > 0 && oy > 0) {
+            if (ox < oy) this.x[i] = b.cx + Math.sign(px || 1) * (b.hx + 0.05);
+            else this.y[i] = b.cy + Math.sign(py || 1) * (b.hy + 0.05);
+          }
         }
       }
     }
@@ -228,9 +270,11 @@ export class Player {
   };
   private readonly cloakChain: Chain;
   private readonly ribbonChains: Chain[];
+  private readonly boxes: Box[];
   private seqT = -1;
   private seqKind: 'jump' | 'land' = 'jump';
   private phase = 0;
+  private facing = 1;
 
   constructor(seed: number, private readonly ground: Ground) {
     const cloakMat = new THREE.MeshPhysicalMaterial({
@@ -259,13 +303,17 @@ export class Player {
       fragmentShader: noiseGLSL + CORE_FRAG,
       blending: THREE.AdditiveBlending, depthWrite: false, transparent: true,
     });
-    const limb = (r: number) => { const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, 1, 6, 14), core); m.renderOrder = 2; return m; };
-    this.torso = limb(0.15); this.neck = limb(0.05);
+    const limb = (r: number, len: number) => {
+      const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(0.001, len - 2 * r), 6, 14), core);
+      m.renderOrder = 2; return m;
+    };
+    this.torso = limb(0.15, TORSO); this.torso.scale.set(1.1, 1, 0.7); // x/z only, never y
+    this.neck = limb(0.05, 0.2);
     this.head = new THREE.Mesh(new THREE.SphereGeometry(0.095, 32, 20), core);
     this.head.renderOrder = 2; this.head.scale.set(0.9, 1, 1);
-    this.thighL = limb(0.065); this.shinL = limb(0.06); this.footL = limb(0.04);
-    this.thighR = limb(0.065); this.shinR = limb(0.06); this.footR = limb(0.04);
-    this.upL = limb(0.05); this.loL = limb(0.045); this.upR = limb(0.05); this.loR = limb(0.045);
+    this.thighL = limb(0.065, LEG); this.shinL = limb(0.06, LEG); this.footL = limb(0.04, 0.13);
+    this.thighR = limb(0.065, LEG); this.shinR = limb(0.06, LEG); this.footR = limb(0.04, 0.13);
+    this.upL = limb(0.05, ARM_UP); this.loL = limb(0.045, ARM_LO); this.upR = limb(0.05, ARM_UP); this.loR = limb(0.045, ARM_LO);
 
     // Ribbons: additive strips with vertex colours fading toward the tip.
     const ribbonMat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
@@ -283,10 +331,10 @@ export class Player {
     }
 
     // Chains start at rest on the terrain at x = 0: the cloak hangs from the shoulders, ribbons trail behind.
-    const oy = ground.height(0);
-    this.cloakChain = new Chain(CLOAK_NODES, SHOULDER_Y / (CLOAK_NODES - 1), 0, oy + HIP_H + TORSO);
-    this.ribbonChains = [-0.09, 0.09].map((ox) => new Chain(RIBBON_NODES, 0.1, ox, oy + HIP_H + TORSO - 0.1));
-    this.cur.ry = oy + CHAR_FOOT; this.cur.rx = 0;
+    this.boxes = levelBoxes(ground);
+    this.cloakChain = new Chain(CLOAK_NODES, CLOAK_SEG, 0, 0);
+    this.ribbonChains = [new Chain(RIBBON_NODES, 0.1, 0, 0), new Chain(RIBBON_NODES, 0.1, 0, 0)];
+    this.reset(0);
 
     this.light = new THREE.PointLight(0xffffff, 1, 10, 2);
     this.light.castShadow = true;
@@ -312,6 +360,15 @@ export class Player {
     this.syncPose(this.view);
   }
 
+  /** Places the figure and its cloth at rest on the terrain at x (used at start and by demos). */
+  reset(x: number): void {
+    const oy = this.ground.height(x);
+    this.cur.rx = x; this.cur.ry = oy + CHAR_FOOT;
+    this.cloakChain.reset(x, oy + TOP, CLOAK_SEG);
+    this.ribbonChains.forEach((rc, k) => rc.reset(x + (k ? 0.09 : -0.09), oy + TOP - 0.1, 0.1));
+    copyPose(this.prev, this.cur); copyPose(this.view, this.cur);
+  }
+
   /** Simulation tick, 1/60 s. `s` is the body state after the controller step. */
   tick(dt: number, s: { x: number; y: number; vx: number; vy: number; grounded: boolean; wall: -1 | 0 | 1; wallSliding: boolean; jumped: boolean; landed: boolean; maxSpeed: number }): void {
     copyPose(this.prev, this.cur);
@@ -320,13 +377,16 @@ export class Player {
     p.rx = s.x; p.ry = s.y;
     const speed = THREE.MathUtils.clamp(s.vx / s.maxSpeed, -1, 1);
     p.speed = Math.abs(speed);
-    this.phase += s.vx * dt * 4.8; // gait phase advances with distance travelled
+    // Facing follows travel; a wall slide faces away from the wall. The gait phase always advances with distance.
+    if (Math.abs(s.vx) > 0.5) this.facing = Math.sign(s.vx);
+    if (s.wallSliding) this.facing = -s.wall;
+    this.phase += Math.abs(s.vx) * dt * (2 * Math.PI * 0.6 / (2 * 0.3)); // one stride = 1 m: 2A = 0.6 m of stance travel
     p.phase = this.phase;
     sp.air.step(s.grounded ? 0 : 1, 40, 9, dt);
     p.air = sp.air.v;
     const walkAmp = Math.abs(speed) * (1 - p.air);
 
-    sp.lean.step(speed * 0.22 + THREE.MathUtils.clamp(s.vy * 0.015, -0.1, 0.1), 120, 13, dt);
+    sp.lean.step(Math.abs(speed) * 0.22 * (s.grounded ? 1 : 0.5) + THREE.MathUtils.clamp(-s.vy * 0.015 * this.facing, -0.1, 0.1), 120, 13, dt);
     sp.head.step(-sp.lean.v * 0.6, 90, 9, dt);
     p.lean = sp.lean.v; p.head = sp.head.v;
     const swing = Math.sin(this.phase);
@@ -356,17 +416,19 @@ export class Player {
 
     // Cloak and ribbons pin to the shoulders, which follow the torso lean and the hips' bob.
     const hipY = HIP_H - p.bob;
-    const sx = Math.sin(p.lean) * TORSO, sy = hipY + Math.cos(p.lean) * TORSO;
-    this.cloakChain.step(dt, ox + sx, oy + sy, this.ground);
-    this.ribbonChains.forEach((rc, k) => rc.step(dt, ox + sx + (k ? 0.09 : -0.09), oy + sy - 0.06, this.ground));
+    const sx = this.facing * Math.sin(p.lean) * TORSO, sy = hipY + Math.cos(p.lean) * TORSO; // lean is forward
+    this.cloakChain.step(dt, ox + sx, oy + sy, this.ground, this.boxes);
+    this.ribbonChains.forEach((rc, k) => rc.step(dt, ox + sx + (k ? 0.09 : -0.09), oy + sy - 0.06, this.ground, this.boxes));
+    // Chain x is in world space; the cloth is drawn in the turned, squashed group, so undo both.
+    const kx = (this.facing * Math.cos(GROUP_TURN)) / Math.sqrt(p.squash);
     for (let i = 0; i < CLOAK_NODES; i++) {
-      p.cloak[i * 2] = this.cloakChain.x[i] - ox;
+      p.cloak[i * 2] = (this.cloakChain.x[i] - ox) / kx;
       p.cloak[i * 2 + 1] = this.cloakChain.y[i] - oy;
     }
     this.ribbonChains.forEach((rc, k) => {
       for (let i = 0; i < RIBBON_NODES; i++) {
         const o = (k * RIBBON_NODES + i) * 2;
-        p.ribbon[o] = rc.x[i] - ox; p.ribbon[o + 1] = rc.y[i] - oy;
+        p.ribbon[o] = (rc.x[i] - ox) / kx; p.ribbon[o + 1] = rc.y[i] - oy;
       }
     });
   }
@@ -382,6 +444,7 @@ export class Player {
     this.group.position.set(originX, originY, 0);
     const sq = 1 / Math.sqrt(p.squash);
     this.group.scale.set(sq, p.squash, sq); // squash about the feet
+    this.group.rotation.y = this.facing > 0 ? GROUP_TURN : Math.PI - GROUP_TURN;
     // Local frame: origin at the root's ground reference, x along the play plane. The group turns by a fixed
     // angle, so a local x maps to world x by cos(turn); ground height is sampled there.
     const cosT = Math.cos(this.group.rotation.y);
@@ -389,9 +452,18 @@ export class Player {
     const A = p.speed * 0.3 * (1 - p.air);
     const liftK = p.speed > 0.05 ? 1 : 0;
     const footOf = (side: number) => {
-      const ph = p.phase + side * Math.PI;
-      const lx = (side ? 0.09 : -0.09) + A * Math.sin(ph);
-      const lift = 0.12 * Math.max(0, Math.cos(ph)) * liftK * (1 - p.air);
+      // Stance covers 60% of the cycle and moves the foot from +A to -A relative to the hip; swing is the rest,
+      // lifted. Feet therefore stay still on the ground while the body travels over them.
+      const u = ((p.phase + side * Math.PI) / (2 * Math.PI) % 1 + 1) % 1;
+      const base = side ? 0.09 : -0.09;
+      let lx: number, lift = 0;
+      if (u < 0.4) {
+        lx = -A + 2 * A * THREE.MathUtils.smoothstep(u, 0, 0.4);
+        lift = 0.12 * Math.sin((Math.PI * u) / 0.4) * liftK * (1 - p.air);
+      } else {
+        lx = A - (2 * A * (u - 0.4)) / 0.6;
+      }
+      lx += base;
       return { lx, gy: groundAt(lx) + lift };
     };
     const fL = footOf(0), fR = footOf(1);
@@ -402,11 +474,10 @@ export class Player {
     const shoulder = { x: hip.x + TORSO * sLean, y: hip.y + TORSO * cLean };
     const headC = { x: shoulder.x + 0.2 * Math.sin(p.lean + p.head), y: shoulder.y + 0.2 * Math.cos(p.lean + p.head) };
 
-    const setSeg = (m: THREE.Mesh, a: { x: number; y: number }, b: { x: number; y: number }, r: number) => {
+    const setSeg = (m: THREE.Mesh, a: { x: number; y: number }, b: { x: number; y: number }) => {
       const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
       m.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, 0.02);
       m.rotation.set(0, 0, Math.atan2(-dx, dy));
-      m.scale.set(1, Math.max(0.001, len - 2 * r), 1);
     };
     const along = (a: number, len: number, base: { x: number; y: number }) => ({ x: base.x + len * Math.sin(a), y: base.y - len * Math.cos(a) });
 
@@ -418,33 +489,39 @@ export class Player {
     for (const { f, thigh, shin, foot } of legs) {
       const target = { x: f.lx, y: f.gy + (hip.y - 0.42 - f.gy) * p.air };
       const ik = twoBone(hip, target, LEG, LEG);
-      setSeg(thigh, hip, ik.knee, 0.065);
-      setSeg(shin, ik.knee, target, 0.06);
-      setSeg(foot, { x: target.x - 0.03, y: target.y }, { x: target.x + 0.09 * cLean, y: target.y - 0.02 }, 0.04);
+      setSeg(thigh, hip, ik.knee);
+      setSeg(shin, ik.knee, target);
+      setSeg(foot, { x: target.x - 0.03, y: target.y }, { x: target.x + 0.09 * cLean, y: target.y - 0.02 });
     }
     // Arms from the shoulder, angles from straight down (positive forward).
     const elL = along(p.armL, ARM_UP, shoulder), handL = along(p.armL + p.elbowL, ARM_LO, elL);
     const elR = along(p.armR, ARM_UP, shoulder), handR = along(p.armR + p.elbowR, ARM_LO, elR);
-    setSeg(this.upL, shoulder, elL, 0.05); setSeg(this.loL, elL, handL, 0.045);
-    setSeg(this.upR, shoulder, elR, 0.05); setSeg(this.loR, elR, handR, 0.045);
-    setSeg(this.torso, hip, shoulder, 0.15);
-    setSeg(this.neck, shoulder, headC, 0.05);
+    setSeg(this.upL, shoulder, elL); setSeg(this.loL, elL, handL);
+    setSeg(this.upR, shoulder, elR); setSeg(this.loR, elR, handR);
+    setSeg(this.torso, hip, shoulder);
+    setSeg(this.neck, shoulder, headC);
     this.head.position.set(headC.x, headC.y + 0.04, 0.05);
     this.light.position.set(hip.x + sLean * 0.5, hip.y + 0.6, 0.02);
     this.leak.position.copy(this.light.position);
 
-    // Cloak: each vertex moves with the chain node at its height, rigidly within a band between nodes.
+    // Cloak skin: each vertex rides the chain point at its height and turns with the segment's angle. Below the
+    // waist it bends with the chain; above 1.25 m (the hood) it keeps its rest shape, blending in between.
     const pos = this.cloakPos.array as Float32Array;
-    const seg = SHOULDER_Y / (CLOAK_NODES - 1);
     for (let v = 0; v < pos.length / 3; v++) {
       const rx = this.cloakRest[v * 3], ry = this.cloakRest[v * 3 + 1], rz = this.cloakRest[v * 3 + 2];
-      const f = THREE.MathUtils.clamp((SHOULDER_Y - ry) / seg, 0, CLOAK_NODES - 1.000001);
-      const i = Math.floor(f), t = f - i;
-      const nodeX = p.cloak[i * 2] + (p.cloak[(i + 1) * 2] - p.cloak[i * 2]) * t;
-      const nodeY = p.cloak[i * 2 + 1] + (p.cloak[(i + 1) * 2 + 1] - p.cloak[i * 2 + 1]) * t;
-      const restNodeY = SHOULDER_Y - (i + t) * seg; // rest position of the chain at this height; x rest is 0
-      pos[v * 3] = rx + nodeX;
-      pos[v * 3 + 1] = ry + (nodeY - restNodeY);
+      const sIdx = THREE.MathUtils.clamp((TOP - ry) / CLOAK_SEG, 0, CLOAK_NODES - 1.000001);
+      const i = Math.floor(sIdx), t = sIdx - i;
+      const ax = p.cloak[i * 2], ay = p.cloak[i * 2 + 1], bx = p.cloak[(i + 1) * 2], by = p.cloak[(i + 1) * 2 + 1];
+      const nx = ax + (bx - ax) * t, ny = ay + (by - ay) * t; // chain point at this height
+      const th = Math.atan2(bx - ax, -(by - ay)); // segment angle from straight down
+      const rigid = THREE.MathUtils.smoothstep(ry, 0.9, 1.25);
+      const ang = th * (1 - rigid);
+      const c = Math.cos(ang), sn = Math.sin(ang);
+      const restY = TOP - sIdx * CLOAK_SEG;
+      const ly = ry - restY;
+      const wx = nx + rx * c - ly * sn, wy = ny + rx * sn + ly * c;
+      pos[v * 3] = rx + (wx - rx) * (1 - rigid);
+      pos[v * 3 + 1] = ry + (wy - ry) * (1 - rigid);
       pos[v * 3 + 2] = rz;
     }
     this.cloakPos.needsUpdate = true;
