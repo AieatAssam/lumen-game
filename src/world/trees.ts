@@ -36,7 +36,7 @@ function tube(b: Builder, pts: THREE.Vector3[], radii: number[], rng: Rng): void
     }
 }
 
-function limb(b: Builder, rng: Rng, start: THREE.Vector3, dir: THREE.Vector3, len: number, r0: number, depth: number): void {
+function limb(b: Builder, rng: Rng, start: THREE.Vector3, dir: THREE.Vector3, len: number, r0: number, depth: number, branchP: number): void {
   const steps = depth === 0 ? 14 : 6;
   const pts = [start.clone()], radii = [r0];
   const p = start.clone(), d = dir.clone();
@@ -48,10 +48,10 @@ function limb(b: Builder, rng: Rng, start: THREE.Vector3, dir: THREE.Vector3, le
     p.addScaledVector(d, len / steps);
     pts.push(p.clone());
     radii.push(r0 * (1 - 0.72 * t) * (depth === 0 && i === 1 ? 1.2 : 1));
-    if (depth < 2 && t > 0.3 && t < 0.92 && rng() < (depth === 0 ? 0.38 : 0.3)) {
+    if (depth < 2 && t > 0.3 && t < 0.92 && rng() < (depth === 0 ? branchP : 0.3)) {
       const side = new THREE.Vector3(rng() - 0.5, 0, rng() - 0.5).normalize();
       const cd = d.clone().multiplyScalar(0.55).addScaledVector(side, 0.85).normalize();
-      limb(b, rng, p, cd, len * range(rng, 0.22, 0.4) * (1 - t * 0.5), radii[i] * 0.55, depth + 1);
+      limb(b, rng, p, cd, len * range(rng, 0.22, 0.4) * (1 - t * 0.5), radii[i] * 0.55, depth + 1, branchP);
     }
   }
   // Snapped end: a short narrow stub rather than a tapering point.
@@ -59,9 +59,9 @@ function limb(b: Builder, rng: Rng, start: THREE.Vector3, dir: THREE.Vector3, le
   tube(b, pts, radii, rng);
 }
 
-export function treeGeometry(rng: Rng, height: number, radius: number): THREE.BufferGeometry {
+export function treeGeometry(rng: Rng, height: number, radius: number, branchP = 0.38): THREE.BufferGeometry {
   const b: Builder = { pos: [], nrm: [], idx: [] };
-  limb(b, rng, new THREE.Vector3(0, -1.0, 0), new THREE.Vector3(rng() * 0.1 - 0.05, 1, rng() * 0.1 - 0.05).normalize(), height, radius, 0);
+  limb(b, rng, new THREE.Vector3(0, -1.0, 0), new THREE.Vector3(rng() * 0.1 - 0.05, 1, rng() * 0.1 - 0.05).normalize(), height, radius, 0, branchP);
   // Root flares.
   const roots = 3 + Math.floor(rng() * 3);
   for (let i = 0; i < roots; i++) {
@@ -69,7 +69,8 @@ export function treeGeometry(rng: Rng, height: number, radius: number): THREE.Bu
     const pts: THREE.Vector3[] = [], radii: number[] = [];
     for (let s = 0; s <= 4; s++) {
       const t = s / 4;
-      pts.push(new THREE.Vector3(Math.cos(a) * radius * (0.3 + t * 2.4), 0.9 * radius * (1 - t) * 2 - 0.25 * t, Math.sin(a) * radius * (0.3 + t * 2.4)));
+      const out = radius * (0.4 + t * 2.0), y = radius * 0.9 * (1 - t) * (1 - t) - 0.2 * t;
+      pts.push(new THREE.Vector3(Math.cos(a) * out, y, Math.sin(a) * out));
       radii.push(radius * 0.55 * (1 - t * 0.85));
     }
     tube(b, pts, radii, rng);

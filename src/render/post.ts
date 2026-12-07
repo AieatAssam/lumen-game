@@ -81,6 +81,8 @@ export interface PostChain {
   composer: EffectComposer;
   bloom: BloomEffect;
   grain: GrainEffect;
+  /** Passes by name, for debug toggling (?off=ssao,dof,...). */
+  passes: Record<'ssao' | 'vol' | 'dof' | 'bloom' | 'grade', { enabled: boolean }>;
 }
 
 export function createPost(
@@ -98,28 +100,32 @@ export function createPost(
     worldDistanceThreshold: 80, worldDistanceFalloff: 20, worldProximityThreshold: 1.2, worldProximityFalloff: 0.6,
     resolutionScale: 0.5,
   });
-  composer.addPass(new EffectPass(camera, ssao));
+  const ssaoPass = new EffectPass(camera, ssao);
+  composer.addPass(ssaoPass);
 
   // 2. Volumetric light composite
   composer.addPass(volumetric);
 
   // 3. Depth of field on the play plane
   const dof = new DepthOfFieldEffect(camera, { focusDistance, focusRange: 5, bokehScale: 3.5, resolutionScale: 0.5 });
-  composer.addPass(new EffectPass(camera, dof));
+  const dofPass = new EffectPass(camera, dof);
+  composer.addPass(dofPass);
 
   // 4-5. Motion blur, heat distortion: not wired, the frame is static (Milestone 3+).
   // 6. Bloom with lens dirt (+ exposure)
   const bloom = new BloomEffect({ mipmapBlur: true, intensity: 0.9, radius: 0.8, luminanceThreshold: 0.0, luminanceSmoothing: 0.0, levels: 8 });
   bloom.blendMode.opacity.value = 0.06;
-  composer.addPass(new EffectPass(camera, bloom, new LensEffect(bloom, exposure, 0.05)));
+  const bloomPass = new EffectPass(camera, bloom, new LensEffect(bloom, exposure, 0.05));
+  composer.addPass(bloomPass);
 
   // 7-8. Tone mapping, grade, vignette, grain. Chromatic aberration is impact-only: left out.
   const grain = new GrainEffect(0.06);
-  composer.addPass(new EffectPass(camera,
+  const gradePass = new EffectPass(camera,
     new ToneMappingEffect({ mode: ToneMappingMode.AGX }),
     new LUT3DEffect(ashForestLUT(), { tetrahedralInterpolation: true }),
     new VignetteEffect({ offset: 0.25, darkness: 0.62 }),
     grain,
-  ));
-  return { composer, bloom, grain };
+  );
+  composer.addPass(gradePass);
+  return { composer, bloom, grain, passes: { ssao: ssaoPass, vol: volumetric, dof: dofPass, bloom: bloomPass, grade: gradePass } };
 }

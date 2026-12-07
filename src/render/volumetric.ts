@@ -3,8 +3,8 @@ import { Pass } from 'postprocessing';
 import { noiseGLSL } from '../shaders/noise.glsl';
 
 // Volumetric fog. A half-resolution ray march integrates height fog with noise, moon in-scatter
-// shadowed by the moon's shadow map (the light shafts) and an analytic, closed-form glow for the
-// player's point light. Beyond the march distance the fog continues analytically.
+// shadowed by the moon's shadow map (the light shafts) and the
+// player's point light marched over its radius and shadowed by its cube shadow map. Beyond the march distance the fog continues analytically.
 // A full-resolution composite does a depth-aware (joint bilateral) upsample: scene * T + inscatter.
 
 const VERT = /* glsl */ `
@@ -23,6 +23,8 @@ const MARCH = /* glsl */ `
 ${noiseGLSL}
 ${COMMON}
 uniform sampler2DShadow tMoonShadow;
+uniform samplerCubeShadow tPlayerShadow;
+uniform float uPlayerNear, uPlayerFar, uMoonScatter;
 uniform mat4 uMoonShadowMatrix;
 uniform vec3 uCamPos, uMoonDir, uMoonColor, uAmbient, uPlayerPos, uPlayerColor, uSeedOffset;
 uniform float uPlayerRadius, uGround, uHaze, uTime, uMarchDist;
@@ -63,7 +65,7 @@ void main() {
   vec3 rd = (wp - ro) / tEnd;
 
   float cosM = dot(rd, uMoonDir);
-  vec3 moonIn = uMoonColor * hg(cosM, 0.6) + uMoonColor * hg(cosM, -0.2) * 0.3;
+  vec3 moonIn = uMoonScatter * (uMoonColor * hg(cosM, 0.6) + uMoonColor * hg(cosM, -0.2) * 0.3);
 
   // Interleaved gradient noise jitter: hides step banding as fine grain the upsample softens.
   float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
@@ -86,20 +88,34 @@ void main() {
   if (tEnd > tMax) {
     float tau = hazeDepth(ro, rd, tMax, tEnd);
     float tr = exp(-tau);
-    S += T * (moonIn + uAmbient) * (1.0 - tr);
+    S += T * (moonIn * 0.35 + uAmbient) * (1.0 - tr); // beyond the shadow map: average canopy occlusion
     T *= tr;
   }
-  // Player light: closed-form single scattering of a point source along the ray (unshadowed).
+  // Player light: a dedicated march over the ray's intersection with the light's radius,
+  // shadowed by its cube shadow map, so trunks and rocks cut shafts out of the glow.
   vec3 lp = uPlayerPos - ro;
   float b = dot(lp, rd);
-  float h = max(length(lp - rd * b), 0.45); // source has extent (and the cloak shades the core)
-  float span = sqrt(max(uPlayerRadius * uPlayerRadius - h * h, 0.0));
-  float t0 = max(0.0, b - span), t1 = min(tEnd, b + span);
-  if (t1 > t0) {
-    float glow = (atan((t1 - b) / h) - atan((t0 - b) / h)) / h;
-    float sigP = density(uPlayerPos);
-    float trP = exp(-sigP * b);
-    S += uPlayerColor * glow * sigP * trP * 0.0796; // isotropic phase 1/4pi
+  float h2 = dot(lp, lp) - b * b;
+  float R = uPlayerRadius;
+  if (h2 < R * R) {
+    float span = sqrt(R * R - h2);
+    float t0 = max(0.0, b - span), t1 = min(tEnd, b + span);
+    const int PSTEPS = 32;
+    float dtp = (t1 - t0) / float(PSTEPS);
+    for (int i = 0; i < PSTEPS; i++) {
+      float t = t0 + (float(i) + jit) * dtp;
+      vec3 p = ro + rd * t;
+      vec3 v = p - uPlayerPos;
+      float dist = max(length(v), 0.8); // source has extent (and the cloak shades the core)
+      float win = clamp(1.0 - pow(dist / R, 4.0), 0.0, 1.0);
+      float att = win * win / (dist * dist);
+      vec3 av = abs(v);
+      float z = max(max(av.x, av.y), av.z);
+      float dp = (uPlayerFar * (z - uPlayerNear)) / (z * (uPlayerFar - uPlayerNear));
+      float vis = z < uPlayerNear ? 1.0 : texture(tPlayerShadow, vec4(v, dp));
+      float sig = density(p);
+      S += uPlayerColor * att * vis * sig * dtp * exp(-sig * t) * 0.0796; // isotropic phase 1/4pi
+    }
   }
   outColor = vec4(S, T);
 }`;
@@ -108,6 +124,7 @@ const COMPOSITE = /* glsl */ `
 ${COMMON}
 uniform sampler2D tInput, tVol;
 uniform vec2 uHalfRes;
+uniform float uVolOnly;
 varying vec2 vUv;
 out vec4 outColor;
 void main() {
@@ -125,15 +142,17 @@ void main() {
   }
   vec4 v = acc / max(wsum, 1e-6);
   vec4 c = texture(tInput, vUv);
-  outColor = vec4(c.rgb * v.a + v.rgb, c.a);
+  outColor = vec4(mix(c.rgb * v.a, vec3(0.0), uVolOnly) + v.rgb, c.a);
 }`;
 
-export interface FogParams { ground: number; haze: number; ambient: THREE.Color; marchDist: number }
+export interface FogParams { ground: number; haze: number; ambient: THREE.Color; marchDist: number; moonScatter: number }
 
 export class VolumetricPass extends Pass {
   private half = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   private march: THREE.ShaderMaterial;
   private comp: THREE.ShaderMaterial;
+  /** Debug: show only the in-scattered light. */
+  set volumeOnly(v: boolean) { this.comp.uniforms.uVolOnly.value = v ? 1 : 0; }
 
   constructor(
     private cam: THREE.PerspectiveCamera,
@@ -160,6 +179,10 @@ export class VolumetricPass extends Pass {
       uniforms: {
         ...common,
         tMoonShadow: { value: null },
+        tPlayerShadow: { value: null },
+        uPlayerNear: { value: 0.1 },
+        uPlayerFar: { value: 10 },
+        uMoonScatter: { value: fog.moonScatter },
         uMoonShadowMatrix: { value: moon.shadow.matrix },
         uCamPos: { value: new THREE.Vector3() },
         uMoonDir: { value: new THREE.Vector3() },
@@ -181,7 +204,7 @@ export class VolumetricPass extends Pass {
       vertexShader: VERT,
       fragmentShader: COMPOSITE,
       depthTest: false, depthWrite: false,
-      uniforms: { ...common, tInput: { value: null }, tVol: { value: this.half.texture }, uHalfRes: { value: new THREE.Vector2(1, 1) } },
+      uniforms: { ...common, tInput: { value: null }, tVol: { value: this.half.texture }, uVolOnly: { value: 0 }, uHalfRes: { value: new THREE.Vector2(1, 1) } },
     });
     // Both materials must see the same tDepth/camera uniform objects.
     this.comp.uniforms.tDepth = this.march.uniforms.tDepth;
@@ -205,6 +228,10 @@ export class VolumetricPass extends Pass {
     this.playerLight.getWorldPosition(u.uPlayerPos.value);
     u.uPlayerColor.value.copy(this.playerLight.color).multiplyScalar(this.playerLight.intensity);
     u.uPlayerRadius.value = this.playerLight.distance;
+    const ps = this.playerLight.shadow;
+    u.tPlayerShadow.value = ps.map?.depthTexture ?? null;
+    u.uPlayerNear.value = ps.camera.near;
+    u.uPlayerFar.value = ps.camera.far;
 
     this.fullscreenMaterial = this.march;
     renderer.setRenderTarget(this.half);

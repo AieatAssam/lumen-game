@@ -9,6 +9,7 @@ const q = new URLSearchParams(location.search);
 const seed = Number.parseInt(q.get('seed') ?? '1', 10) || 1;
 const luminance = THREE.MathUtils.clamp(Number.parseFloat(q.get('luminance') ?? '0.5') || 0, 0, 1);
 const still = q.get('still') === '1';
+const off = new Set((q.get('off') ?? '').split(','));
 
 declare global { interface Window { __lumen: { ready: boolean; frameMs: number } } }
 window.__lumen = { ready: false, frameMs: 0 };
@@ -25,10 +26,13 @@ world.player.setLuminance(luminance);
 const { camera, scene } = world;
 
 const volumetric = new VolumetricPass(camera, world.moon, world.player.light, {
-  ground: 0.012, haze: 0.0009, ambient: new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 180,
+  ground: 0.008, haze: 0.0009, ambient: new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 140, moonScatter: 4,
 }, worldUniforms.uSeedOffset.value, worldUniforms.uTime);
 const post = createPost(renderer, scene, camera, volumetric, CAMERA_DISTANCE, 1.0);
 post.bloom.intensity = 0.7 + 0.9 * luminance;
+// Debug: ?off=ssao,vol,dof,bloom,grade disables passes; ?volonly=1 shows only fog in-scatter.
+for (const k of Object.keys(post.passes) as (keyof typeof post.passes)[]) if (off.has(k)) post.passes[k].enabled = false;
+volumetric.volumeOnly = q.get('volonly') === '1';
 
 function resize(): void {
   camera.aspect = window.innerWidth / window.innerHeight;

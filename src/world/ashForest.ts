@@ -102,7 +102,7 @@ export function buildAshForest(seed: number): AshForest {
   scene.add(groundMesh);
 
   // Sky
-  const moonDir = new THREE.Vector3(-0.2, 0.1, -1).normalize();
+  const moonDir = new THREE.Vector3(-0.38, 0.3, -1).normalize();
   scene.add(createSky(moonDir, { value: worldUniforms.uSeedOffset.value }, worldUniforms.uTime));
 
   // Far mountains
@@ -135,7 +135,7 @@ export function buildAshForest(seed: number): AshForest {
 
   // Stump with smouldering coals beside the player.
   const stumpX = 2.3, stumpZ = -0.9;
-  const stump = new THREE.Mesh(treeGeometry(mulberry32(seed + 7), 1.9, 0.36), bark);
+  const stump = new THREE.Mesh(treeGeometry(mulberry32(seed + 7), 2.4, 0.4, 0), bark);
   stump.position.set(stumpX, groundY(stumpX, stumpZ), stumpZ);
   stump.castShadow = stump.receiveShadow = true;
   scene.add(stump);
@@ -192,11 +192,11 @@ export function buildAshForest(seed: number): AshForest {
 
   // Lights: low moon behind the forest (back light through the fog), faint sky and ember bounce.
   const moon = new THREE.DirectionalLight(new THREE.Color(0.62, 0.72, 1.0), 0.35);
-  moon.target.position.set(0, 0, -10);
-  moon.position.copy(moon.target.position).addScaledVector(moonDir, 160);
+  moon.target.position.set(0, 0, -45);
+  moon.position.copy(moon.target.position).addScaledVector(moonDir, 220);
   moon.castShadow = true;
-  moon.shadow.mapSize.set(2048, 2048);
-  Object.assign(moon.shadow.camera, { left: -45, right: 45, top: 22, bottom: -12, near: 20, far: 320 });
+  moon.shadow.mapSize.set(4096, 4096);
+  Object.assign(moon.shadow.camera, { left: -70, right: 70, top: 45, bottom: -45, near: 60, far: 420 });
   moon.shadow.bias = -0.0004;
   moon.shadow.normalBias = 0.03;
   scene.add(moon, moon.target);
