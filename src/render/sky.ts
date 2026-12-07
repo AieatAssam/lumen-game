@@ -32,7 +32,7 @@ export function createSky(moonDir: THREE.Vector3, seedOffset: { value: THREE.Vec
 
         float cm = dot(d, uMoonDir);
         vec3 moonC = vec3(0.75, 0.82, 1.0);
-        col += moonC * (0.0035 * exp((cm - 1.0) * 40.0) + 0.0012 * exp((cm - 1.0) * 6.0));
+        col += moonC * (0.03 * exp((cm - 1.0) * 400.0) + 0.008 * exp((cm - 1.0) * 40.0) + 0.0015 * exp((cm - 1.0) * 6.0));
 
         // Stars on a 3D cell grid, dimmed by haze near the horizon.
         vec3 sp = d * 220.0;
@@ -46,14 +46,14 @@ export function createSky(moonDir: THREE.Vector3, seedOffset: { value: THREE.Vec
         }
 
         // Moon disk.
-        float mr = 0.0115;
+        float mr = 0.016;
         float md = acos(clamp(cm, -1.0, 1.0));
         if (md < mr * 1.05) {
           vec3 up = normalize(cross(uMoonDir, vec3(0.0, 1.0, 0.0)));
           vec2 q = vec2(dot(d - uMoonDir, up), dot(d - uMoonDir, cross(up, uMoonDir))) / mr;
           float mu = sqrt(max(1.0 - dot(q, q), 0.0));
           float maria = 0.75 + 0.25 * fbm(vec3(q * 2.5, 4.0), 4);
-          col += moonC * 3.0 * (0.4 + 0.6 * mu) * maria * smoothstep(1.0, 0.97, length(q));
+          col += moonC * 9.0 * (0.4 + 0.6 * mu) * maria * smoothstep(1.0, 0.97, length(q));
         }
 
         // Cloud deck: projected noise, silver-lit near the moon, fire-lit from below near the horizon.

@@ -24,6 +24,7 @@ document.body.appendChild(renderer.domElement);
 
 const world = buildAshForest(seed);
 world.player.setLuminance(luminance);
+worldUniforms.uGlow.value = 0.6 + 1.2 * luminance; // embers and cracks flare as the world relights
 const { camera, scene } = world;
 
 const volumetric = new VolumetricPass(camera, world.moon, world.player.light, {
@@ -32,12 +33,15 @@ const volumetric = new VolumetricPass(camera, world.moon, world.player.light, {
 // SSAOEffect fills its noise texture with Math.random; seed it so the same seed gives the same frame.
 const mathRandom = Math.random;
 Math.random = mulberry32(seed ^ 0x55a0);
-const post = createPost(renderer, scene, camera, volumetric, CAMERA_DISTANCE, 1.0, Number(q.get('dirt') ?? 0.2));
+const post = createPost(renderer, scene, camera, volumetric, CAMERA_DISTANCE, 1.0, Number(q.get('dirt') ?? 0.2),
+  0.8 + 0.55 * luminance); // luminance brings colour back into the world
 Math.random = mathRandom;
 post.bloom.intensity = 0.7 + 0.9 * luminance;
 // Debug: ?off=ssao,vol,dof,bloom,grade disables passes; ?volonly=1 shows only fog in-scatter.
 for (const k of Object.keys(post.passes) as (keyof typeof post.passes)[]) if (off.has(k)) post.passes[k].enabled = false;
 volumetric.volumeOnly = q.get('volonly') === '1';
+if (off.has('materials')) scene.overrideMaterial = new THREE.MeshStandardMaterial();
+if (off.has('shadowupdate')) { renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true; }
 
 function resize(): void {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -65,7 +69,7 @@ function benchmark(): void {
   const gl = renderer.getContext();
   const px = new Uint8Array(4);
   gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-  const n = 20, t0 = performance.now();
+  const n = 60, t0 = performance.now();
   for (let i = 0; i < n; i++) { post.composer.render(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
   window.__lumen.frameMs = (performance.now() - t0) / n;
   window.__lumen.ready = true;

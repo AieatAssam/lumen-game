@@ -32,13 +32,13 @@ uniform vec2 uRes;
 varying vec2 vUv;
 out vec4 outColor;
 
-const int STEPS = 48;
+const int STEPS = 28;
 
 float hg(float c, float g) { float g2 = g * g; return (1.0 - g2) / (12.566 * pow(1.0 + g2 - 2.0 * g * c, 1.5)); }
 
 // Two layers: a ground mist (scale height 2.5 m) and a thinner haze (scale height 70 m).
 float density(vec3 p) {
-  float n = fbm(p * vec3(0.06, 0.12, 0.06) + vec3(uTime * 0.03, 0.0, uTime * 0.01) + uSeedOffset, 3) * 0.5 + 0.5;
+  float n = fbm(p * vec3(0.06, 0.12, 0.06) + vec3(uTime * 0.03, 0.0, uTime * 0.01) + uSeedOffset, 2) * 0.5 + 0.5;
   return uGround * exp(-max(p.y + 1.0, 0.0) / 2.5) * (0.25 + 1.5 * n * n) + uHaze * exp(-max(p.y, 0.0) / 70.0) * (0.6 + 0.8 * n);
 }
 
@@ -100,7 +100,7 @@ void main() {
   if (h2 < R * R) {
     float span = sqrt(R * R - h2);
     float t0 = max(0.0, b - span), t1 = min(tEnd, b + span);
-    const int PSTEPS = 32;
+    const int PSTEPS = 16;
     float dtp = (t1 - t0) / float(PSTEPS);
     for (int i = 0; i < PSTEPS; i++) {
       float t = t0 + (float(i) + jit) * dtp;

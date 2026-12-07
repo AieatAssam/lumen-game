@@ -3,7 +3,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm2, mulberry32, range, type Rng, valueNoise2D } from '../rng';
 import { proceduralMaterial, worldUniforms } from '../render/materials';
 import { createSky } from '../render/sky';
-import { Player } from '../render/player';
+import { Player, kelvin } from '../render/player';
 import { makeGround, type Ground } from './terrain';
 import { treeGeometry } from './trees';
 
@@ -37,7 +37,7 @@ function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, list: Placeme
 
 // Displaced icosphere rock. Vertices are merged first so displacement keeps the surface closed.
 function rockGeometry(rng: Rng): THREE.BufferGeometry {
-  const g = mergeVertices(new THREE.IcosahedronGeometry(1, 5));
+  const g = mergeVertices(new THREE.IcosahedronGeometry(1, 4));
   const n = valueNoise2D(Math.floor(rng() * 1e9));
   const p = g.attributes.position as THREE.BufferAttribute;
   const sq = new THREE.Vector3(range(rng, 0.8, 1.6), range(rng, 0.5, 1.0), range(rng, 0.8, 1.3));
@@ -89,7 +89,8 @@ export function buildAshForest(seed: number): AshForest {
   const h0 = ground.height(0);
   const camera = new THREE.PerspectiveCamera(18, 16 / 9, 0.5, 6000);
   camera.position.set(0, h0 + 1.7, CAMERA_DISTANCE);
-  camera.lookAt(0, h0 + 1.15, 0);
+  camera.lookAt(0, h0 + 1.9, 0);
+  camera.layers.enable(1); // the player's cloak, see Player
 
   const bark = proceduralMaterial('bark', 0.012);
   const ash = proceduralMaterial('ash', 0.035);
@@ -102,7 +103,7 @@ export function buildAshForest(seed: number): AshForest {
   scene.add(groundMesh);
 
   // Sky
-  const moonDir = new THREE.Vector3(-0.38, 0.3, -1).normalize();
+  const moonDir = new THREE.Vector3(-0.1, 0.12, -1).normalize(); // in frame, upper left of centre
   scene.add(createSky(moonDir, { value: worldUniforms.uSeedOffset.value }, worldUniforms.uTime));
 
   // Far mountains
@@ -113,7 +114,8 @@ export function buildAshForest(seed: number): AshForest {
   // Trees: a handful of variants, instanced.
   const variants = Array.from({ length: 8 }, () => treeGeometry(rng, range(rng, 9, 22), range(rng, 0.22, 0.45)));
   const lists: Placement[][] = variants.map(() => []);
-  const put = (x: number, z: number, s: number) => lists[Math.floor(rng() * variants.length)].push({ x, y: groundY(x, z), z, s, ry: rng() * Math.PI * 2 });
+  const farLists: Placement[][] = variants.map(() => []);
+  const put = (x: number, z: number, s: number) => (z < -30 ? farLists : lists)[Math.floor(rng() * variants.length)].push({ x, y: groundY(x, z), z, s, ry: rng() * Math.PI * 2 });
   // Foreground, out of focus, framing the shot.
   put(-4.6, 11, 1.1);
   put(5.9, 8.5, 1.3);
@@ -126,12 +128,13 @@ export function buildAshForest(seed: number): AshForest {
     put(x, z, range(rng, 0.8, 1.25));
   }
   // Mid-background tree lines, thinning into the fog.
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 170; i++) {
     const z = -30 - Math.pow(rng(), 1.2) * 330;
     const half = 0.3 * (CAMERA_DISTANCE - z) + 15;
     put(range(rng, -half, half), z, range(rng, 0.7, 1.2));
   }
-  variants.forEach((g, i) => scene.add(instanced(g, bark, lists[i])));
+  // Mid-background trees sit outside both shadow frusta: skip them in the shadow passes.
+  variants.forEach((g, i) => scene.add(instanced(g, bark, lists[i]), instanced(g, bark, farLists[i], false)));
 
   // Stump with smouldering coals beside the player.
   const stumpX = 2.3, stumpZ = -0.9;
@@ -159,22 +162,39 @@ export function buildAshForest(seed: number): AshForest {
   }
   rocks.forEach((g, i) => scene.add(instanced(g, rock, rockLists[i])));
 
-  // Embers: coals around the stump, sparks in the air. Emissive HDR, they feed bloom.
-  const ember = new THREE.Color(1.0, 0.3, 0.05);
+  // Embers: glowing coals at the stump's foot, plumes of sparks rising from the stump and two trunk hot
+  // spots (drifting downwind, shrinking and cooling as they climb), and only a few strays elsewhere.
+  // Brightness is log-distributed and colour comes from a black-body temperature per spark.
   const emberGeo = new THREE.IcosahedronGeometry(1, 1);
   const emberMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const embers: { p: Placement; c: number }[] = [];
+  const embers: { p: Placement; k: number; b: number }[] = [];
+  const logB = (lo: number, hi: number) => lo * Math.pow(hi / lo, rng());
   for (let i = 0; i < 46; i++) {
     const a = rng() * Math.PI * 2, r = 0.25 + Math.pow(rng(), 2) * 1.1;
     const x = stumpX + Math.cos(a) * r, z = stumpZ + Math.sin(a) * r * 0.7;
-    embers.push({ p: { x, y: groundY(x, z) + 0.01, z, s: range(rng, 0.012, 0.045), ry: 0 }, c: range(rng, 1.5, 14) });
+    embers.push({ p: { x, y: groundY(x, z) + 0.01, z, s: range(rng, 0.01, 0.045), ry: 0 }, k: range(rng, 1100, 1900), b: logB(1, 12) });
   }
-  for (let i = 0; i < 70; i++) {
-    const x = range(rng, -12, 12), z = range(rng, -14, 7);
-    embers.push({ p: { x, y: groundY(x, z) + range(rng, 0.3, 6), z, s: range(rng, 0.006, 0.016), ry: 0 }, c: range(rng, 8, 40) });
+  const plume = (x0: number, y0: number, z0: number, n: number, height: number) => {
+    for (let i = 0; i < n; i++) {
+      const t = Math.pow(rng(), 1.6); // most sparks stay low
+      const h = t * height;
+      const spread = 0.12 + 0.3 * h;
+      embers.push({
+        p: { x: x0 + range(rng, -1, 1) * spread * (1 + h * 0.25) + h * h * 0.1, y: y0 + h, z: z0 + range(rng, -1, 1) * spread * 0.6, s: (0.004 + 0.016 * Math.pow(rng(), 3)) * (1.2 - t * 0.6), ry: 0 },
+        k: 2300 - 900 * t + range(rng, -250, 250),
+        b: logB(4, 60) * (1 - 0.7 * t),
+      });
+    }
+  };
+  plume(stumpX, groundY(stumpX, stumpZ) + 1.6, stumpZ, 110, 5);
+  const hotTrees = lists.flat().filter((p) => p.z < -4 && p.z > -16).slice(0, 2);
+  hotTrees.forEach((p) => plume(p.x, p.y + 0.6, p.z, 35, 4));
+  for (let i = 0; i < 16; i++) {
+    const x = range(rng, -12, 12), z = range(rng, -14, 1);
+    embers.push({ p: { x, y: groundY(x, z) + range(rng, 0.5, 6), z, s: range(rng, 0.004, 0.012), ry: 0 }, k: range(rng, 1300, 2200), b: logB(3, 40) });
   }
   const emberMesh = instanced(emberGeo, emberMat, embers.map((e) => e.p), false);
-  embers.forEach((e, i) => emberMesh.setColorAt(i, ember.clone().multiplyScalar(e.c)));
+  embers.forEach((e, i) => emberMesh.setColorAt(i, kelvin(e.k).multiplyScalar(e.b)));
   scene.add(emberMesh);
   const coalLight = new THREE.PointLight(new THREE.Color(1.0, 0.35, 0.08), 3, 6, 2);
   coalLight.position.set(stumpX, groundY(stumpX, stumpZ) + 0.35, stumpZ + 0.2);
@@ -184,6 +204,7 @@ export function buildAshForest(seed: number): AshForest {
   const flakes: Placement[] = [];
   for (let i = 0; i < 2600; i++) {
     const z = range(rng, -18, 22);
+    if (z > 6 && rng() < 0.75) continue; // few out-of-focus flakes in front of the lens
     const half = 0.3 * (CAMERA_DISTANCE - z) + 1;
     const x = range(rng, -half, half);
     flakes.push({ x, y: groundY(x, Math.min(z, 2)) + range(rng, 0.1, 8), z, s: range(rng, 0.015, 0.04), ry: rng() * 6.28, tilt: rng() * 6.28 });
@@ -205,8 +226,9 @@ export function buildAshForest(seed: number): AshForest {
   scene.add(moon, moon.target);
   scene.add(new THREE.HemisphereLight(new THREE.Color(0.05, 0.06, 0.09), new THREE.Color(0.06, 0.025, 0.01), 0.25));
 
-  const player = new Player();
+  const player = new Player(seed);
   player.group.position.set(0, h0, 0);
+  player.updateMatrices();
   scene.add(player.group);
 
   return { scene, camera, moon, player, ground };

@@ -60,13 +60,13 @@ class GrainEffect extends Effect {
 
 // Ash-forest grade, generated as a 3D LUT over display-referred (sRGB) values:
 // cool charcoal shadows, ember-warm highlights, restrained saturation, gentle S-curve.
-function ashForestLUT(size = 32): LookupTexture {
+function ashForestLUT(saturation: number, size = 32): LookupTexture {
   const data = new Float32Array(size * size * size * 4);
   let i = 0;
   for (let b = 0; b < size; b++) for (let g = 0; g < size; g++) for (let r = 0; r < size; r++) {
     let c = [r / (size - 1), g / (size - 1), b / (size - 1)];
     const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    c = c.map((v) => l + (v - l) * 0.82); // desaturate
+    c = c.map((v) => l + (v - l) * saturation);
     const sh = Math.max(0, 1 - l * 3), hi = Math.min(1, Math.max(0, (l - 0.35) / 0.65));
     const shadowTint = [-0.006, 0.004, 0.018], highTint = [0.045, 0.012, -0.04];
     c = c.map((v, k) => v + shadowTint[k] * sh + highTint[k] * hi);
@@ -82,14 +82,14 @@ export interface PostChain {
   bloom: BloomEffect;
   grain: GrainEffect;
   /** Passes by name, for debug toggling (?off=ssao,dof,...). */
-  passes: Record<'ssao' | 'vol' | 'dof' | 'bloom' | 'grade', { enabled: boolean }>;
+  passes: Record<'normal' | 'ssao' | 'vol' | 'dof' | 'bloom' | 'grade', { enabled: boolean }>;
 }
 
 export function createPost(
   renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera,
-  volumetric: VolumetricPass, focusDistance: number, exposure: number, lensDirt: number,
+  volumetric: VolumetricPass, focusDistance: number, exposure: number, lensDirt: number, saturation: number,
 ): PostChain {
-  const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: 4 });
+  const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: Number(new URLSearchParams(location.search).get('msaa') ?? 4) });
   composer.addPass(new RenderPass(scene, camera));
 
   // 1. SSAO
@@ -122,10 +122,10 @@ export function createPost(
   const grain = new GrainEffect(0.06);
   const gradePass = new EffectPass(camera,
     new ToneMappingEffect({ mode: ToneMappingMode.AGX }),
-    new LUT3DEffect(ashForestLUT(), { tetrahedralInterpolation: true }),
+    new LUT3DEffect(ashForestLUT(saturation), { tetrahedralInterpolation: true }),
     new VignetteEffect({ offset: 0.25, darkness: 0.62 }),
     grain,
   );
   composer.addPass(gradePass);
-  return { composer, bloom, grain, passes: { ssao: ssaoPass, vol: volumetric, dof: dofPass, bloom: bloomPass, grade: gradePass } };
+  return { composer, bloom, grain, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, bloom: bloomPass, grade: gradePass } };
 }

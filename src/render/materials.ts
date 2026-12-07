@@ -16,21 +16,21 @@ export type SurfaceKind = 'bark' | 'ash' | 'rock';
 // Each surface writes height (for bump), albedo, roughness multiplier and emission from world position P and normal N.
 const SURFACES: Record<SurfaceKind, string> = {
   ash: /* glsl */ `
-    float big = fbm(P * 0.18, 4);
-    float mid = triFbm(P * 1.4, N, 4);
+    float big = fbm(P * 0.18, 3);
+    float mid = fbm(P * 1.4, 3); // solid 3D noise: no seams on a heightfield, a third of triplanar's cost
     float fine = snoise(P * 11.0);
     float chunks = smoothstep(0.55, 0.75, snoise(P * 4.0 + 5.0));
-    lH = big * 0.5 + mid * 0.35 + chunks * 0.2;
+    lH = big * 0.5 + mid * 0.35 + chunks * 0.08;
     float up = smoothstep(0.35, 0.9, N.y);
     float cover = smoothstep(0.1, 0.55, mid + big * 0.6) * up;
     vec3 charcoal = vec3(0.028, 0.024, 0.021);
-    vec3 ashC = vec3(0.125, 0.118, 0.11) * (0.8 + 0.2 * fine);
+    vec3 ashC = vec3(0.13, 0.116, 0.1) * (0.8 + 0.2 * fine);
     lAlbedo = mix(charcoal * (0.7 + 0.6 * mid), ashC, cover * (1.0 - chunks));
     float wet = uWetness * smoothstep(-0.1, -0.45, big) * (1.0 - cover);
     lAlbedo *= 1.0 - 0.55 * wet;
     lRough = mix(0.97, 0.22, wet);
     float e = smoothstep(0.9, 0.97, snoise(P * 1.7 + 13.0) * 0.5 + 0.5) * (1.0 - cover) * smoothstep(0.2, 0.6, fine * 0.5 + 0.5);
-    lEmit = uEmberColor * e * uGlow * 0.35;
+    lEmit = uEmberColor * e * uGlow * 0.35 * smoothstep(3.0, 0.5, vLWorld.z); // no ember bokeh in the lower foreground
   `,
   bark: /* glsl */ `
     float n = fbm(P * vec3(5.0, 0.7, 5.0), 4);
@@ -39,7 +39,7 @@ const SURFACES: Record<SurfaceKind, string> = {
     float cracks = max(pow(c, 10.0), pow(c2, 14.0) * smoothstep(0.0, 0.5, n + 0.3));
     lH = n * 0.45 - cracks * 0.7 + triFbm(P * 9.0, N, 2) * 0.08;
     vec3 charred = vec3(0.022, 0.019, 0.017);
-    vec3 grey = vec3(0.17, 0.16, 0.15);
+    vec3 grey = vec3(0.1, 0.09, 0.08);
     lAlbedo = mix(grey * (0.6 + 0.4 * n), charred, clamp(uSoot + 0.35 * n + 0.15, 0.0, 1.0));
     lAlbedo *= 1.0 - 0.6 * cracks;
     lRough = 0.9 - 0.35 * smoothstep(0.2, 0.7, n);
