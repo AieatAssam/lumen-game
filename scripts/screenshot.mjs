@@ -1,7 +1,8 @@
 // Serves dist/ with `vite preview`, opens it in headless Chromium with WebGL2,
 // saves a 1920x1080 PNG to screenshots/ and prints console errors.
 // Run after `npm run build`.
-// Usage: node scripts/screenshot.mjs [query] [out.png], e.g. "seed=1&luminance=0.5&still=1" screenshots/l05.png
+// Usage: [AT=<sim seconds>] node scripts/screenshot.mjs [query] [out.png], e.g. "demo=run-jump&still=1" screenshots/run.png
+// AT waits until the simulation clock (window.__lumen.time) reaches that time before capturing: demo frames are deterministic.
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
@@ -34,6 +35,7 @@ try {
   page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`));
   await page.goto(URL, { waitUntil: 'load' });
   await page.waitForFunction(() => window.__lumen?.ready, null, { timeout: 60000 });
+  if (process.env.AT) await page.waitForFunction((at) => window.__lumen.time >= at, Number(process.env.AT), { timeout: 120000, polling: 16 });
   console.log(`Frame time: ${(await page.evaluate(() => window.__lumen.frameMs)).toFixed(1)} ms`);
   const webgl2 = await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'));
   console.log(`WebGL2 available: ${webgl2}`);
