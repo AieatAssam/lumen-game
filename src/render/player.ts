@@ -89,9 +89,9 @@ export class Player {
     const temp = 1700 + 3800 * Math.pow(lum, 0.8);
     kelvin(temp, this.tmp);
     this.light.color.copy(this.tmp);
-    this.light.intensity = 3 + 400 * Math.pow(lum, 1.6);
+    this.light.intensity = 3 + 300 * Math.pow(lum, 1.6);
     this.light.distance = 5 + 45 * lum;
     this.light.shadow.camera.far = this.light.distance;
-    this.coreMat.uniforms.uColor.value.copy(kelvin(temp + 1200, this.tmp)).multiplyScalar(3 + 22 * lum);
+    this.coreMat.uniforms.uColor.value.copy(kelvin(temp + 300 + 900 * lum, this.tmp)).multiplyScalar(0.9 + 24 * lum);
   }
 }

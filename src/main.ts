@@ -3,6 +3,7 @@ import { buildAshForest, CAMERA_DISTANCE } from './world/ashForest';
 import { worldUniforms } from './render/materials';
 import { VolumetricPass } from './render/volumetric';
 import { createPost } from './render/post';
+import { mulberry32 } from './rng';
 
 // Milestone 1 look test. URL: ?seed=<int>&luminance=<0..1>&still=1 (still freezes time for reproducible frames).
 const q = new URLSearchParams(location.search);
@@ -28,7 +29,11 @@ const { camera, scene } = world;
 const volumetric = new VolumetricPass(camera, world.moon, world.player.light, {
   ground: 0.008, haze: 0.0009, ambient: new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 140, moonScatter: 4,
 }, worldUniforms.uSeedOffset.value, worldUniforms.uTime);
+// SSAOEffect fills its noise texture with Math.random; seed it so the same seed gives the same frame.
+const mathRandom = Math.random;
+Math.random = mulberry32(seed ^ 0x55a0);
 const post = createPost(renderer, scene, camera, volumetric, CAMERA_DISTANCE, 1.0);
+Math.random = mathRandom;
 post.bloom.intensity = 0.7 + 0.9 * luminance;
 // Debug: ?off=ssao,vol,dof,bloom,grade disables passes; ?volonly=1 shows only fog in-scatter.
 for (const k of Object.keys(post.passes) as (keyof typeof post.passes)[]) if (off.has(k)) post.passes[k].enabled = false;
