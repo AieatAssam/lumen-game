@@ -1,0 +1,94 @@
+import * as THREE from 'three';
+import { Player } from '../render/player';
+import { LEVEL, type Ground } from '../world/terrain';
+import { newMoveState, stepController, TUNING, type Input, type MoveState } from './controller';
+import { CHAR_FOOT, Physics } from './physics';
+import type { RawInput } from './input';
+
+export const DT = 1 / 60;
+const MAX_FRAME = 0.25;
+
+/** Fixed-step simulation: controller, Rapier body, rig, and a spring camera. Render interpolates between ticks. */
+export class Game {
+  readonly phys: Physics;
+  readonly move: MoveState = newMoveState();
+  /** Body centre, world space. */
+  x: number; y: number;
+  prevX: number; prevY: number;
+  /** Camera position (world). */
+  camX: number; camY: number; camVX = 0; camVY = 0;
+  prevCamX: number; prevCamY: number;
+  tick = 0;
+  private acc = 0;
+  private prevJump = false;
+
+  constructor(private readonly ground: Ground, private readonly player: Player, private readonly camera: THREE.PerspectiveCamera, startX: number) {
+    this.phys = new Physics(ground, startX);
+    this.x = this.prevX = startX;
+    this.y = this.prevY = ground.height(startX) + CHAR_FOOT;
+    this.camX = this.prevCamX = startX;
+    this.camY = this.prevCamY = ground.height(startX) + 1.7;
+  }
+
+  get simTime(): number { return this.tick * DT; }
+  get grounded(): boolean { return this.move.grounded; }
+
+  /** Advances simulation by real frame time. Returns the interpolation factor for rendering. */
+  advance(frameDt: number, sample: (time: number) => RawInput): number {
+    this.acc += Math.min(frameDt, MAX_FRAME);
+    while (this.acc >= DT) {
+      this.acc -= DT;
+      const raw = sample(this.simTime); // per tick, so scripted demos are independent of frame timing
+      this.step({ move: raw.move, jumpPressed: raw.jump && !this.prevJump, jumpHeld: raw.jump });
+      this.prevJump = raw.jump;
+    }
+    return this.acc / DT;
+  }
+
+  /** One fixed tick. Public so checks and demos can drive the simulation deterministically. */
+  step(input: Input): void {
+    this.prevX = this.x; this.prevY = this.y; this.prevCamX = this.camX; this.prevCamY = this.camY;
+    const ev = stepController(this.move, input, this.phys.contacts, DT, TUNING);
+    const r = this.phys.move(this.x, this.y, this.move.vx * DT, this.move.vy * DT);
+    // Blocked motion kills velocity in that axis, so the controller does not build up against walls.
+    if (Math.abs(r.vx - this.move.vx * DT) > 1e-5) this.move.vx = r.vx / DT;
+    if (Math.abs(r.vy - this.move.vy * DT) > 1e-5) this.move.vy = r.vy / DT;
+    this.x = r.x; this.y = r.y;
+    this.player.tick(DT, {
+      x: this.x, y: this.y, vx: this.move.vx, vy: this.move.vy, grounded: this.move.grounded,
+      wall: this.move.wall, wallSliding: this.move.wallSliding, jumped: ev.jump || ev.wallJump, landed: ev.land,
+      maxSpeed: TUNING.maxSpeed,
+    });
+    this.stepCamera();
+    this.tick++;
+  }
+
+  // Spring follow with look-ahead: the target leads the player along its velocity; the spring overshoots slightly.
+  private stepCamera(): void {
+    const k = 22, c = 2 * Math.sqrt(k) * 0.85;
+    const tx = this.x + THREE.MathUtils.clamp(this.move.vx * 0.35, -4, 4);
+    const ty = this.ground.height(tx) + 1.7;
+    this.camVX += (k * (tx - this.camX) - c * this.camVX) * DT;
+    this.camVY += (k * (ty - this.camY) - c * this.camVY) * DT;
+    this.camX += this.camVX * DT;
+    this.camY += this.camVY * DT;
+  }
+
+  /** Writes the interpolated player and camera state. Call once per display frame. */
+  render(alpha: number): void {
+    const x = this.prevX + (this.x - this.prevX) * alpha;
+    const y = this.prevY + (this.y - this.prevY) * alpha;
+    const cx = this.prevCamX + (this.camX - this.prevCamX) * alpha;
+    const cy = this.prevCamY + (this.camY - this.prevCamY) * alpha;
+    this.player.group.position.set(x, y - CHAR_FOOT, 0);
+    this.player.render(alpha);
+    this.camera.position.set(cx, cy, this.camera.position.z);
+    this.camera.lookAt(cx, cy + 0.2, 0);
+  }
+
+  get info(): string {
+    const m = this.move;
+    const state = m.wallSliding ? 'wall slide' : m.grounded ? 'ground' : 'air';
+    return `state ${state}  vx ${m.vx.toFixed(2)}  vy ${m.vy.toFixed(2)}  x ${this.x.toFixed(2)}  y ${this.y.toFixed(2)}  t ${this.simTime.toFixed(2)}`;
+  }
+}

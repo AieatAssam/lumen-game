@@ -5,6 +5,7 @@ import { proceduralMaterial, worldUniforms } from '../render/materials';
 import { createSky } from '../render/sky';
 import { Player, kelvin } from '../render/player';
 import { makeGround, type Ground } from './terrain';
+import { buildLevelMeshes } from './level';
 import { treeGeometry } from './trees';
 
 export const CAMERA_DISTANCE = 28;
@@ -101,6 +102,9 @@ export function buildAshForest(seed: number): AshForest {
   groundMesh.receiveShadow = true;
   groundMesh.castShadow = true;
   scene.add(groundMesh);
+
+  // Level dressing: wall and ledge, collidable.
+  scene.add(buildLevelMeshes(ground));
 
   // Sky
   const moonDir = new THREE.Vector3(-0.1, 0.12, -1).normalize(); // in frame, upper left of centre
@@ -226,8 +230,7 @@ export function buildAshForest(seed: number): AshForest {
   scene.add(moon, moon.target);
   scene.add(new THREE.HemisphereLight(new THREE.Color(0.05, 0.06, 0.09), new THREE.Color(0.06, 0.025, 0.01), 0.25));
 
-  const player = new Player(seed);
-  player.group.position.set(0, h0, 0);
+  const player = new Player(seed, ground);
   player.updateMatrices();
   scene.add(player.group);
 
