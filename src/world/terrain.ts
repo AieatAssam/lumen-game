@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { fbm2, valueNoise2D } from '../rng';
 
+/** Play-strip extent and the Milestone 2 level dressing (wall and ledge). Physics and meshes both read this. */
+export const LEVEL = { x0: -60, x1: 190, wallX: 70, wallH: 4.2, ledgeX0: 100, ledgeX1: 112, ledgeH: 2.2 };
+
 export interface Ground {
   /** The play plane's 1D height function. Collision (Milestone 2) must read this same function. */
   height: (x: number) => number;
@@ -30,12 +33,13 @@ export function makeGround(seed: number): Ground {
   const zs: number[] = [];
   for (let z = 14; z > -2; z -= 0.25) zs.push(z);
   for (let z = -2; z > -1500; z -= 0.25 + (-2 - z) * 0.03) zs.push(z);
-  const nx = 640;
+  const nx = 880;
   const pos: number[] = [];
   for (const z of zs) {
-    const half = 70 + Math.max(0, -z) * 0.45;
+    const back = Math.max(0, -z) * 0.45;
+    const xa = LEVEL.x0 - 40 - back, xb = LEVEL.x1 + 40 + back;
     for (let i = 0; i <= nx; i++) {
-      const x = -half + (2 * half * i) / nx;
+      const x = xa + ((xb - xa) * i) / nx;
       pos.push(x, groundY(x, z), z);
     }
   }
