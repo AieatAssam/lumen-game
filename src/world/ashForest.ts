@@ -1,0 +1,210 @@
+import * as THREE from 'three';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { fbm2, mulberry32, range, type Rng, valueNoise2D } from '../rng';
+import { proceduralMaterial, worldUniforms } from '../render/materials';
+import { createSky } from '../render/sky';
+import { Player } from '../render/player';
+import { makeGround, type Ground } from './terrain';
+import { treeGeometry } from './trees';
+
+export const CAMERA_DISTANCE = 28;
+
+export interface AshForest {
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  moon: THREE.DirectionalLight;
+  player: Player;
+  ground: Ground;
+}
+
+interface Placement { x: number; y: number; z: number; s: number; ry: number; tilt?: number }
+
+function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, list: Placement[], shadows = true): THREE.InstancedMesh {
+  const m = new THREE.InstancedMesh(geo, mat, list.length);
+  const o = new THREE.Object3D();
+  list.forEach((p, i) => {
+    o.position.set(p.x, p.y, p.z);
+    o.rotation.set(p.tilt ?? 0, p.ry, (p.tilt ?? 0) * 0.5);
+    o.scale.setScalar(p.s);
+    o.updateMatrix();
+    m.setMatrixAt(i, o.matrix);
+  });
+  m.computeBoundingSphere();
+  m.castShadow = shadows;
+  m.receiveShadow = true;
+  return m;
+}
+
+// Displaced icosphere rock. Vertices are merged first so displacement keeps the surface closed.
+function rockGeometry(rng: Rng): THREE.BufferGeometry {
+  const g = mergeVertices(new THREE.IcosahedronGeometry(1, 5));
+  const n = valueNoise2D(Math.floor(rng() * 1e9));
+  const p = g.attributes.position as THREE.BufferAttribute;
+  const sq = new THREE.Vector3(range(rng, 0.8, 1.6), range(rng, 0.5, 1.0), range(rng, 0.8, 1.3));
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const d = fbm2(n, x * 1.3 + 3, y * 1.3, 5) + fbm2(n, y * 1.3, z * 1.3 + 7, 5) + fbm2(n, z * 1.3 + 11, x * 1.3, 5);
+    // Fractured facets: quantise part of the displacement.
+    const k = 1 + 0.35 * d + 0.08 * Math.round(d * 4) / 4;
+    p.setXYZ(i, x * k * sq.x, y * k * sq.y, z * k * sq.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+// Far mountain ridge: a curtain of ridged noise with a sloped back.
+function ridgeGeometry(seed: number, z0: number, halfW: number, peak: number): THREE.BufferGeometry {
+  const n = valueNoise2D(seed);
+  const nx = 600, nz = 24, depth = peak * 2.5;
+  const pos: number[] = [];
+  for (let j = 0; j <= nz; j++) {
+    const t = j / nz;
+    for (let i = 0; i <= nx; i++) {
+      const x = -halfW + (2 * halfW * i) / nx;
+      let r = 0, amp = 1, f = 1 / 900, norm = 0;
+      for (let o = 0; o < 6; o++) { const v = 1 - Math.abs(n(x * f, o * 13.1 + t * 2)); r += v * v * amp; norm += amp; amp *= 0.5; f *= 2.1; }
+      r /= norm;
+      const y = (r * peak - 0.25 * peak) * Math.sin(Math.PI * Math.min(1, t * 1.3 + 0.05)) - 20;
+      pos.push(x, y, z0 - t * depth);
+    }
+  }
+  const idx: number[] = [];
+  const w = nx + 1;
+  for (let r = 0; r < nz; r++) for (let i = 0; i < nx; i++) { const a = r * w + i; idx.push(a, a + 1, a + w, a + 1, a + w + 1, a + w); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+export function buildAshForest(seed: number): AshForest {
+  const rng = mulberry32(seed);
+  worldUniforms.uSeedOffset.value.set(range(rng, 0, 100), range(rng, 0, 100), range(rng, 0, 100));
+  const scene = new THREE.Scene();
+  const ground = makeGround(seed);
+  const { groundY } = ground;
+
+  // Camera: long lens on the play plane.
+  const h0 = ground.height(0);
+  const camera = new THREE.PerspectiveCamera(18, 16 / 9, 0.5, 6000);
+  camera.position.set(0, h0 + 1.7, CAMERA_DISTANCE);
+  camera.lookAt(0, h0 + 1.15, 0);
+
+  const bark = proceduralMaterial('bark', 0.012);
+  const ash = proceduralMaterial('ash', 0.035);
+  const rock = proceduralMaterial('rock', 0.03);
+
+  // Ground
+  const groundMesh = new THREE.Mesh(ground.geometry, ash);
+  groundMesh.receiveShadow = true;
+  groundMesh.castShadow = true;
+  scene.add(groundMesh);
+
+  // Sky
+  const moonDir = new THREE.Vector3(-0.2, 0.1, -1).normalize();
+  scene.add(createSky(moonDir, { value: worldUniforms.uSeedOffset.value }, worldUniforms.uTime));
+
+  // Far mountains
+  const mountainMat = new THREE.MeshStandardMaterial({ color: 0x111113, roughness: 0.95 });
+  scene.add(new THREE.Mesh(ridgeGeometry(seed ^ 0x1111, -1700, 1400, 260), mountainMat));
+  scene.add(new THREE.Mesh(ridgeGeometry(seed ^ 0x2222, -3600, 3000, 700), mountainMat));
+
+  // Trees: a handful of variants, instanced.
+  const variants = Array.from({ length: 8 }, () => treeGeometry(rng, range(rng, 9, 22), range(rng, 0.22, 0.45)));
+  const lists: Placement[][] = variants.map(() => []);
+  const put = (x: number, z: number, s: number) => lists[Math.floor(rng() * variants.length)].push({ x, y: groundY(x, z), z, s, ry: rng() * Math.PI * 2 });
+  // Foreground, out of focus, framing the shot.
+  put(-4.6, 11, 1.1);
+  put(5.9, 8.5, 1.3);
+  // Play plane and near background, keeping the player's spot clear.
+  for (let i = 0; i < 26; i++) {
+    const z = range(rng, -1.5, -30);
+    const half = 0.28 * (CAMERA_DISTANCE - z) + 4;
+    const x = range(rng, -half, half);
+    if (Math.abs(x) < 3 && z > -8) continue;
+    put(x, z, range(rng, 0.8, 1.25));
+  }
+  // Mid-background tree lines, thinning into the fog.
+  for (let i = 0; i < 260; i++) {
+    const z = -30 - Math.pow(rng(), 1.2) * 330;
+    const half = 0.3 * (CAMERA_DISTANCE - z) + 15;
+    put(range(rng, -half, half), z, range(rng, 0.7, 1.2));
+  }
+  variants.forEach((g, i) => scene.add(instanced(g, bark, lists[i])));
+
+  // Stump with smouldering coals beside the player.
+  const stumpX = 2.3, stumpZ = -0.9;
+  const stump = new THREE.Mesh(treeGeometry(mulberry32(seed + 7), 1.9, 0.36), bark);
+  stump.position.set(stumpX, groundY(stumpX, stumpZ), stumpZ);
+  stump.castShadow = stump.receiveShadow = true;
+  scene.add(stump);
+
+  // Rocks near, cliffs mid.
+  const rocks = Array.from({ length: 6 }, () => rockGeometry(rng));
+  const rockLists: Placement[][] = rocks.map(() => []);
+  for (let i = 0; i < 46; i++) {
+    const z = range(rng, 4, -32);
+    const half = 0.28 * (CAMERA_DISTANCE - z) + 3;
+    const x = range(rng, -half, half);
+    if (Math.abs(x) < 1.2 && Math.abs(z) < 1.5) continue;
+    const s = range(rng, 0.15, 0.9) * (z < -10 ? 1.8 : 1);
+    rockLists[i % rocks.length].push({ x, y: groundY(x, z) - s * 0.3, z, s, ry: rng() * 6.28, tilt: range(rng, -0.3, 0.3) });
+  }
+  for (let i = 0; i < 7; i++) {
+    const z = range(rng, -90, -260);
+    const x = range(rng, -0.35, 0.35) * (CAMERA_DISTANCE - z);
+    const s = range(rng, 18, 45);
+    rockLists[i % rocks.length].push({ x, y: groundY(x, z) - s * 0.2, z, s, ry: rng() * 6.28 });
+  }
+  rocks.forEach((g, i) => scene.add(instanced(g, rock, rockLists[i])));
+
+  // Embers: coals around the stump, sparks in the air. Emissive HDR, they feed bloom.
+  const ember = new THREE.Color(1.0, 0.3, 0.05);
+  const emberGeo = new THREE.IcosahedronGeometry(1, 1);
+  const emberMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const embers: { p: Placement; c: number }[] = [];
+  for (let i = 0; i < 46; i++) {
+    const a = rng() * Math.PI * 2, r = 0.25 + Math.pow(rng(), 2) * 1.1;
+    const x = stumpX + Math.cos(a) * r, z = stumpZ + Math.sin(a) * r * 0.7;
+    embers.push({ p: { x, y: groundY(x, z) + 0.01, z, s: range(rng, 0.012, 0.045), ry: 0 }, c: range(rng, 1.5, 14) });
+  }
+  for (let i = 0; i < 70; i++) {
+    const x = range(rng, -12, 12), z = range(rng, -14, 7);
+    embers.push({ p: { x, y: groundY(x, z) + range(rng, 0.3, 6), z, s: range(rng, 0.006, 0.016), ry: 0 }, c: range(rng, 8, 40) });
+  }
+  const emberMesh = instanced(emberGeo, emberMat, embers.map((e) => e.p), false);
+  embers.forEach((e, i) => emberMesh.setColorAt(i, ember.clone().multiplyScalar(e.c)));
+  scene.add(emberMesh);
+  const coalLight = new THREE.PointLight(new THREE.Color(1.0, 0.35, 0.08), 3, 6, 2);
+  coalLight.position.set(stumpX, groundY(stumpX, stumpZ) + 0.35, stumpZ + 0.2);
+  scene.add(coalLight);
+
+  // Ash flakes hanging in the air (static for now; GPU particles arrive in Milestone 3).
+  const flakes: Placement[] = [];
+  for (let i = 0; i < 2600; i++) {
+    const z = range(rng, -18, 22);
+    const half = 0.3 * (CAMERA_DISTANCE - z) + 1;
+    const x = range(rng, -half, half);
+    flakes.push({ x, y: groundY(x, Math.min(z, 2)) + range(rng, 0.1, 8), z, s: range(rng, 0.015, 0.04), ry: rng() * 6.28, tilt: rng() * 6.28 });
+  }
+  scene.add(instanced(new THREE.PlaneGeometry(1, 0.7), new THREE.MeshStandardMaterial({ color: 0x5a5755, roughness: 1, side: THREE.DoubleSide }), flakes, false));
+
+  // Lights: low moon behind the forest (back light through the fog), faint sky and ember bounce.
+  const moon = new THREE.DirectionalLight(new THREE.Color(0.62, 0.72, 1.0), 0.35);
+  moon.target.position.set(0, 0, -10);
+  moon.position.copy(moon.target.position).addScaledVector(moonDir, 160);
+  moon.castShadow = true;
+  moon.shadow.mapSize.set(2048, 2048);
+  Object.assign(moon.shadow.camera, { left: -45, right: 45, top: 22, bottom: -12, near: 20, far: 320 });
+  moon.shadow.bias = -0.0004;
+  moon.shadow.normalBias = 0.03;
+  scene.add(moon, moon.target);
+  scene.add(new THREE.HemisphereLight(new THREE.Color(0.05, 0.06, 0.09), new THREE.Color(0.06, 0.025, 0.01), 0.25));
+
+  const player = new Player();
+  player.group.position.set(0, h0, 0);
+  scene.add(player.group);
+
+  return { scene, camera, moon, player, ground };
+}

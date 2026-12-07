@@ -1,50 +1,65 @@
 import * as THREE from 'three';
-import RAPIER from '@dimforge/rapier2d-compat';
-import { noiseGLSL } from './shaders/noise.glsl';
+import { buildAshForest, CAMERA_DISTANCE } from './world/ashForest';
+import { worldUniforms } from './render/materials';
+import { VolumetricPass } from './render/volumetric';
+import { createPost } from './render/post';
 
-async function init(): Promise<void> {
-  await RAPIER.init();
-  console.log(`Rapier ${RAPIER.version()} initialised`);
+// Milestone 1 look test. URL: ?seed=<int>&luminance=<0..1>&still=1 (still freezes time for reproducible frames).
+const q = new URLSearchParams(location.search);
+const seed = Number.parseInt(q.get('seed') ?? '1', 10) || 1;
+const luminance = THREE.MathUtils.clamp(Number.parseFloat(q.get('luminance') ?? '0.5') || 0, 0, 1);
+const still = q.get('still') === '1';
 
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+declare global { interface Window { __lumen: { ready: boolean; frameMs: number } } }
+window.__lumen = { ready: false, frameMs: 0 };
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
+renderer.setPixelRatio(1);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const world = buildAshForest(seed);
+world.player.setLuminance(luminance);
+const { camera, scene } = world;
+
+const volumetric = new VolumetricPass(camera, world.moon, world.player.light, {
+  ground: 0.012, haze: 0.0009, ambient: new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 180,
+}, worldUniforms.uSeedOffset.value, worldUniforms.uTime);
+const post = createPost(renderer, scene, camera, volumetric, CAMERA_DISTANCE, 1.0);
+post.bloom.intensity = 0.7 + 0.9 * luminance;
+
+function resize(): void {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  document.body.appendChild(renderer.domElement);
+  post.composer.setSize(window.innerWidth, window.innerHeight);
+}
+window.addEventListener('resize', resize);
+resize();
 
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x05060a);
-
-  const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.1, 100);
-  camera.position.set(0, 0.6, 6);
-  camera.lookAt(0, 0, 0);
-
-  const light = new THREE.PointLight(0xffb070, 40, 0, 2);
-  light.position.set(2, 2, 3);
-  scene.add(light, new THREE.AmbientLight(0x202838, 0.5));
-
-  const mesh = new THREE.Mesh(
-    new THREE.TorusKnotGeometry(0.9, 0.3, 160, 24),
-    new THREE.MeshStandardMaterial({ color: 0xd8d8e0, roughness: 0.4, metalness: 0.1 }),
-  );
-  scene.add(mesh);
-
-  window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
-  });
-
-  const frame = (): void => {
-    mesh.rotation.y += 0.005;
-    mesh.rotation.x += 0.002;
-    renderer.render(scene, camera);
-    requestAnimationFrame(frame);
-  };
+const timer = new THREE.Timer();
+let frames = 0;
+function frame(): void {
+  timer.update();
+  const t = still ? 0 : timer.getElapsed();
+  worldUniforms.uTime.value = t;
+  post.grain.uniforms.get('frameIndex')!.value = still ? 0 : Math.floor(t * 24);
+  post.composer.render();
+  if (++frames === 20) benchmark();
   requestAnimationFrame(frame);
 }
 
-// Referenced so the shared chunk is compiled into the bundle for later milestones.
-void noiseGLSL;
-
-init().catch((err: unknown) => console.error(err));
+// Times back-to-back frames with a pipeline flush, so the number reflects GPU cost, not vsync.
+function benchmark(): void {
+  const gl = renderer.getContext();
+  const px = new Uint8Array(4);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  const n = 20, t0 = performance.now();
+  for (let i = 0; i < n; i++) { post.composer.render(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+  window.__lumen.frameMs = (performance.now() - t0) / n;
+  window.__lumen.ready = true;
+  console.info(`Lumen: seed ${seed}, luminance ${luminance}, ${window.__lumen.frameMs.toFixed(1)} ms/frame`);
+}
+requestAnimationFrame(frame);
