@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Pass } from 'postprocessing';
-import { noiseGLSL } from '../shaders/noise.glsl';
+import { mulberry32 } from '../rng';
 
 // Volumetric fog. A half-resolution ray march integrates height fog with noise, moon in-scatter
 // shadowed by the moon's shadow map (the light shafts) and the
@@ -20,10 +20,12 @@ vec3 viewPos(vec2 uv, float d) { vec4 v = uProjInv * vec4(vec3(uv, d) * 2.0 - 1.
 `;
 
 const MARCH = /* glsl */ `
-${noiseGLSL}
+precision highp sampler3D;
 ${COMMON}
+uniform sampler3D tNoise;
 uniform sampler2DShadow tMoonShadow;
-uniform samplerCubeShadow tPlayerShadow;
+uniform samplerCubeShadow tPlayerShadow, tLeakShadow;
+uniform float uLeakNear, uLeakFar;
 uniform float uPlayerNear, uPlayerFar, uMoonScatter;
 uniform mat4 uMoonShadowMatrix;
 uniform vec3 uCamPos, uMoonDir, uMoonColor, uAmbient, uPlayerPos, uPlayerColor, uSeedOffset;
@@ -38,7 +40,7 @@ float hg(float c, float g) { float g2 = g * g; return (1.0 - g2) / (12.566 * pow
 
 // Two layers: a ground mist (scale height 2.5 m) and a thinner haze (scale height 70 m).
 float density(vec3 p) {
-  float n = fbm(p * vec3(0.06, 0.12, 0.06) + vec3(uTime * 0.03, 0.0, uTime * 0.01) + uSeedOffset, 2) * 0.5 + 0.5;
+  float n = texture(tNoise, p * vec3(1.0 / 48.0, 1.0 / 24.0, 1.0 / 48.0) + vec3(uTime * 0.0006, 0.0, uTime * 0.0002)).r;
   return uGround * exp(-max(p.y + 1.0, 0.0) / 2.5) * (0.25 + 1.5 * n * n) + uHaze * exp(-max(p.y, 0.0) / 70.0) * (0.6 + 0.8 * n);
 }
 
@@ -67,8 +69,10 @@ void main() {
   float cosM = dot(rd, uMoonDir);
   vec3 moonIn = uMoonScatter * (uMoonColor * hg(cosM, 0.6) + uMoonColor * hg(cosM, -0.2) * 0.3);
 
-  // Interleaved gradient noise jitter: hides step banding as fine grain the upsample softens.
-  float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  // White-noise jitter: hides step banding as unstructured grain that the 3x3 upsample averages down
+  // (interleaved gradient noise left a visible checker on dark surfaces).
+  vec3 hq = fract(vec3(gl_FragCoord.xyx) * 0.1031); hq += dot(hq, hq.yzx + 33.33);
+  float jit = fract((hq.x + hq.y) * hq.z);
   float tMax = min(tEnd, uMarchDist);
   vec3 S = vec3(0.0);
   float T = 1.0;
@@ -100,10 +104,15 @@ void main() {
   if (h2 < R * R) {
     float span = sqrt(R * R - h2);
     float t0 = max(0.0, b - span), t1 = min(tEnd, b + span);
+    // Equi-angular sampling: steps are spaced evenly in the angle seen from the light, so they bunch up
+    // where the ray passes closest to it and the inverse-square peak is sampled without noise.
     const int PSTEPS = 16;
-    float dtp = (t1 - t0) / float(PSTEPS);
+    float hh = max(sqrt(max(h2, 0.0)), 0.05);
+    float th0 = atan((t0 - b) / hh), th1 = atan((t1 - b) / hh);
     for (int i = 0; i < PSTEPS; i++) {
-      float t = t0 + (float(i) + jit) * dtp;
+      float th = mix(th0, th1, (float(i) + jit) / float(PSTEPS));
+      float t = b + hh * tan(th);
+      float dtp = (th1 - th0) / float(PSTEPS) * (hh * hh + (t - b) * (t - b)) / hh;
       vec3 p = ro + rd * t;
       vec3 v = p - uPlayerPos;
       float dist = max(length(v), 0.8); // source has extent (and the cloak shades the core)
@@ -113,6 +122,11 @@ void main() {
       float z = max(max(av.x, av.y), av.z);
       float dp = (uPlayerFar * (z - uPlayerNear)) / (z * (uPlayerFar - uPlayerNear));
       float vis = z < uPlayerNear ? 1.0 : texture(tPlayerShadow, vec4(v, dp));
+      // Close to the figure the leak light's shadow (which includes the cloak) decides what escapes.
+      if (z < uLeakFar) {
+        float dl = (uLeakFar * (z - uLeakNear)) / (z * (uLeakFar - uLeakNear));
+        vis *= mix(texture(tLeakShadow, vec4(v, dl)), 1.0, smoothstep(0.6 * uLeakFar, uLeakFar, z));
+      }
       float sig = density(p);
       S += uPlayerColor * att * vis * sig * dtp * exp(-sig * t) * 0.0796; // isotropic phase 1/4pi
     }
@@ -129,21 +143,56 @@ varying vec2 vUv;
 out vec4 outColor;
 void main() {
   float zc = linearDepth(texture(tDepth, vUv).r);
+  // 3x3 half-res taps, tent-weighted in space and by depth similarity: upsamples without bleeding
+  // across silhouettes and averages away the per-pixel march jitter.
   vec2 fp = vUv * uHalfRes - 0.5;
-  vec2 base = floor(fp), fr = fp - base;
+  vec2 base = floor(fp + 0.5);
   vec4 acc = vec4(0.0); float wsum = 0.0;
-  for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
-    vec2 o = vec2(i, j);
-    vec2 uv = (base + o + 0.5) / uHalfRes;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 t = base + vec2(i, j);
+    vec2 uv = (t + 0.5) / uHalfRes;
     float zs = linearDepth(texture(tDepth, uv).r);
-    vec2 bw = mix(1.0 - fr, fr, o);
-    float w = bw.x * bw.y / (1e-3 + abs(zc - zs) / zc);
+    vec2 d = abs(t - fp);
+    float sw = max(0.0, 1.5 - d.x) * max(0.0, 1.5 - d.y);
+    float w = sw / (1e-3 + abs(zc - zs) / zc);
     acc += texture(tVol, uv) * w; wsum += w;
   }
   vec4 v = acc / max(wsum, 1e-6);
   vec4 c = texture(tInput, vUv);
   outColor = vec4(mix(c.rgb * v.a, vec3(0.0), uVolOnly) + v.rgb, c.a);
 }`;
+
+// Tileable 3-octave value-noise FBM baked into a 64^3 texture once at load: the march then pays one
+// texture fetch per step for its density variation instead of evaluating simplex noise.
+function bakeNoise3D(seed: number, size = 64): THREE.Data3DTexture {
+  const r = mulberry32(seed);
+  const lattice = new Float32Array(32 * 32 * 32).map(() => r());
+  const s = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
+  const value = (x: number, y: number, z: number, period: number) => {
+    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+    const fx = s(x - xi), fy = s(y - yi), fz = s(z - zi);
+    const at = (i: number, j: number, k: number) => lattice[((i % period) * 32 + (j % period)) * 32 + (k % period)];
+    const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+    const plane = (k: number) => lerp(lerp(at(xi, yi, k), at(xi + 1, yi, k), fx), lerp(at(xi, yi + 1, k), at(xi + 1, yi + 1, k), fx), fy);
+    return lerp(plane(zi), plane(zi + 1), fz);
+  };
+  const data = new Uint8Array(size * size * size);
+  let i = 0;
+  for (let z = 0; z < size; z++) for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    let v = 0, amp = 0.5, norm = 0;
+    for (let o = 0, period = 4; o < 3; o++, period *= 2) {
+      const f = period / size;
+      v += amp * value(x * f, y * f, z * f, period); norm += amp; amp *= 0.5;
+    }
+    data[i++] = Math.round((v / norm) * 255);
+  }
+  const t = new THREE.Data3DTexture(data, size, size, size);
+  t.format = THREE.RedFormat;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
+  t.needsUpdate = true;
+  return t;
+}
 
 export interface FogParams { ground: number; haze: number; ambient: THREE.Color; marchDist: number; moonScatter: number }
 
@@ -158,6 +207,7 @@ export class VolumetricPass extends Pass {
     private cam: THREE.PerspectiveCamera,
     private moon: THREE.DirectionalLight,
     private playerLight: THREE.PointLight,
+    private leakLight: THREE.PointLight,
     fog: FogParams,
     seedOffset: THREE.Vector3,
     time: { value: number },
@@ -180,6 +230,9 @@ export class VolumetricPass extends Pass {
         ...common,
         tMoonShadow: { value: null },
         tPlayerShadow: { value: null },
+        tLeakShadow: { value: null },
+        uLeakNear: { value: 0.05 },
+        uLeakFar: { value: 1 },
         uPlayerNear: { value: 0.1 },
         uPlayerFar: { value: 10 },
         uMoonScatter: { value: fog.moonScatter },
@@ -195,6 +248,7 @@ export class VolumetricPass extends Pass {
         uHaze: { value: fog.haze },
         uMarchDist: { value: fog.marchDist },
         uSeedOffset: { value: seedOffset },
+        tNoise: { value: bakeNoise3D(Math.floor(seedOffset.x * 1e4)) },
         uTime: time,
         uRes: { value: new THREE.Vector2() },
       },
@@ -232,6 +286,10 @@ export class VolumetricPass extends Pass {
     u.tPlayerShadow.value = ps.map?.depthTexture ?? null;
     u.uPlayerNear.value = ps.camera.near;
     u.uPlayerFar.value = ps.camera.far;
+    const ls = this.leakLight.shadow;
+    u.tLeakShadow.value = ls.map?.depthTexture ?? null;
+    u.uLeakNear.value = ls.camera.near;
+    u.uLeakFar.value = ls.camera.far;
 
     this.fullscreenMaterial = this.march;
     renderer.setRenderTarget(this.half);

@@ -27,7 +27,7 @@ world.player.setLuminance(luminance);
 worldUniforms.uGlow.value = 0.6 + 1.2 * luminance; // embers and cracks flare as the world relights
 const { camera, scene } = world;
 
-const volumetric = new VolumetricPass(camera, world.moon, world.player.light, {
+const volumetric = new VolumetricPass(camera, world.moon, world.player.light, world.player.leak, {
   ground: 0.008, haze: 0.0009, ambient: new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 140, moonScatter: 4,
 }, worldUniforms.uSeedOffset.value, worldUniforms.uTime);
 // SSAOEffect fills its noise texture with Math.random; seed it so the same seed gives the same frame.
@@ -41,6 +41,7 @@ post.bloom.intensity = 0.7 + 0.9 * luminance;
 for (const k of Object.keys(post.passes) as (keyof typeof post.passes)[]) if (off.has(k)) post.passes[k].enabled = false;
 volumetric.volumeOnly = q.get('volonly') === '1';
 if (off.has('materials')) scene.overrideMaterial = new THREE.MeshStandardMaterial();
+if (off.has('moonshadow')) world.moon.shadow.autoUpdate = false;
 if (off.has('shadowupdate')) { renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true; }
 
 function resize(): void {
