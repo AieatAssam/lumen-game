@@ -147,7 +147,7 @@ export function buildAshForest(seed: number): AshForest {
     const z = range(rng, 4, -32);
     const half = 0.28 * (CAMERA_DISTANCE - z) + 3;
     const x = range(rng, -half, half);
-    if (Math.abs(x) < 1.2 && Math.abs(z) < 1.5) continue;
+    if (Math.abs(x) < 2.2 && z > -2 && z < 5) continue; // keep the player's surroundings clean
     const s = range(rng, 0.15, 0.9) * (z < -10 ? 1.8 : 1);
     rockLists[i % rocks.length].push({ x, y: groundY(x, z) - s * 0.3, z, s, ry: rng() * 6.28, tilt: range(rng, -0.3, 0.3) });
   }
@@ -188,7 +188,10 @@ export function buildAshForest(seed: number): AshForest {
     const x = range(rng, -half, half);
     flakes.push({ x, y: groundY(x, Math.min(z, 2)) + range(rng, 0.1, 8), z, s: range(rng, 0.015, 0.04), ry: rng() * 6.28, tilt: rng() * 6.28 });
   }
-  scene.add(instanced(new THREE.PlaneGeometry(1, 0.7), new THREE.MeshStandardMaterial({ color: 0x5a5755, roughness: 1, side: THREE.DoubleSide }), flakes, false));
+  // Irregular pentagons rather than quads so no in-focus flake reads as a square.
+  const flakeGeo = new THREE.CircleGeometry(1, 5);
+  flakeGeo.scale(0.6, 0.35, 1);
+  scene.add(instanced(flakeGeo, new THREE.MeshStandardMaterial({ color: 0x5a5755, roughness: 1, side: THREE.DoubleSide }), flakes, false));
 
   // Lights: low moon behind the forest (back light through the fog), faint sky and ember bounce.
   const moon = new THREE.DirectionalLight(new THREE.Color(0.62, 0.72, 1.0), 0.35);

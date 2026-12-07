@@ -32,7 +32,7 @@ const volumetric = new VolumetricPass(camera, world.moon, world.player.light, {
 // SSAOEffect fills its noise texture with Math.random; seed it so the same seed gives the same frame.
 const mathRandom = Math.random;
 Math.random = mulberry32(seed ^ 0x55a0);
-const post = createPost(renderer, scene, camera, volumetric, CAMERA_DISTANCE, 1.0);
+const post = createPost(renderer, scene, camera, volumetric, CAMERA_DISTANCE, 1.0, Number(q.get('dirt') ?? 0.2));
 Math.random = mathRandom;
 post.bloom.intensity = 0.7 + 0.9 * luminance;
 // Debug: ?off=ssao,vol,dof,bloom,grade disables passes; ?volonly=1 shows only fog in-scatter.

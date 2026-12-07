@@ -87,7 +87,7 @@ export interface PostChain {
 
 export function createPost(
   renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera,
-  volumetric: VolumetricPass, focusDistance: number, exposure: number,
+  volumetric: VolumetricPass, focusDistance: number, exposure: number, lensDirt: number,
 ): PostChain {
   const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: 4 });
   composer.addPass(new RenderPass(scene, camera));
@@ -115,7 +115,7 @@ export function createPost(
   // 6. Bloom with lens dirt (+ exposure)
   const bloom = new BloomEffect({ mipmapBlur: true, intensity: 0.9, radius: 0.8, luminanceThreshold: 0.0, luminanceSmoothing: 0.0, levels: 8 });
   bloom.blendMode.opacity.value = 0.06;
-  const bloomPass = new EffectPass(camera, bloom, new LensEffect(bloom, exposure, 0.05));
+  const bloomPass = new EffectPass(camera, bloom, new LensEffect(bloom, exposure, lensDirt));
   composer.addPass(bloomPass);
 
   // 7-8. Tone mapping, grade, vignette, grain. Chromatic aberration is impact-only: left out.
