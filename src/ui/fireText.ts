@@ -115,7 +115,7 @@ export class FireLabel {
 
   constructor(text: string, cssPx: number, style: FireStyle, weight = 600) {
     // Mask at device pixel ratio (at least 2x) so edges stay crisp on phones and retina screens.
-    const ss = Math.max(2, Math.ceil(window.devicePixelRatio || 1));
+    const ss = 2; // supersampled twice: the canvas it lands in is at most 1 device px per CSS px, so more is wasted texture
     const font = FONT.replace('600', String(weight)).replace('PX', `${cssPx * ss}px`);
     const probe = document.createElement('canvas').getContext('2d')!;
     probe.font = font;

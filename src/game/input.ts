@@ -1,10 +1,10 @@
 // Keyboard and gamepad. Bindings live in one table: the controls screen reads it, so it cannot drift from the code.
-// Touch arrives in Milestone 6.
+// Touch (src/ui/touch.ts) feeds the same sample and press queue.
 export interface RawInput { move: number; jump: boolean; attack: boolean; dash: boolean; arc?: boolean; well?: boolean; time?: boolean; nova?: boolean }
 
 export type GameAction = 'left' | 'right' | 'jump' | 'attack' | 'dash' | 'arc' | 'well' | 'time' | 'nova' | 'interact' | 'pause';
 export type MenuAction = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back';
-export type Device = 'keyboard' | 'gamepad';
+export type Device = 'keyboard' | 'gamepad' | 'touch';
 
 /** Standard gamepad mapping: 0 A, 1 B, 2 X, 4 LB, 5 RB, 6 LT, 7 RT, 9 Start, 12-15 d-pad up/down/left/right. */
 export const BINDINGS: Record<GameAction, { keys: string[]; pad: number[]; name: string }> = {
@@ -43,7 +43,11 @@ export function keyName(code: string): string {
 const PAD_NAMES: Record<number, string> = { 0: 'A', 1: 'B', 2: 'X', 3: 'Y', 4: 'LB', 5: 'RB', 6: 'LT', 7: 'RT', 9: 'Start', 10: 'LS (left stick click)', 11: 'RS (right stick click)', 12: 'D-pad up', 13: 'D-pad down', 14: 'D-pad left', 15: 'D-pad right' };
 export function padName(i: number): string { return PAD_NAMES[i] ?? `button ${i}`; }
 
+/** What LiveInput needs from the touch controls (kept as an interface: this module stays DOM-free for the checks). */
+export interface TouchSource { move: number; isHeld(a: GameAction): boolean; sampled(): void; takePause(): boolean; clear(): void }
+
 export class LiveInput {
+  touch: TouchSource | null = null;
   private readonly down = new Set<string>();
   private readonly padPrev = new Map<number, boolean>();
   /** Last device the player touched. Prompts show that device's keys or buttons. */
@@ -65,19 +69,21 @@ export class LiveInput {
   }
 
   /** Forget everything held or queued (focus lost, tab hidden). */
-  clear(): void { this.down.clear(); this.tapped.clear(); this.queue = []; }
+  clear(): void { this.down.clear(); this.tapped.clear(); this.queue = []; this.touch?.clear(); }
 
   /** Held game actions, read each simulation tick. */
   sample(): RawInput {
     const pad = navigator.getGamepads?.()[0];
-    const held = (a: GameAction) => BINDINGS[a].keys.some((k) => this.down.has(k) || this.tapped.has(k)) || (!!pad && BINDINGS[a].pad.some((b) => !!pad.buttons[b]?.pressed));
+    const t = this.touch;
+    const held = (a: GameAction) => !!t?.isHeld(a) || BINDINGS[a].keys.some((k) => this.down.has(k) || this.tapped.has(k)) || (!!pad && BINDINGS[a].pad.some((b) => !!pad.buttons[b]?.pressed));
     let move = (held('left') ? -1 : 0) + (held('right') ? 1 : 0);
+    if (t && t.move !== 0) move = t.move;
     if (pad) {
       const ax = pad.axes[0] ?? 0;
       if (Math.abs(ax) > 0.25) move = Math.abs(ax) > Math.abs(move) ? Math.sign(ax) * Math.min(1, Math.abs(ax)) : move;
     }
     const r = { move, jump: held('jump'), attack: held('attack'), dash: held('dash'), arc: held('arc'), well: held('well'), time: held('time'), nova: held('nova') };
-    this.tapped.clear();
+    this.tapped.clear(); t?.sampled();
     return r;
   }
 
@@ -92,6 +98,7 @@ export class LiveInput {
       }
       if (pad.buttons.some((b) => b?.pressed)) this.device = 'gamepad';
     }
+    if (this.touch?.takePause()) this.queue.push({ pause: true });
     const out = this.queue; this.queue = [];
     return out;
   }

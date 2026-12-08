@@ -53,6 +53,7 @@ export class Music {
     if (this.ctx) { void this.ctx.resume(); return; }
     const ctx = new AudioContext();
     this.ctx = ctx;
+    void ctx.resume(); // created inside the gesture, but some browsers still start it suspended
     // Time Dilation pitches the world down: every oscillator and buffer source made on this context (bed, notes and
     // one-shots alike) is tracked while it plays, so setTimeScale reaches them all.
     const mkO = ctx.createOscillator.bind(ctx), mkB = ctx.createBufferSource.bind(ctx);
@@ -142,6 +143,7 @@ export class Music {
         o.connect(g); g.connect(this.musicBus); o.start();
       }
       const drip = () => { // drips off ledges into puddles
+        if (ctx.state !== 'running') { window.setTimeout(drip, 1000); return; } // a suspended clock: schedule nothing against it
         if (!this.ctx) return;
         const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
         o.frequency.setValueAtTime(900 + Math.random() * 1400, t); o.frequency.exponentialRampToValueAtTime(300 + Math.random() * 300, t + 0.08);
@@ -183,6 +185,7 @@ export class Music {
       sw.connect(swa); swa.connect(rgn.gain); sw.start();
       rumble.connect(lpr); lpr.connect(rgn); rgn.connect(this.musicBus); rumble.start();
       const pop = () => {
+        if (ctx.state !== 'running') { window.setTimeout(pop, 1000); return; } // a suspended clock: schedule nothing against it
         if (!this.ctx) return;
         const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
         o.frequency.setValueAtTime(60 + Math.random() * 90, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.25);
@@ -212,6 +215,7 @@ export class Music {
       wg.gain.value = 0.025; // less open-air wind
       // Drips into still pools, far apart, each with a long tail in the vault.
       const drip = () => {
+        if (ctx.state !== 'running') { window.setTimeout(drip, 1000); return; } // a suspended clock: schedule nothing against it
         if (!this.ctx) return;
         const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
         o.frequency.setValueAtTime(1400 + Math.random() * 1800, t); o.frequency.exponentialRampToValueAtTime(500 + Math.random() * 400, t + 0.06);
@@ -222,6 +226,7 @@ export class Music {
       drip();
       // Crystal tones: struck-glass partials (inharmonic), from the scale, more often as the caverns wake.
       const ring = () => {
+        if (ctx.state !== 'running') { window.setTimeout(ring, 1000); return; } // a suspended clock: schedule nothing against it
         if (!this.ctx) return;
         const t = ctx.currentTime, f = midi(CAVE_SCALE[Math.floor(Math.random() * CAVE_SCALE.length)], 5 + Math.floor(Math.random() * 2));
         for (const [k, a, d] of [[1, 0.02, 4], [2.76, 0.008, 2.2], [5.4, 0.004, 1.1]] as const) {
@@ -271,6 +276,7 @@ export class Music {
 
   /** Scheduled soft tones: sparse, long, reverberant. Rarer when the world is dark. */
   private scheduleNote(): void {
+    if (this.ctx && this.ctx.state !== 'running') { this.noteTimer = window.setTimeout(() => this.scheduleNote(), 1000); return; }
     if (!this.ctx) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;

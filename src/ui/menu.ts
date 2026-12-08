@@ -14,9 +14,11 @@ export interface ShrineHooks { rows(): ShrineRow[]; motes(): number; buy(id: str
 export interface MenuHooks { newGame(): void; newGamePlus?(): void; canNewGamePlus?(): boolean; continueGame(): void; canContinue(): boolean; resume(): void; quit(): void; shrine?: ShrineHooks }
 
 
+const TOUCH_NAMES: Record<GameAction, string> = { left: 'Left thumb, drag left', right: 'drag right', jump: 'Jump', attack: 'Strike', dash: 'Dash', arc: 'Arc', well: 'Well', time: 'Time', nova: 'Nova', interact: 'Kindle', pause: 'the ❚❚ button' };
 /** Text for a game action on the given device, e.g. "Space" or "A". */
 export function actionKeys(a: GameAction, device: Device): string {
   const b = BINDINGS[a];
+  if (device === 'touch') return TOUCH_NAMES[a];
   return device === 'keyboard' ? b.keys.slice(0, 2).map(keyName).join(' / ') : b.pad.slice(0, 1).map(padName).join(' / ');
 }
 
@@ -134,29 +136,34 @@ export class Menu {
   /** Controls as a table. Actions and keys come from BINDINGS, so the screen cannot drift from input.ts. */
   private controlsTable(w: number, h: number, px: number): void {
     const names: Record<GameAction, string> = { left: 'Move left', right: 'Move right', jump: 'Jump', attack: 'Attack', dash: 'Flare Dash', arc: 'Arc', well: 'Gravity Well', time: 'Time Dilation', nova: 'Nova', interact: 'Interact', pause: 'Pause' };
-    const cols = [0.06, 0.4, 0.7].map((f) => w * f);
-    const rows: string[][] = [['Action', 'Keyboard', 'Gamepad']];
+    const touchUI = this.device() === 'touch';
+    const cols = (touchUI ? [0.06, 0.45] : [0.06, 0.4, 0.7]).map((f) => w * f);
+    const rows: string[][] = [touchUI ? ['Action', 'Touch'] : ['Action', 'Keyboard', 'Gamepad']];
     for (const a of Object.keys(BINDINGS) as GameAction[]) {
-      rows.push([names[a], actionKeys(a, 'keyboard'), actionKeys(a, 'gamepad')]);
+      if (touchUI && a === 'right') continue;
+      if (touchUI) rows.push([a === 'left' ? 'Move' : names[a], a === 'left' ? 'drag the left thumb' : a === 'pause' ? '❚❚ top left' : a === 'interact' ? 'Kindle, at a shrine' : `${actionKeys(a, 'touch')} button${a === 'jump' ? ' (hold: higher)' : a === 'nova' ? ' (hold, release)' : ''}`]);
+      else rows.push([names[a], actionKeys(a, 'keyboard'), actionKeys(a, 'gamepad')]);
     }
-    rows.push(['Menus', 'Arrows, Enter', 'D-pad, A, B']);
-    const step = Math.min(px * 2.1, (h * 0.5) / rows.length); // rows, then the notes, all above Back
-    const top = h * 0.2;
+    rows.push(touchUI ? ['Menus', 'tap an item'] : ['Menus', 'Arrows, Enter', 'D-pad, A, B']);
+    const short = h < 520; // a phone on its side: no notes, rows sized to the height
+    const step = Math.min(px * 2.1, (h * (short ? 0.62 : 0.5)) / rows.length); // rows, then the notes, all above Back
+    px = Math.min(px, step * 0.78);
+    const top = h * (short ? 0.22 : 0.2);
     rows.forEach((r, i) => {
       r.forEach((cell, c) => this.addLeft(cell, px, cols[c], top + i * step, i === 0 ? 'radiance' : 'flame', i === 0 ? 1 : 0.95));
     });
     const notes = [
       'Hold jump for a higher jump.',
       'Jump on a wall to kick off it; no direction needed. Press again on the next wall to climb.',
-      'Mouse and touch work on every menu.',
-      'Touch controls come later.',
+      ...(touchUI ? ['Powers appear on the right as you win them.'] : ['Mouse and touch work on every menu.']),
     ];
-    notes.forEach((n, i) => this.addLeft(n, px * 0.8, cols[0], top + (rows.length + 0.6) * step + i * step * 0.78, 'flame', 0.9));
+    if (!short) notes.forEach((n, i) => this.addLeft(n, px * 0.8, cols[0], top + (rows.length + 0.6) * step + i * step * 0.78, 'flame', 0.9));
   }
 
   /** Like addLabel, but anchored at its left edge (for table columns). */
   private addLeft(text: string, px: number, x: number, y: number, style: FireStyle, alpha: number): FireLabel {
-    const l = new FireLabel(text, px, style);
+    let l = new FireLabel(text, px, style);
+    if (x + l.width > this.w * 0.97) { const k = (this.w * 0.97 - x) / l.width; l.dispose(); l = new FireLabel(text, Math.max(9, Math.floor(px * k)), style); }
     l.alpha = alpha;
     this.ft.add(l, x + l.width / 2, y);
     this.labels.push(l);
@@ -173,32 +180,50 @@ export class Menu {
     const phoneShrine = !side && (this.screen === 'shrine' || this.screen === 'pause') && h > w; // upper half, clear of the figure
     const cx = side ? Math.max(w * 0.27, 240) : w / 2;
     if (this.screen === 'main') {
-      const px = Math.min(168, Math.max(46, w * 0.16));
+      const px = Math.min(168, Math.max(46, w * 0.16), h * 0.2);
       this.addLabel('LUMEN', px, w / 2, h * 0.3, s, 1);
     } else {
       const title = { pause: 'PAUSED', controls: 'CONTROLS', settings: 'SETTINGS', shrine: 'SHRINE' }[this.screen!] ?? '';
-      this.addLabel(title, Math.min(72, Math.max(28, small * 0.07)), cx, phoneShrine ? h * 0.08 : h * 0.14, s, 1);
+      this.addLabel(title, Math.min(72, Math.max(24, small * 0.07), h * 0.09), cx, phoneShrine ? h * 0.08 : h * 0.14, s, 1);
     }
     this.ft.setDim(this.screen === 'main' && w > h ? 0.5 : 0.72, cx / w, 0.45);
     if (this.screen === 'controls') this.controlsTable(w, h, Math.min(24, Math.max(14, w * 0.03)));
     this.items = this.itemsFor(this.screen!);
     this.sel = Math.max(0, Math.min(this.sel, this.items.length - 1));
-    const itemPx = Math.min(36, Math.max(20, small * 0.045));
-    const top = this.screen === 'controls' ? h * 0.9 : this.screen === 'main' ? (h > w ? h * 0.64 : h * 0.5) : phoneShrine ? h * 0.2 : this.screen === 'shrine' ? h * 0.34 : h * 0.4;
+    const itemPx = Math.min(36, Math.max(16, small * 0.045), h * 0.055);
+    const top = this.screen === 'controls' ? (h < 520 ? h * 0.86 : h * 0.9) : this.screen === 'main' ? (h > w ? h * 0.64 : h * 0.5) : phoneShrine ? h * 0.2 : this.screen === 'shrine' ? h * 0.34 : h * 0.4;
     // The shrine's list tightens to fit: on a phone, into the upper half, clear of the figure.
-    const spacing = this.screen === 'shrine' ? Math.min(60, Math.max(34, ((phoneShrine ? h * 0.52 : h * 0.93) - top) / this.items.length)) : this.screen === 'main' && h > w ? Math.min(56, h * 0.066) : Math.min(74, Math.max(46, h * 0.085));
+    let spacing = this.screen === 'shrine' ? Math.min(60, Math.max(34, ((phoneShrine ? h * 0.52 : h * 0.93) - top) / this.items.length)) : this.screen === 'main' && h > w ? Math.min(56, h * 0.066) : Math.min(74, Math.max(46, h * 0.085));
+    // A list taller than the room it has (the shrine on a phone) shows a window around the selection, with arrows.
+    const bottom = this.screen === 'shrine' ? (phoneShrine ? h * 0.52 : h * 0.93) : h * 0.93;
+    if (this.screen !== 'shrine') spacing = Math.max(30, Math.min(spacing, (h * 0.9 - top) / this.items.length)); // short screens: tighten
+    const fit = this.screen === 'shrine' ? Math.max(3, Math.floor((bottom - top) / spacing)) : this.items.length;
+    const first = this.items.length > fit ? Math.max(0, Math.min(this.items.length - fit, this.sel - Math.floor(fit / 2))) : 0;
+    const last = this.items.length > fit ? first + fit : this.items.length;
+    if (this.items.length > fit) spacing = (bottom - top) / (fit + 0.6);
+    const hitH = Math.min(52, spacing - 4);
     if (this.screen === 'shrine') this.addLabel(`${this.hooks.shrine!.motes()} motes`, Math.min(30, Math.max(18, small * 0.04)), cx, phoneShrine ? h * 0.135 : h * 0.23, 'radiance', 1);
+    const arrow = (up: boolean, y: number) => {
+      this.addLabel(up ? '▲' : '▼', Math.max(14, itemPx * 0.7), cx, y, s, 0.8);
+      const b = document.createElement('button'); b.tabIndex = -1; b.setAttribute('aria-label', up ? 'more above' : 'more below');
+      b.style.cssText = `position:absolute;left:${cx - 60}px;top:${y - 18}px;width:120px;height:36px;background:none;border:0;padding:0;cursor:pointer;pointer-events:auto;outline:none;touch-action:manipulation;`;
+      b.addEventListener('click', () => this.handle(up ? 'up' : 'down'));
+      this.root.appendChild(b); this.buttons.push(b);
+    };
+    if (first > 0) arrow(true, top - spacing * 0.55);
+    if (last < this.items.length) arrow(false, top + (last - first) * spacing - spacing * 0.35);
     this.items.forEach((item, i) => {
+      if (i < first || i >= last) return;
       const enabled = !item.enabled || item.enabled();
-      const y = top + i * spacing;
+      const y = top + (i - first) * spacing;
       const label = this.addLabel(this.sel === i ? `› ${item.text()} ‹` : item.text(), phoneShrine ? Math.min(itemPx, w / 17) : itemPx, cx, y, s, enabled ? 1 : 0.62);
       this.itemLabels[i] = label;
-      this.rects[i] = { x: cx, y, w: Math.max(260, label.width + 40), h: 52 };
+      this.rects[i] = { x: cx, y, w: Math.max(260, label.width + 40), h: hitH };
       const b = document.createElement('button');
-      b.tabIndex = -1;
+      b.tabIndex = -1; b.dataset.i = String(i);
       b.setAttribute('aria-label', item.text());
       b.disabled = !enabled;
-      b.style.cssText = `position:absolute;left:${cx - this.rects[i].w / 2}px;top:${y - 26}px;width:${this.rects[i].w}px;height:52px;background:none;border:0;padding:0;cursor:pointer;pointer-events:auto;outline:none;`;
+      b.style.cssText = `position:absolute;left:${cx - this.rects[i].w / 2}px;top:${y - hitH / 2}px;width:${this.rects[i].w}px;height:${hitH}px;touch-action:manipulation;background:none;border:0;padding:0;cursor:pointer;pointer-events:auto;outline:none;`;
       b.addEventListener('mouseenter', () => { if (this.sel !== i && enabled) { this.sel = i; this.music.tick(); this.build(); } });
       b.addEventListener('click', () => { this.sel = i; this.handle('confirm'); });
       this.root.appendChild(b);
@@ -209,12 +234,14 @@ export class Menu {
   }
 
   private addHint(): void {
-    const hint = this.device() === 'gamepad' ? 'D-pad to move, A to select, B to go back' : 'Arrows or W S to move, Enter to select, Esc to go back';
-    this.addLabel(hint, Math.max(13, Math.min(18, this.w * 0.03)), this.w / 2, this.h - 36, 'flame', 0.9);
+    const d = this.device();
+    const hint = d === 'touch' ? 'Tap to choose' : d === 'gamepad' ? 'D-pad to move, A to select, B to go back' : 'Arrows or W S to move, Enter to select, Esc to go back';
+    this.addLabel(hint, Math.max(12, Math.min(18, this.w * 0.03)), this.w / 2, this.h - (this.h < 520 ? 14 : 36), 'flame', 0.9);
   }
 
   private addLabel(text: string, px: number, x: number, y: number, style: FireStyle, alpha: number): FireLabel {
-    const l = new FireLabel(text, px, style);
+    let l = new FireLabel(text, px, style);
+    if (l.width > this.w * 0.94) { const k = (this.w * 0.94) / l.width; l.dispose?.(); l = new FireLabel(text, Math.max(10, Math.floor(px * k)), style); } // fit a phone's width
     l.alpha = alpha;
     this.ft.add(l, x, y);
     this.labels.push(l);
@@ -224,7 +251,7 @@ export class Menu {
   /** Focus lives on the item label: the selected item burns brighter. */
   private markFocus(): void {
     this.itemLabels.forEach((l, i) => { l.focus = i === this.sel ? 1 : 0; });
-    this.buttons.forEach((b, i) => { if (i === this.sel) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
+    this.buttons.forEach((b) => { if (b.dataset.i === String(this.sel)) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
   }
 
   private clear(): void {

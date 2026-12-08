@@ -9,6 +9,7 @@ import { WaterPass, waterQuality } from './render/water';
 import { QUALITY, DynamicResolution, TARGET_MS, autoTier, setAutoTier, tierSetting, runtime } from './render/quality';
 import { LevelData, normalizeSeed, START_X, LEVEL_CHUNKS, type Biome } from './world/levelgen';
 import { fatal, probeCaps } from './render/caps';
+import { TouchControls } from './ui/touch';
 import { Particles, spawnParams, TIER_CAPACITY, type Tier } from './render/particles';
 import { worldUniforms } from './render/materials';
 import { VolumetricPass } from './render/volumetric';
@@ -157,7 +158,7 @@ if (off.has('moonshadow')) world.moon.shadow.autoUpdate = false;
 if (off.has('shadowupdate')) { renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true; }
 
 // Debug: ?zoom=<n> narrows the lens to inspect the figure up close (camera distance unchanged).
-camera.fov = 18 / Math.max(1, Number(q.get('zoom') ?? 1) || 1);
+const baseFov = camera.fov = 18 / Math.max(1, Number(q.get('zoom') ?? 1) || 1);
 const startX = demo && q.get('at') === null ? DEMOS[demo].startX : q.get('at') === null && saved?.checkpoint ? saved.checkpoint : safeStart(START_X + (Number(q.get('at')) || 0));
 const game = new Game(world.ground, world.player, camera, startX);
 const stream = streamLevel(world, game.phys, startX);
@@ -362,6 +363,10 @@ applyArc();
 game.onHurt = () => { const o = music.effectsBus(); if (o) sfxPlayerHurt(o); };
 let hurtDone = false, gustFelt = false; // ?fx=hurt: one scripted hit after the first second, so the reaction can be captured
 const live = new LiveInput();
+const touch = new TouchControls();
+live.touch = touch;
+if (touch.active) live.device = 'touch'; // a phone: touch names and layout until a key or pad says otherwise
+touch.onTouch = () => { live.device = 'touch'; if (music.state !== 'running') music.start(); };
 // After leaving a menu, input held from before is ignored until every control is released (no accidental jump).
 let gate = false;
 const sample = (t: number): RawInput => {
@@ -459,8 +464,9 @@ const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', '
 if (screenParam) menu.show(screenParam as 'main');
 else if (started) menu.close();
 else menu.show('main');
-const gestureStart = () => music.start();
-for (const ev of ['pointerdown', 'keydown', 'touchend']) addEventListener(ev, gestureStart, { once: true });
+// Audio starts (or resumes, after a phone lock or an interruption) on any trusted gesture, every time it is needed.
+const gestureStart = () => { if (music.state !== 'running') music.start(); };
+for (const ev of ['pointerdown', 'keydown', 'touchend', 'click']) addEventListener(ev, gestureStart);
 music.setLuminance(luminance);
 
 
@@ -512,6 +518,11 @@ function loadBenchFrame(dtMs: number): void {
 
 function resize(): void {
   camera.aspect = window.innerWidth / window.innerHeight;
+  // Narrow screens (a phone upright) widen the lens so at least a 1.2:1 slice of the play plane stays in view: the far
+  // rim of a jump or a dash channel is seen before it is needed.
+  const minAspect = 1.2, r = Math.PI / 180;
+  camera.fov = camera.aspect >= minAspect ? baseFov : 2 * Math.atan(Math.tan(baseFov * r / 2) * minAspect / camera.aspect) / r;
+  touch.layout(window.innerWidth, window.innerHeight);
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
   post.pinSSAO(window.innerWidth, window.innerHeight);
@@ -530,6 +541,8 @@ function resize(): void {
   menu.resize(window.innerWidth, window.innerHeight);
 }
 window.addEventListener('resize', resize);
+window.visualViewport?.addEventListener('resize', resize); // phone toolbars and rotation
+window.addEventListener('orientationchange', () => setTimeout(resize, 150));
 resize();
 menu.setLuminance(luminance);
 
@@ -810,13 +823,16 @@ function frame(): void {
   }
   // Shrine: near one, interact opens its menu (the simulation pauses while the menu is open).
   const padPressed = navigator.getGamepads?.()[0]?.buttons[3]?.pressed ?? false;
-  const wantInteract = interactKey || (padPressed && !padY);
+  const wantInteract = touch.takeInteract() || interactKey || (padPressed && !padY);
   padY = padPressed; interactKey = false;
   let near = false;
   for (const sh of shrines) {
     sh.g.visible = Math.abs(sh.x - game.x) < 90 && sh.when();
     if (running && !leaving && wantInteract && !near && sh.g.visible && Math.abs(sh.x - game.x) < 1.8) { near = true; seen.add('shrine'); menu.show('shrine'); }
   }
+  const nearSh = shrines.some((sh) => sh.g.visible && Math.abs(sh.x - game.x) < 1.8);
+  touch.update(running && !leaving, { dash: game.dashUnlocked, arc: game.arcLevel > 0, well: game.wellLevel > 0, time: game.dilateLevel > 0, nova: game.novaLevel > 0, interact: nearSh },
+    { arc: game.arcCd === 0, well: game.wellCd === 0 && !game.well, time: game.dilation.cd === 0, nova: game.nova.cd === 0 });
   trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
   if (running) {
     for (const m of levelMotes) if (Math.abs(m.x - game.x) < 36 && !progression.taken.has(m.id)) motes.spawnLevel(m.id, m.x, m.y);
@@ -1086,7 +1102,7 @@ function benchmark(): void {
   // scripts/bench.mjs: the pass breakdown on demand (after the script has stepped the sim to the moment it wants),
   // with fight=true holding the impact passes on and a shockwave and sparks burst every block.
   window.__lumen.benchMeshes = benchMeshes;
-  (window.__lumen as unknown as Record<string, unknown>).dbg = { scene, renderer, post, camera, THREE, ft, fx }; // for ad-hoc A/B scripts
+  (window.__lumen as unknown as Record<string, unknown>).dbg = { scene, renderer, post, camera, THREE, ft, fx, menu, game, progression, touch }; // for ad-hoc A/B scripts
   window.__lumen.bench = (fight, quick = false) => {
     benchFight = fight;
     if (fight) { post.impacts.hit(0.5, 0.5, 1); post.impacts.update(0, camera.aspect, true); fx.shockwave(game.x + 2, game.y, 0, 1); }

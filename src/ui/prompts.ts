@@ -49,15 +49,23 @@ export interface PromptTrigger {
 const nearWall = (c: PromptCtx) => Math.abs(c.x - LEVEL.wallX) < 9;
 const nearLedge = (c: PromptCtx) => c.x > LEVEL.ledgeX0 - 10 && c.x < LEVEL.ledgeX1 + 2;
 
+/** A label no wider than the screen: long lines shrink to fit a phone rather than run off its edges. */
+function fitLabel(text: string, px: number, style: ConstructorParameters<typeof FireLabel>[2], w: number): FireLabel {
+  const l = new FireLabel(text, px, style);
+  if (l.width <= w * 0.94) return l;
+  const k = (w * 0.94) / l.width; l.dispose();
+  return new FireLabel(text, Math.max(10, Math.floor(px * k)), style);
+}
+
 export const PROMPTS: PromptTrigger[] = [
-  { id: 'move', when: () => true, done: 'move', text: (d) => `${actionKeys('left', d)}  ${actionKeys('right', d)}   move` },
-  { id: 'jump', when: (c) => c.seen.has('move'), done: 'jump', text: (d) => `${actionKeys('jump', d)}   jump` },
+  { id: 'move', when: () => true, done: 'move', text: (d) => d === 'touch' ? 'Drag your left thumb to move' : `${actionKeys('left', d)}  ${actionKeys('right', d)}   move` },
+  { id: 'jump', when: (c) => c.seen.has('move'), done: 'jump', text: (d) => d === 'touch' ? 'Tap Jump to jump' : `${actionKeys('jump', d)}   jump` },
   // Yields to the wall lessons and retires once they are learned: a player who always holds jump has no short hop to log.
   { id: 'hold', when: (c) => c.seen.has('jump') && !c.seen.has('wallSlide') && !nearWall(c), done: 'shortHop', text: (d) => `Hold ${actionKeys('jump', d)} for a higher jump` },
   { id: 'slide', when: (c) => nearWall(c) && !c.seen.has('wallSlide'), done: 'wallSlide', text: () => 'Fall against the wall to slide down it' },
   { id: 'walljump', when: (c) => nearWall(c) && c.seen.has('wallSlide') && !c.seen.has('wallJump'), done: 'wallJump', text: (d) => `${actionKeys('jump', d)} on the wall to kick off it, no direction needed` },
   { id: 'ledge', when: (c) => nearLedge(c) && c.seen.has('wallJump') && !c.seen.has('ledge'), done: 'ledge', text: () => 'Jump up onto the ledge' },
-  { id: 'attack', when: (c) => c.seen.has('jump'), done: 'attack', text: (d) => `${actionKeys('attack', d)}   strike outward with light` },
+  { id: 'attack', when: (c) => c.seen.has('jump'), done: 'attack', text: (d) => d === 'touch' ? 'Tap Strike to strike outward with light' : `${actionKeys('attack', d)}   strike outward with light` },
   // Flare Dash: taught the moment the boss's death unlocks it.
   { id: 'dash', when: (c) => c.dashUnlocked, done: 'dash', text: (d) => `Flare Dash is yours:   ${actionKeys('dash', d)}   streak through anything, untouchable` },
   { id: 'arc', when: (c) => !!c.arcUnlocked, done: 'arc', text: (d) => `Arc is yours:   ${actionKeys('arc', d)}   lightning leaps from foe to foe` },
@@ -74,7 +82,7 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'heavy', when: (c) => c.gravNear === 'heavy', done: 'heavy', text: () => 'Where the cinders fall the core pulls hard: short hops only' },
   { id: 'lift', when: (c) => !!c.liftNear, done: 'lift', text: () => 'The basalt rafts rise and sink: ride them over the molten channel' },
   { id: 'mote', when: (c) => c.nearMote && !c.seen.has('mote'), done: 'mote', text: () => 'Gather the light: walk into the motes' },
-  { id: 'shrine', when: (c) => c.nearShrine && c.seen.has('mote') && !c.seen.has('shrine'), done: 'shrine', text: (d) => `${actionKeys('interact', d)}   kindle the shrine` },
+  { id: 'shrine', when: (c) => c.nearShrine && c.seen.has('mote') && !c.seen.has('shrine'), done: 'shrine', text: (d) => d === 'touch' ? 'Tap Kindle to kindle the shrine' : `${actionKeys('interact', d)}   kindle the shrine` },
   { id: 'upgrade', when: (c) => c.affordable && c.seen.has('shrine') && !c.seen.has('upgrade'), done: 'upgrade', text: () => 'Motes can buy light: spend them at a shrine' },
   { id: 'exit', when: (c) => !!c.exitOpen, done: 'exit', text: () => 'The way on is open: keep going east  →' },
 ];
@@ -104,7 +112,7 @@ export class PromptHUD {
     if (!this.openingDone && visible && (this.elapsed > 9 || Math.abs(c.x - startX) > 6)) this.openingDone = true;
     if (!visible) { this.lineAlpha = Math.max(0, this.lineAlpha - dt * 4); if (this.line) this.line.alpha = this.lineAlpha; if (this.lineAlpha === 0 && this.line) { this.ft.remove(this.line); this.line = undefined; this.lineText = ''; } }
     if (!this.opening && !this.openingDone && visible) {
-      this.opening = new FireLabel(this.openingText, w < 600 ? 15 : Math.min(40, Math.max(18, small * 0.04)), style);
+      this.opening = fitLabel(this.openingText, Math.min(40, Math.max(18, small * 0.04)), style, w);
       this.ft.add(this.opening, w / 2, h * 0.2);
     }
     if (this.opening) {
@@ -122,13 +130,13 @@ export class PromptHUD {
       if (this.lineAlpha === 0) { this.ft.remove(this.line); this.line = undefined; this.lineText = ''; }
     } else if (text) {
       if (!this.line) {
-        this.line = new FireLabel(text, Math.min(30, Math.max(17, small * 0.034)), style);
+        this.line = fitLabel(text, Math.min(30, Math.max(17, small * 0.034)), style, w);
         this.lineText = text;
         this.lineAlpha = 0;
       }
       this.lineAlpha = Math.min(1, this.lineAlpha + dt * 2.5);
       this.line.alpha = this.lineAlpha;
-      this.ft.add(this.line, w / 2, h - Math.max(70, h * 0.13));
+      this.ft.add(this.line, w / 2, c.device === 'touch' ? h * (h > w ? 0.66 : 0.5) : h - Math.max(70, h * 0.13)); // above the thumbs on a phone
     }
   }
 }
