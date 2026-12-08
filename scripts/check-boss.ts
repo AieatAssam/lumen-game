@@ -117,3 +117,63 @@ for (const [name, patch] of mutants) {
     console.log(`check-boss: Undertow mutant "${name}": caught (${r.won ? `won but hit, ${r.hp} hp` : r.died ? 'died' : 'timed out'})`);
   }
 }
+
+// The Geode (the caverns): beatable flawlessly with Flare Dash and Arc; without the dash it must take a hit, without
+// Arc its last phase cannot be finished. Mutants: a charge too long to dash through, no opening, an unjumpable ring.
+{
+  const G = await import('../src/game/geode.ts');
+  const { dashMotion, ARC, arcChain } = await import('../src/game/combat.ts');
+  const fightG = (seed: number, canDash: boolean, canArc: boolean, limit = 300) => {
+    const arena = new LevelData(seed, 'caverns').arena;
+    const b = G.newGeode(arena.x0 + 24, seed);
+    const m = newMoveState(), c = newCombatState();
+    let x = arena.x0 + 1, h = 0, facing = 1, knock = 0, strike = 0, struck = true, prevJump = false, prevAttack = false, prevDash = false, prevArc = false, swing = 0, dashDir = 1, arcCd = 0;
+    for (let tick = 0; tick < limit / DT; tick++) {
+      const inp = G.geodeAgent(b, x, facing, arena, tick, canArc && arcCd === 0);
+      const ev = stepController(m, { move: inp.move, jumpPressed: inp.jump && !prevJump, jumpHeld: inp.jump }, { grounded: h <= 1e-6 && m.vy <= 0, wall: x >= arena.x1 - 1.2 ? 1 : 0 }, DT, TUNING);
+      void ev; prevJump = inp.jump;
+      if (inp.dash && !prevDash && tryDash(c, canDash)) dashDir = inp.move ? Math.sign(inp.move) : facing;
+      prevDash = inp.dash;
+      if (c.dashT > 0) dashMotion(m, dashDir, COMBAT.dashTime - c.dashT, DT, TUNING.maxSpeed);
+      if (Math.abs(m.vx) > 0.3) facing = Math.sign(m.vx);
+      tickCombat(c, DT);
+      const press = inp.attack && !prevAttack; prevAttack = inp.attack;
+      if (press && tryAttack(c)) { swing = ++strike; struck = false; }
+      if (!struck && COMBAT.attackTime - c.attackT >= COMBAT.attackStrike) { struck = true; G.hitGeode(b, x + facing * 0.2, x + facing * COMBAT.attackRange, h + CHAR_FOOT + 0.2, COMBAT.attackDamage, swing); }
+      arcCd = Math.max(0, arcCd - DT);
+      if (canArc && inp.arc && !prevArc && arcCd === 0) { // as Game.castArc: the open heart is the one target
+        arcCd = ARC.cooldown;
+        const hy = G.geodeHeartY(b), T = G.geodeOpen(b) ? [{ x: b.x, y: hy }] : [];
+        if (arcChain(x, h + CHAR_FOOT + 0.35, T, 1).length) G.hitGeode(b, b.x - 0.1, b.x + 0.1, hy, ARC.damage, ++strike);
+      }
+      prevArc = inp.arc;
+      knock *= Math.exp(-9 * DT);
+      x = Math.min(arena.x1 - 1.2, Math.max(arena.x0 - 20, x + (m.vx + knock) * DT));
+      h = Math.max(0, h + m.vy * DT);
+      G.stepGeode(b, DT, x, true, arena);
+      G.geodeHits(b, x, h, (fromX) => { if (takeDamage(c, 1) > 0) { if (process.env.DEBUG) console.log('hit by', b.mode, b.t.toFixed(2), 'x', x.toFixed(2), 'bx', b.x.toFixed(2), 'h', h.toFixed(2), b.marks, b.rings); knock = (x >= fromX ? 1 : -1) * COMBAT.hurtKnock; m.vy = 4; } });
+      if (c.hp <= 0) return { won: false, died: true, time: tick * DT, hp: 0, bossHp: b.hp };
+      if (b.mode === 'dead') return { won: true, died: false, time: tick * DT, hp: c.hp, bossHp: 0 };
+    }
+    return { won: false, died: false, time: limit, hp: c.hp, bossHp: b.hp };
+  };
+  const say = (r: ReturnType<typeof fightG>) => (r.won ? `won in ${r.time.toFixed(1)} s with ${r.hp}/${COMBAT.maxHealth} hp` : `lost (${r.died ? 'died' : 'timed out'}, boss hp ${r.bossHp})`);
+  for (const seed of [1, 7, 42, 1234]) {
+    const r = fightG(seed, true, true);
+    console.log(`check-boss: Geode seed ${seed}: ${say(r)}`);
+    assert.ok(r.won && r.hp === COMBAT.maxHealth, `seed ${seed}: the Geode must be beatable with Flare Dash and Arc, every attack dodged`);
+  }
+  const nd = fightG(1, false, true, 200);
+  assert.ok(!(nd.won && nd.hp === COMBAT.maxHealth), 'the Geode must need Flare Dash');
+  const na = fightG(1, true, false, 200);
+  assert.ok(!na.won, 'the Geode must need Arc');
+  console.log(`check-boss: Geode without Flare Dash: ${say(nd)}; without Arc: ${say(na)}`);
+  const savedG = structuredClone(G.GEODE);
+  for (const [name, patch] of [['charge too long to dash through', { chargeHalf: 6.0 }], ['no opening', { stunned: [0, 0, 0], sing: [0, 0, 0] }], ['ring taller than the jump', { ringH: 3.0 }]] as [string, Partial<typeof G.GEODE>][]) {
+    Object.assign(G.GEODE, patch);
+    const r = fightG(1, true, true, 200);
+    Object.assign(G.GEODE, structuredClone(savedG));
+    assert.ok(!(r.won && r.hp === COMBAT.maxHealth), `Geode mutant "${name}" must not be beatable flawlessly`);
+    console.log(`check-boss: Geode mutant "${name}": caught (${say(r)})`);
+  }
+}

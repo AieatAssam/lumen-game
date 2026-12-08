@@ -10,6 +10,7 @@ import type { Flyers } from './flyer';
 export interface ArcTarget { x: number; y: number; hit: (dmg: number, dir: number, id: number) => void }
 import type { BossActor } from './bossActor';
 import type { UndertowActor } from './undertowActor';
+import type { GeodeActor } from './geodeActor';
 import { ARC, arcChain } from './combat';
 
 /** An impact for the frame loop to dress (sparks, ripple, sound). kind: 'hit' on an enemy, 'kill', 'hurt' on the player. */
@@ -46,7 +47,7 @@ export class Game {
   enemies?: Crawlers;
   flyers?: Flyers;
   /** The level's boss, in its arena. */
-  boss?: BossActor | UndertowActor;
+  boss?: BossActor | UndertowActor | GeodeActor;
   /** Arc level (0: locked); see arcChain. */
   arcLevel = 0;
   arcCd = 0;

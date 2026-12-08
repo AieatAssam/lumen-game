@@ -66,7 +66,7 @@ function crystal(rng: Rng, r: number, len: number): THREE.BufferGeometry {
 }
 
 /** A cluster radiating from the origin: n crystals, the largest near the middle, leaning out. up: +1 grows up, -1 hangs. */
-function crystalCluster(rng: Rng, n: number, size: number, up = 1): THREE.BufferGeometry {
+export function crystalCluster(rng: Rng, n: number, size: number, up = 1): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const q = new THREE.Quaternion(), e = new THREE.Euler();
   for (let i = 0; i < n; i++) {

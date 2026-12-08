@@ -30,6 +30,8 @@ import { Flyers } from './game/flyer';
 import { relightNear, RELIGHT_MOTES } from './game/relight';
 import { BossActor } from './game/bossActor';
 import { UndertowActor } from './game/undertowActor';
+import { GeodeActor } from './game/geodeActor';
+import { geodeAgent, type GeodeState } from './game/geode';
 import { undertowAgent, type UndertowState } from './game/undertow';
 import type { BossState } from './game/boss';
 import { ArcBolts } from './render/arc';
@@ -141,7 +143,8 @@ game.flyers = flyers;
 // puts it back to sleep at full health. Its death unlocks Flare Dash and raises a shrine where it fell.
 const arena = world.level.arena;
 // In the city the Undertow waits in the flooded plaza instead; its death gives Arc.
-const boss = biome === 'city' ? new UndertowActor(scene, fx, arena, arena.x0 + 22, seed) : new BossActor(scene, fx, arena, arena.x0 + 32, seed);
+// In the caverns the Geode; its death gives Gravity Well.
+const boss = biome === 'city' ? new UndertowActor(scene, fx, arena, arena.x0 + 22, seed) : biome === 'caverns' ? new GeodeActor(scene, fx, arena, arena.x0 + 24, seed) : new BossActor(scene, fx, arena, arena.x0 + 32, seed);
 game.boss = boss;
 game.onRespawn = () => boss.reset();
 game.onCheckpoint = (x) => { progression.checkpoint = x; save(); };
@@ -201,6 +204,7 @@ let gate = false;
 const sample = (t: number): RawInput => {
   if (demo === 'boss') return { ...bossAgent(boss.s as BossState, game.x, game.facing, arena, Math.round(t * 60)), dash: false };
   if (q.get('agent') === 'undertow' && biome === 'city') return undertowAgent(boss.s as UndertowState, game.x, game.facing, arena, Math.round(t * 60));
+  if (q.get('agent') === 'geode' && biome === 'caverns') return geodeAgent(boss.s as GeodeState, game.x, game.facing, arena, Math.round(t * 60), game.arcCd === 0);
   if (demo === 'motes') { // run right; stop and strike any crawler in reach; halt before the tutorial's shaft
     const c = crawlers.list.find((k) => k.active && k.s.mode !== 'dead' && k.x > game.x - 0.5 && k.x - game.x < 2.0);
     if (c) return { move: game.facing < 0 ? 1 : 0, jump: false, attack: Math.round(t * 60) % 2 === 0, dash: false };
