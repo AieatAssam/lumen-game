@@ -12,6 +12,10 @@ export const CHAR_RADIUS = 0.2;
 /** Distance from the body centre down to the soles. */
 export const CHAR_FOOT = CHAR_HALF_HEIGHT + CHAR_RADIUS;
 
+/** Collision groups, (memberships << 16) | filter. The player and enemies collide with terrain, never with each other. */
+export const PLAYER_GROUPS = 0x0001_0001;
+export const ENEMY_GROUPS = 0x0002_0001;
+
 export async function initRapier(): Promise<void> {
   await RAPIER.init();
 }
@@ -29,7 +33,7 @@ export class Physics {
     this.addTerrain(ground);
     this.body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(startX, ground.height(startX) + CHAR_FOOT));
-    this.collider = this.world.createCollider(RAPIER.ColliderDesc.capsule(CHAR_HALF_HEIGHT, CHAR_RADIUS), this.body);
+    this.collider = this.world.createCollider(RAPIER.ColliderDesc.capsule(CHAR_HALF_HEIGHT, CHAR_RADIUS).setCollisionGroups(PLAYER_GROUPS), this.body);
     this.kcc = this.world.createCharacterController(0.02);
     this.kcc.setMaxSlopeClimbAngle(50 * Math.PI / 180);
     this.kcc.setMinSlopeSlideAngle(60 * Math.PI / 180);
@@ -59,7 +63,7 @@ export class Physics {
   teleport(x: number, y: number): void { this.body.setTranslation({ x, y }, true); }
 
   move(x: number, y: number, dx: number, dy: number): { x: number; y: number; vx: number; vy: number } {
-    this.kcc.computeColliderMovement(this.collider, { x: dx, y: dy });
+    this.kcc.computeColliderMovement(this.collider, { x: dx, y: dy }, undefined, PLAYER_GROUPS);
     const m = this.kcc.computedMovement();
     const nx = x + m.x, ny = y + m.y;
     this.body.setNextKinematicTranslation({ x: nx, y: ny });

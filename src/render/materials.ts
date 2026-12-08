@@ -11,7 +11,7 @@ export const worldUniforms = {
   uEmberColor: { value: new THREE.Color(1.0, 0.28, 0.04).multiplyScalar(6) },
 };
 
-export type SurfaceKind = 'bark' | 'ash' | 'rock';
+export type SurfaceKind = 'bark' | 'ash' | 'rock' | 'char';
 
 // Each surface writes height (for bump), albedo, roughness multiplier and emission from world position P and normal N.
 const SURFACES: Record<SurfaceKind, string> = {
@@ -47,6 +47,25 @@ const SURFACES: Record<SurfaceKind, string> = {
     float patchy = smoothstep(0.4, 0.75, fbm(P * 0.35 + 3.0, 2));
     lEmit = uEmberColor * cracks * low * patchy * uGlow * (0.6 + 0.4 * snoise(P * 2.0));
   `,
+  // Creature hide of ash and char: plates of soot-black with grey ash in the hollows, faint ember seams between
+  // plates (uHeat), and a crumbling dissolve with hot edges (uDissolve). Sampled in rest space so it does not swim.
+  char: /* glsl */ `
+    float plates = fbm(P * 2.6, 3);
+    float seam = pow(1.0 - abs(snoise(P * vec3(5.0, 3.6, 5.0) + 3.0)), 60.0) * smoothstep(0.0, 0.6, snoise(P * 1.6 + 7.0)) * (0.4 + 0.6 * smoothstep(-0.3, 0.6, snoise(P * 9.0)));
+    float fine = snoise(P * 14.0);
+    lH = plates * 0.45 - seam * 0.7 + fine * 0.05;
+    vec3 soot = vec3(0.018, 0.016, 0.015) * (0.8 + 0.4 * plates);
+    vec3 ashC = vec3(0.11, 0.1, 0.09) * (0.8 + 0.2 * fine);
+    lAlbedo = mix(soot, ashC, smoothstep(0.15, 0.6, -plates) * 0.7);
+    lRough = 0.9 - 0.25 * smoothstep(0.2, 0.7, plates);
+    float pulse = 0.65 + 0.35 * snoise(P * 1.5 + vec3(0.0, uTime * 0.6, 0.0));
+    lEmit = uEmberColor * seam * uHeat * pulse;
+    if (uDissolve > 0.0) {
+      float dn = fbm(P * 4.0 + 11.0, 2) * 0.5 + 0.5 + (uDissolveY - P.y) * 0.8; // the top crumbles first
+      if (dn < uDissolve) discard;
+      lEmit += uEmberColor * 1.6 * smoothstep(uDissolve + 0.12, uDissolve, dn);
+    }
+  `,
   rock: /* glsl */ `
     float n = fbm(P * 0.55, 5);
     float d = triFbm(P * 3.2, N, 3);
@@ -74,10 +93,20 @@ float triFbm(vec3 p, vec3 n, int oct) {
 }
 `;
 
-export function proceduralMaterial(kind: SurfaceKind, bump = 0.02, params: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
+/** Per-material uniforms for 'char' (creatures): seam heat, dissolve amount and the height it starts from, spine bend. */
+export interface CharUniforms { uHeat: { value: number }; uDissolve: { value: number }; uDissolveY: { value: number }; uBend: { value: number } }
+
+/**
+ * objectSpace: noise follows the mesh (moving creatures) instead of the world. char: this material's creature uniforms;
+ * uBend bends the mesh's local x axis into an arc (a spine) in the vertex shader.
+ */
+export function proceduralMaterial(kind: SurfaceKind, bump = 0.02, params: THREE.MeshStandardMaterialParameters = {}, objectSpace = false, char?: CharUniforms): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, ...params });
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, worldUniforms, { uBump: { value: bump } });
+    Object.assign(shader.uniforms, worldUniforms, { uBump: { value: bump } }, char ?? {});
+    if (char) shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uBend;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.y -= uBend * transformed.x * transformed.x;');
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vLWorld;\nvarying vec3 vLNormal;`)
       .replace('#include <project_vertex>', /* glsl */ `#include <project_vertex>
@@ -87,10 +116,10 @@ export function proceduralMaterial(kind: SurfaceKind, bump = 0.02, params: THREE
           lw = instanceMatrix * lw;
           ln = mat3(instanceMatrix) * ln;
         #endif
-        vLWorld = (modelMatrix * lw).xyz;
+        vLWorld = ${objectSpace ? 'lw.xyz' : '(modelMatrix * lw).xyz'};
         vLNormal = normalize(mat3(modelMatrix) * ln);`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${HEADER}`)
+      .replace('#include <common>', `#include <common>\n${HEADER}${kind === 'char' ? 'uniform float uHeat, uDissolve, uDissolveY;' : ''}`)
       .replace('#include <map_fragment>', /* glsl */ `
         vec3 P = vLWorld + uSeedOffset; vec3 N = normalize(vLNormal);
         float lH = 0.0; vec3 lAlbedo = vec3(0.5); float lRough = 1.0; vec3 lEmit = vec3(0.0);
@@ -109,6 +138,6 @@ export function proceduralMaterial(kind: SurfaceKind, bump = 0.02, params: THREE
         }`)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += lEmit;');
   };
-  m.customProgramCacheKey = () => `lumen-${kind}`;
+  m.customProgramCacheKey = () => `lumen-${kind}-${objectSpace}-${!!char}`;
   return m;
 }

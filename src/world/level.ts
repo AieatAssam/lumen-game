@@ -21,6 +21,16 @@ export function levelBoxes(ground: Ground): Box[] {
   return boxes;
 }
 
+/** Height feet stand on at x: the terrain, or the top of a box whose top is at or below feetY + 0.4. */
+export function surfaceAt(ground: Ground, boxes: Box[], x: number, feetY: number): number {
+  let h = ground.height(x);
+  for (const b of boxes) {
+    const top = b.cy + b.hy;
+    if (Math.abs(x - b.cx) <= b.hx && top <= feetY + 0.4 && top > h) h = top;
+  }
+  return h;
+}
+
 export function buildLevelMeshes(ground: Ground): THREE.Group {
   const g = new THREE.Group();
   const mat = proceduralMaterial('rock', 0.08);
