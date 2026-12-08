@@ -191,6 +191,16 @@ User feedback, verbatim: "jumping and sticking to walls is very awkward. animati
 - **Walls do not fight the player.** The slide engages when falling against a wall and releases cleanly; the jump is snappy (faster fall than rise, variable height kept).
 - **An organic run.** Pelvis bob and surge, torso pitch, soft knees with heel strike and toe-off, loose arm swing with elbow lag, a stable head, spring follow-through and slight stride-to-stride variation; cadence tied to ground speed with no foot slide.
 
+## Additions from the user (8 Dec 2026, on validation, mobile and polish)
+
+User words, verbatim: "i want you to run multiple iterations and try different playing through the game to validate it works fine. Also, ensure it works on mobiles properly too, since many consume content on mobile phones nowadays".
+
+User words, verbatim: "Keep iterating and keep improving the system. This is very important to achieve max polish on".
+
+- **Mobile is a first-class target.** Multi-touch controls for every action, portrait and landscape, safe areas, legible text, audio on first touch, pause when hidden, recovery from context loss, and a tier that holds 30 fps on phones.
+- **Playthrough validation.** `npm run playtest` plays the real game through the real input layer with several play styles and seeds, from New Game to New Game Plus, and asserts no errors, softlocks, stuck states or unbounded growth.
+- **A polish loop.** Capture, judge critically (motion in frame strips), fix the worst thing, repeat.
+
 ## Acceptance criteria
 
 - No asset files in the repo beyond code and shaders.
