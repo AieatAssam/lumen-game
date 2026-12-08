@@ -30,8 +30,14 @@ export class Menu {
   private w = 1; private h = 1;
   private lum = 0.5;
 
+  private readonly shade: HTMLDivElement;
+
   constructor(private ft: FireText, private root: HTMLElement, private music: Music, private hooks: MenuHooks, private device: () => Device) {
     addEventListener('keydown', (e) => this.onKey(e));
+    // Soft darkening behind the text, so the scene stays visible but the words read.
+    this.shade = document.createElement('div');
+    this.shade.style.cssText = 'position:absolute;inset:0;display:none;background:radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0) 85%);';
+    root.appendChild(this.shade);
   }
 
   get open(): boolean { return this.screen !== null; }
@@ -121,16 +127,36 @@ export class Menu {
     this.build();
   }
 
-  /** Lines of the controls screen, read from BINDINGS so it cannot drift from input.ts. */
-  private controlLines(): string[] {
-    const rows = (Object.keys(BINDINGS) as GameAction[]).map((a) =>
-      `${BINDINGS[a].name}:   keyboard ${actionKeys(a, 'keyboard')}   gamepad ${actionKeys(a, 'gamepad')}`);
-    return [
-      ...rows,
-      'Menus: arrows or WASD, Enter or Space, mouse or touch. Gamepad: d-pad, A selects, B goes back.',
-      'Hold jump for a higher jump. Jump while sliding down a wall to wall-jump.',
+  /** Controls as a table. Actions and keys come from BINDINGS, so the screen cannot drift from input.ts. */
+  private controlsTable(w: number, h: number, px: number): void {
+    const names: Record<GameAction, string> = { left: 'Move left', right: 'Move right', jump: 'Jump', pause: 'Pause' };
+    const cols = [0.06, 0.4, 0.7].map((f) => w * f);
+    const rows: string[][] = [['Action', 'Keyboard', 'Gamepad']];
+    for (const a of Object.keys(BINDINGS) as GameAction[]) {
+      rows.push([names[a], actionKeys(a, 'keyboard'), actionKeys(a, 'gamepad')]);
+    }
+    rows.push(['Menus', 'Arrows, Enter', 'D-pad, A, B']);
+    const step = px * 2.1;
+    const top = h * 0.3;
+    rows.forEach((r, i) => {
+      r.forEach((cell, c) => this.addLeft(cell, px, cols[c], top + i * step, i === 0 ? 'radiance' : 'flame', i === 0 ? 1 : 0.95));
+    });
+    const notes = [
+      'Hold jump for a higher jump.',
+      'Jump while sliding down a wall to wall-jump.',
+      'Mouse and touch work on every menu.',
       'Touch controls come later.',
     ];
+    notes.forEach((n, i) => this.addLeft(n, px * 0.9, cols[0], top + (rows.length + 1 + i) * step, 'flame', 0.9));
+  }
+
+  /** Like addLabel, but anchored at its left edge (for table columns). */
+  private addLeft(text: string, px: number, x: number, y: number, style: FireStyle, alpha: number): FireLabel {
+    const l = new FireLabel(text, px, style);
+    l.alpha = alpha;
+    this.ft.add(l, x + l.width / 2, y);
+    this.labels.push(l);
+    return l;
   }
 
   private build(): void {
@@ -144,10 +170,8 @@ export class Menu {
       const title = { pause: 'PAUSED', controls: 'CONTROLS', settings: 'SETTINGS' }[this.screen!] ?? '';
       this.addLabel(title, Math.min(72, Math.max(28, small * 0.07)), w / 2, h * 0.14, s, 1);
     }
-    if (this.screen === 'controls') {
-      const px = Math.min(24, Math.max(15, w * 0.04));
-      this.controlLines().forEach((line, i) => this.addLabel(line, px, w / 2, h * 0.26 + i * px * 2.1, 'flame', 0.95));
-    }
+    this.shade.style.display = 'block';
+    if (this.screen === 'controls') this.controlsTable(w, h, Math.min(24, Math.max(14, w * 0.03)));
     this.items = this.itemsFor(this.screen!);
     this.sel = Math.max(0, Math.min(this.sel, this.items.length - 1));
     const spacing = Math.min(74, Math.max(46, h * 0.085));
@@ -193,6 +217,7 @@ export class Menu {
   }
 
   private clear(): void {
+    this.shade.style.display = 'none';
     for (const l of this.labels) this.ft.remove(l);
     this.labels = [];
     this.itemLabels = [];

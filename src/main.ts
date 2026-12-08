@@ -24,11 +24,11 @@ const off = new Set((q.get('off') ?? '').split(','));
 const demo = q.get('demo') && DEMOS[q.get('demo')!] ? q.get('demo')! : null;
 const screenParam = q.get('screen');
 
-declare global { interface Window { __lumen: { ready: boolean; frameMs: number; time: number; target: number; px: number; py: number; audio: () => { state: string; rms: number } } } }
+declare global { interface Window { __lumen: { ready: boolean; frameMs: number; time: number; target: number; px: number; py: number; audio: () => { state: string; rms: number }; screen: () => string | null } } }
 // ?step=1: the simulation only advances to window.__lumen.target (set by capture scripts), so frame strips
 // sample exact, consecutive simulation times regardless of how slowly the headless browser renders.
 const stepMode = q.get('step') === '1';
-window.__lumen = { ready: false, frameMs: 0, time: 0, target: 0, px: 0.5, py: 0.5, audio: () => ({ state: music.state, rms: music.rms() }) };
+window.__lumen = { ready: false, frameMs: 0, time: 0, target: 0, px: 0.5, py: 0.5, audio: () => ({ state: music.state, rms: music.rms() }), screen: () => menu.screen };
 
 await initRapier();
 
@@ -153,9 +153,8 @@ function frame(): void {
     if (game.grounded && game.x > LEVEL.ledgeX0 && game.x < LEVEL.ledgeX1 && game.y > ledgeTop + CHAR_FOOT - 0.15) seen.add('ledge');
   }
   game.render(alpha);
-  if (!started) { // main menu: slow camera drift over the forest
-    camera.position.x = 20 + 14 * Math.sin(t * 0.03);
-    camera.position.y = 2.2 + 0.6 * Math.sin(t * 0.021);
+  if (!started) { // main menu: the figure stays in frame, the camera drifts slowly around it, as in the look test
+    camera.position.x += 1.2 * Math.sin(t * 0.03);
     camera.lookAt(camera.position.x, camera.position.y + 0.2, 0);
   }
   promptHUD.update(dt, {

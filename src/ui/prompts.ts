@@ -58,7 +58,7 @@ export class PromptHUD {
     if (!this.openingDone && visible && (this.elapsed > 9 || Math.abs(c.x - startX) > 6)) this.openingDone = true;
     if (!visible) { this.lineAlpha = Math.max(0, this.lineAlpha - dt * 4); if (this.line) this.line.alpha = this.lineAlpha; if (this.lineAlpha === 0 && this.line) { this.ft.remove(this.line); this.line = undefined; this.lineText = ''; } }
     if (!this.opening && !this.openingDone && visible) {
-      this.opening = new FireLabel(OPENING, Math.min(40, Math.max(18, small * 0.04)), style);
+      this.opening = new FireLabel(OPENING, w < 600 ? 15 : Math.min(40, Math.max(18, small * 0.04)), style);
       this.ft.add(this.opening, w / 2, h * 0.2);
     }
     if (this.opening) {
