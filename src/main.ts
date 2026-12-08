@@ -248,6 +248,37 @@ function gpuMs(fn: () => void): number {
   return got ? sum / got : -1;
 }
 
+// ?bench=passes: paired A/B in one page. Alternates 60-frame blocks with each pass (or MSAA) off against all on,
+// three rounds, and logs the median cost of each. Separate page loads vary by more than one pass costs.
+function benchPasses(n: number): void {
+  const gl = renderer.getContext();
+  const px = new Uint8Array(4);
+  const block = (m = n) => {
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const t0 = performance.now();
+    for (let i = 0; i < m; i++) { fx.benchStep(); post.composer.render(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+    return (performance.now() - t0) / m;
+  };
+  const med = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
+  const msaa = post.composer.multisampling;
+  const keys = [...Object.keys(post.passes), 'msaa'] as string[];
+  const cost: Record<string, string> = {};
+  const all: number[] = [];
+  for (const k of keys) {
+    const d: number[] = [];
+    for (let r = 0; r < 3; r++) {
+      const on = block(); all.push(on);
+      if (k === 'msaa') post.composer.multisampling = 0; else post.passes[k as keyof typeof post.passes].enabled = false;
+      block(8); // warm-up after the change
+      d.push(on - block());
+      if (k === 'msaa') post.composer.multisampling = msaa; else post.passes[k as keyof typeof post.passes].enabled = true;
+      block(8);
+    }
+    cost[k] = med(d).toFixed(2);
+  }
+  console.info(`Lumen bench: frame ${med(all).toFixed(2)} ms; cost per pass (ms): ${JSON.stringify(cost)}`);
+}
+
 // Times back-to-back frames with a pipeline flush, so the number reflects GPU cost, not vsync.
 function benchmark(): void {
   const gl = renderer.getContext();
@@ -258,6 +289,7 @@ function benchmark(): void {
   window.__lumen.frameMs = (performance.now() - t0) / n;
   // Particle passes alone, timed on the GPU when the timer-query extension exists.
   window.__lumen.fxMs = { sim: gpuMs(() => fx.benchStep()), draw: gpuMs(() => fx.render(renderer, post.composer.inputBuffer)) };
+  if (q.get('bench') === 'passes') benchPasses(30);
   window.__lumen.ready = true;
   console.info(`Lumen: seed ${seed}, luminance ${luminance}, tier ${tier}, ${fx.liveCount()} particles, ${window.__lumen.frameMs.toFixed(1)} ms/frame`);
 }

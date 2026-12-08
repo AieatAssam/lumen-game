@@ -33,10 +33,10 @@ try {
   const [vw, vh] = (process.env.VIEWPORT ?? '1920x1080').split('x').map(Number);
   const page = await browser.newPage({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1 });
   const errors = [];
-  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(`[${m.type()}] ${m.text()}`); });
+  page.on('console', (m) => { if (m.text().startsWith('Lumen bench')) console.log(m.text()); if (m.type() === 'error' || m.type() === 'warning') errors.push(`[${m.type()}] ${m.text()}`); });
   page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`));
   await page.goto(URL, { waitUntil: 'load' });
-  await page.waitForFunction(() => window.__lumen?.ready, null, { timeout: 60000 });
+  await page.waitForFunction(() => window.__lumen?.ready, null, { timeout: 300000 });
   if (process.env.AT) await page.waitForFunction((at) => window.__lumen.time >= at, Number(process.env.AT), { timeout: 120000, polling: 16 });
   if (process.env.AUDIO) {
     // Trusted click in a corner (no menu button there) is the user gesture that starts the music.
