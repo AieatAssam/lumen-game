@@ -1,0 +1,70 @@
+// World-state checks on the game's own modules (run with scripts/ts-resolve.mjs): relit landmarks survive their chunk
+// being disposed and streamed back and a JSON round trip; gathering motes raises Luminance; the boss arena has no
+// inescapable spot on any of 200 seeds. Run via `npm run check`.
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { initRapier, Physics } from '../src/game/physics.ts';
+import { makeGround } from '../src/world/terrain.ts';
+import { LevelData, START_X, STEP } from '../src/world/levelgen.ts';
+import { LevelStream, type StreamAssets } from '../src/world/stream.ts';
+import { Progression, type ProgressionJSON } from '../src/game/progression.ts';
+import { relightNear } from '../src/game/relight.ts';
+import { Motes } from '../src/render/motes.ts';
+import { TUNING } from '../src/game/controller.ts';
+
+await initRapier();
+
+// Relit ids persist through chunk dispose/restore and JSON.
+{
+  const level = new LevelData(7), ground = makeGround(level), phys = new Physics(START_X, ground.height(START_X));
+  const g = new THREE.BoxGeometry(1, 1, 1), m = new THREE.MeshBasicMaterial();
+  const a: StreamAssets = { ash: m, bark: m, rock: m, blockRock: m, trees: [g, g, g, g], rocks: [g], stump: g, emberTree: g, brazier: g, lamp: g };
+  const stream = new LevelStream(level, ground, phys, a);
+  stream.update(START_X); stream.flush();
+  const lm = [...stream.landmarks.values()][0];
+  assert.ok(lm, 'a landmark is loaded at the start');
+  const p = new Progression();
+  assert.equal(relightNear(stream.landmarks.values(), lm.x + 10, false, p.relit), 0, 'far away: nothing relit');
+  assert.equal(relightNear(stream.landmarks.values(), lm.x + 0.5, false, p.relit), 1, 'passing close relights it');
+  assert.equal(relightNear(stream.landmarks.values(), lm.x, false, p.relit), 0, 'relit once only (its motes drop once)');
+  stream.update(START_X + 600); stream.flush();
+  assert.ok(!stream.landmarks.has(lm.id), 'its chunk was disposed');
+  stream.update(START_X); stream.flush();
+  assert.ok(stream.landmarks.has(lm.id), 'its chunk streamed back with the same id');
+  const back = Progression.fromJSON(JSON.parse(JSON.stringify(p.toJSON())) as ProgressionJSON);
+  assert.ok(back.relit.has(lm.id) && [...stream.landmarks.keys()].filter((id) => back.relit.has(id)).length === 1, 'relit after restore and JSON');
+  assert.ok(lm.id.startsWith('7:'), 'id derives from the seed');
+  assert.ok(![...new LevelData(8).chunk(LevelData.indexAt(lm.x)).landmarks].some((l) => l.id === lm.id), 'another seed has other ids');
+  console.log(`check-world: landmark ${lm.id} stays relit through dispose/restore and JSON`);
+}
+
+// Motes: a player walking through gathers them, and Luminance rises.
+{
+  const stub = { emitter: () => ({ p: { x: 0, y: 0, z: 0 }, rate: 0, active: true }) };
+  const motes = new Motes(stub as never, new THREE.Scene());
+  const p = new Progression();
+  p.collect(100);
+  const l0 = p.luminance;
+  for (let i = 0; i < 6; i++) motes.spawnLevel(`m${i}`, 3 + i * 4, 1.1);
+  motes.spawnDrop(12, 0.3, 2);
+  let x = 0;
+  for (let t = 0; t < 8 * 60; t++) { x += TUNING.maxSpeed / 60; motes.step(1 / 60, x, 0.62, (id) => { p.collect(1); if (id) p.taken.add(id); }); }
+  assert.equal(p.taken.size, 6, 'every level mote on the path is gathered');
+  assert.equal(p.total, 108, 'and the drops');
+  assert.ok(p.luminance > l0, 'Luminance rises');
+  console.log(`check-world: 8 motes gathered, Luminance ${l0.toFixed(3)} -> ${p.luminance.toFixed(3)}`);
+}
+
+// Arena: flat floor from the entrance to the end wall, no pits, no blocks but the wall, a climbable ramp in, so every
+// spot can walk back out and reach the boss; the end wall is the only bound.
+for (let seed = 1; seed <= 200; seed++) {
+  const lv = new LevelData(seed), a = lv.arena;
+  for (let x = a.x0; x < a.x1 - 1; x += STEP) assert.ok(Math.abs(lv.height(x) - a.floor) < 0.05, `seed ${seed}: arena floor not flat at ${x}`);
+  for (let x = a.x0 - 12; x < a.x0; x += STEP) assert.ok(Math.abs(lv.height(x + STEP) - lv.height(x)) < STEP * 1.2, `seed ${seed}: ramp into the arena too steep at ${x}`);
+  for (const i of [LevelData.indexAt(a.x0), LevelData.indexAt(a.x1 - 1)]) {
+    const c = lv.chunk(i);
+    assert.equal(c.pits.length, 0, `seed ${seed}: pit in the arena`);
+    assert.ok(c.boxes.every((b) => b.kind === 'end' && b.cx - b.hx >= a.x1 - 1.01), `seed ${seed}: a block inside the arena`);
+  }
+}
+console.log('check-world: arena flat, open and walkable on 200 seeds');
