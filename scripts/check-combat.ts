@@ -1,6 +1,6 @@
 // Assert-based check for combat rules. Run via `npm run check`.
 import assert from 'node:assert/strict';
-import { COMBAT, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash } from '../src/game/combat.ts';
+import { COMBAT, CRAWLER, hitCrawler, lungeLive, newCrawler, thinkCrawler, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash } from '../src/game/combat.ts';
 
 // Damage and invulnerability window.
 {
@@ -52,6 +52,52 @@ import { COMBAT, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack,
   resetCombat(s);
   assert.equal(s.hp, COMBAT.maxHealth);
   assert.equal(s.invuln, 0);
+}
+
+// Dash invulnerable for its whole duration, and not after.
+{
+  const s = newCombatState();
+  tryDash(s, true);
+  tickCombat(s, COMBAT.dashTime - 0.02);
+  assert.equal(takeDamage(s, 1), 0, 'still invulnerable at the end of the dash');
+  tickCombat(s, 0.04);
+  assert.equal(s.invuln, 0, 'no invulnerability left after the dash');
+  assert.equal(takeDamage(s, 1), 1, 'hit lands after the dash');
+}
+
+// Crawler: notices, approaches, telegraphs, lunges once, recovers.
+{
+  const c = newCrawler(1), dt = 1 / 60;
+  assert.ok(thinkCrawler(c, dt, 20, 0, true) > 0, 'patrols while the player is far');
+  thinkCrawler(c, dt, -5, 0, true);
+  assert.equal(c.mode, 'notice'); assert.equal(c.dir, -1, 'turns to the player');
+  for (let i = 0; i < 40; i++) thinkCrawler(c, dt, -5, 0, true);
+  assert.equal(c.mode, 'approach');
+  assert.ok(thinkCrawler(c, dt, -5, 0, true) < 0, 'approaches the player');
+  thinkCrawler(c, dt, -2, 0, true);
+  assert.equal(c.mode, 'telegraph');
+  let n = 0; while (c.mode === 'telegraph') { thinkCrawler(c, dt, -2, 0, true); n++; }
+  assert.ok(n * dt >= CRAWLER.telegraph - 1e-6, 'telegraph lasts its full time');
+  assert.equal(c.mode, 'lunge'); assert.ok(lungeLive(c));
+  c.lungeHit = true; assert.ok(!lungeLive(c), 'one lunge lands once');
+  while (c.mode === 'lunge') thinkCrawler(c, dt, -2, 0, true);
+  assert.equal(c.mode, 'recover');
+}
+
+// Crawler damage: a strike hits once, staggers and interrupts the telegraph, zero hp kills, the dead ignore hits.
+{
+  const c = newCrawler(1);
+  c.mode = 'telegraph';
+  assert.equal(hitCrawler(c, 1, -1, 7), 1);
+  assert.equal(c.mode, 'stagger', 'a hit interrupts the telegraph');
+  assert.equal(c.dir, 1, 'faces the attacker');
+  assert.equal(hitCrawler(c, 1, -1, 7), 0, 'the same strike hits once');
+  for (let i = 0; i < 30; i++) thinkCrawler(c, 1 / 60, 5, 0, true);
+  assert.equal(c.mode, 'approach', 'recovers from the stagger');
+  assert.equal(hitCrawler(c, 5, 1, 8), CRAWLER.hp - 1, 'damage capped at remaining hp');
+  assert.equal(c.mode, 'dead');
+  assert.equal(hitCrawler(c, 1, 1, 9), 0, 'the dead take no damage');
+  assert.equal(thinkCrawler(c, 1 / 60, 1, 0, true), 0);
 }
 
 console.log('combat: ok');

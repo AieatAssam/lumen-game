@@ -2,7 +2,7 @@
 // Units: seconds and hit points. Erasable TypeScript only, so scripts/check-combat.ts runs under Node's type stripping.
 
 /** Flip to true when Milestone 4 unlocks Flare Dash (after the first boss). */
-export const DASH_UNLOCKED = false;
+export const DASH_UNLOCKED = true; // Milestone 4 gates this on the first boss
 
 export const COMBAT = {
   maxHealth: 5,
@@ -13,7 +13,10 @@ export const COMBAT = {
   attackDamage: 1,
   dashCooldown: 0.6,
   dashTime: 0.28,
-  dashSpeed: 14,
+  dashSpeed: 15,
+  /** Seconds at the start of a dash spent gathering (anticipation) before the streak. */
+  dashWindup: 0.05,
+  dashDamage: 2,
 };
 
 export interface CombatState {
@@ -68,5 +71,69 @@ export function takeDamage(s: CombatState, amount: number): number {
   const dealt = Math.min(amount, s.hp);
   s.hp -= dealt;
   s.invuln = COMBAT.invulnTime;
+  return dealt;
+}
+
+// Crawler: patrol, notice, approach, telegraphed lunge, recovery; staggers when hit, dies at zero hp.
+export const CRAWLER = {
+  hp: 3, sight: 8.5, lose: 13, patrolRange: 3.5, patrolSpeed: 0.8, approachSpeed: 2.4, lungeRange: 3.0,
+  notice: 0.45, telegraph: 0.6, lunge: 0.34, lungeSpeed: 9.5, recover: 0.85, stagger: 0.42, deathTime: 1.4,
+};
+export type CrawlerMode = 'patrol' | 'notice' | 'approach' | 'telegraph' | 'lunge' | 'recover' | 'stagger' | 'dead';
+export interface CrawlerState {
+  mode: CrawlerMode;
+  t: number;          // seconds in the current mode
+  hp: number;
+  dir: number;        // facing, +1 right
+  lungeHit: boolean;  // this lunge already landed
+  lastStrike: number; // id of the last swing or dash that hit, so one strike hits once
+}
+
+export function newCrawler(dir = 1): CrawlerState {
+  return { mode: 'patrol', t: 0, hp: CRAWLER.hp, dir, lungeHit: false, lastStrike: -1 };
+}
+
+function enter(s: CrawlerState, m: CrawlerMode): void { s.mode = m; s.t = 0; }
+
+/**
+ * One AI tick. toPlayer: player x minus crawler x; fromHome: crawler x minus its patrol centre.
+ * Returns the horizontal speed the crawler wants (m/s).
+ */
+export function thinkCrawler(s: CrawlerState, dt: number, toPlayer: number, fromHome: number, playerAlive: boolean): number {
+  s.t += dt;
+  const d = Math.abs(toPlayer), C = CRAWLER;
+  switch (s.mode) {
+    case 'dead': return 0;
+    case 'stagger': if (s.t >= C.stagger) enter(s, 'approach'); return 0;
+    case 'patrol':
+      if (Math.abs(fromHome) > C.patrolRange && Math.sign(fromHome) === s.dir) s.dir = -s.dir;
+      if (playerAlive && d < C.sight) { s.dir = Math.sign(toPlayer) || s.dir; enter(s, 'notice'); return 0; }
+      return s.dir * C.patrolSpeed;
+    case 'notice': if (s.t >= C.notice) enter(s, 'approach'); return 0;
+    case 'approach':
+      if (!playerAlive || d > C.lose) { enter(s, 'patrol'); return 0; }
+      s.dir = Math.sign(toPlayer) || s.dir;
+      if (d < C.lungeRange) { enter(s, 'telegraph'); return 0; }
+      return s.dir * C.approachSpeed;
+    case 'telegraph': if (s.t >= C.telegraph) { enter(s, 'lunge'); s.lungeHit = false; } return -s.dir * 0.4; // draws back
+    case 'lunge': if (s.t >= C.lunge) { enter(s, 'recover'); return 0; } return s.dir * C.lungeSpeed * (1 - 0.5 * s.t / C.lunge);
+    case 'recover': if (s.t >= C.recover) enter(s, 'approach'); return 0;
+  }
+}
+
+/** The lunge can still land this tick. */
+export function lungeLive(s: CrawlerState): boolean { return s.mode === 'lunge' && !s.lungeHit; }
+
+/**
+ * A strike (swing or dash, identified by strikeId) from direction fromDir (+1: attacker on the left).
+ * Returns damage dealt; a strike hits once. Interrupts any action with a stagger; zero hp kills.
+ */
+export function hitCrawler(s: CrawlerState, amount: number, fromDir: number, strikeId: number): number {
+  if (s.mode === 'dead' || s.lastStrike === strikeId || amount <= 0) return 0;
+  s.lastStrike = strikeId;
+  const dealt = Math.min(amount, s.hp);
+  s.hp -= dealt;
+  s.dir = -fromDir || s.dir; // turns to face the attacker
+  enter(s, s.hp <= 0 ? 'dead' : 'stagger');
   return dealt;
 }
