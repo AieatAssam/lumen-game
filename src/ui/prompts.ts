@@ -34,7 +34,7 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'ledge', when: (c) => nearLedge(c) && c.seen.has('wallJump') && !c.seen.has('ledge'), done: 'ledge', text: () => 'Jump up onto the ledge' },
   { id: 'attack', when: (c) => c.seen.has('jump'), done: 'attack', text: (d) => `${actionKeys('attack', d)}   strike outward with light` },
   // Flare Dash is gated behind DASH_UNLOCKED (Milestone 4 flips it after the first boss).
-  { id: 'dash', when: (c) => DASH_UNLOCKED && c.seen.has('attack'), done: 'dash', text: () => 'Shift or C   flare dash through enemies' },
+  { id: 'dash', when: (c) => DASH_UNLOCKED && c.seen.has('attack'), done: 'dash', text: (d) => `${actionKeys('dash', d)}   flare dash through enemies` },
 ];
 
 /** First prompt whose trigger is relevant and not yet done. */
