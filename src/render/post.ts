@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  BloomEffect, BlendFunction, DepthOfFieldEffect, Effect, EffectComposer, EffectPass, LUT3DEffect,
+  BloomEffect, BlendFunction, DepthOfFieldEffect, Effect, EffectAttribute, EffectComposer, EffectPass, LUT3DEffect,
   LookupTexture, NormalPass, Pass, RenderPass, SSAOEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect,
 } from 'postprocessing';
 import { noiseGLSL } from '../shaders/noise.glsl';
@@ -77,12 +77,92 @@ function ashForestLUT(saturation: number, size = 32): LookupTexture {
   return new LookupTexture(data, size);
 }
 
+const RIPPLES = 4;
+const RIPPLE_LIFE = 0.45;
+
+// Shockwave refraction: up to four expanding rings in screen space bend the image behind them, with a short
+// heat shimmer at each centre. The pass is disabled whenever no ring is alive, so it costs nothing at rest.
+class RippleEffect extends Effect {
+  readonly rings: THREE.Vector4[]; // xy centre (uv), z age (s), w strength; age >= life means free
+  constructor() {
+    const rings = Array.from({ length: RIPPLES }, () => new THREE.Vector4(0, 0, RIPPLE_LIFE, 0));
+    super('RippleEffect', /* glsl */ `
+      uniform vec4 uRings[${RIPPLES}];
+      uniform float uAspect;
+      void mainUv(inout vec2 uv) {
+        vec2 off = vec2(0.0);
+        for (int i = 0; i < ${RIPPLES}; i++) {
+          vec4 r = uRings[i];
+          float k = r.z / ${RIPPLE_LIFE.toFixed(3)};
+          if (k >= 1.0) continue;
+          vec2 d = (uv - r.xy) * vec2(uAspect, 1.0);
+          float dist = length(d) + 1e-5;
+          float radius = 0.015 + 0.34 * (1.0 - pow(1.0 - k, 2.2)) * r.w;
+          float x = (dist - radius) / (0.035 + 0.03 * k);
+          float ring = x * exp(-x * x);                 // pushes out ahead of the front, pulls in behind it
+          float fade = (1.0 - k) * (1.0 - k);
+          off += d / dist * ring * 0.022 * r.w * fade;
+          // Heat shimmer at the centre, early only.
+          float core = exp(-dist * dist * 900.0) * (1.0 - smoothstep(0.0, 0.5, k));
+          off += core * 0.004 * r.w * vec2(sin(dist * 300.0 - r.z * 90.0), cos(dist * 260.0 + r.z * 70.0));
+        }
+        uv -= off / vec2(uAspect, 1.0);
+      }
+      void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) { outputColor = inputColor; }`, {
+      blendFunction: BlendFunction.SET,
+      uniforms: new Map<string, THREE.Uniform>([['uRings', new THREE.Uniform(rings)], ['uAspect', new THREE.Uniform(16 / 9)]]),
+    });
+    this.rings = rings;
+  }
+}
+
+// Chromatic aberration on impacts only: red and blue sampled apart along the radius. First effect of the grade
+// pass (so it reads the HDR input and tone mapping, LUT, vignette and grain follow); a uniform early-out at rest.
+class ImpactCAEffect extends Effect {
+  constructor() {
+    super('ImpactCAEffect', /* glsl */ `
+      uniform float uCA;
+      void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+        if (uCA < 1e-5) { outputColor = inputColor; return; }
+        vec2 d = (uv - 0.5) * uCA * (0.4 + 2.0 * dot(uv - 0.5, uv - 0.5));
+        outputColor = vec4(texture(inputBuffer, uv + d).r, inputColor.g, texture(inputBuffer, uv - d).b, inputColor.a);
+      }`, {
+      blendFunction: BlendFunction.SET,
+      attributes: EffectAttribute.CONVOLUTION,
+      uniforms: new Map<string, THREE.Uniform>([['uCA', new THREE.Uniform(0)]]),
+    });
+  }
+}
+
+/** Impact post effects: ripples (refraction) and chromatic aberration, driven per frame. */
+export class Impacts {
+  private next = 0;
+  private ca = 0;
+  constructor(private readonly ripple: RippleEffect, readonly pass: EffectPass, private readonly caEffect: ImpactCAEffect) {}
+  /** A ring at screen uv (0..1, y up) with strength ~0.5..1.5, plus an aberration kick. */
+  hit(u: number, v: number, strength: number): void {
+    const r = this.ripple.rings[this.next]; this.next = (this.next + 1) % RIPPLES;
+    r.set(u, v, 0, strength);
+    this.ca = Math.min(0.03, this.ca + 0.014 * strength);
+  }
+  /** Ages rings and enables the pass only while one is alive. */
+  update(dt: number, aspect: number, forceOn = false): void {
+    let alive = false;
+    for (const r of this.ripple.rings) { r.z = Math.min(RIPPLE_LIFE, r.z + dt); alive ||= r.z < RIPPLE_LIFE; }
+    this.ripple.uniforms.get('uAspect')!.value = aspect;
+    this.pass.enabled = alive || forceOn;
+    this.ca *= Math.exp(-dt * 9); if (this.ca < 1e-4) this.ca = 0;
+    this.caEffect.uniforms.get('uCA')!.value = forceOn ? 1e-4 : this.ca;
+  }
+}
+
 export interface PostChain {
   composer: EffectComposer;
   bloom: BloomEffect;
   grain: GrainEffect;
+  impacts: Impacts;
   /** Passes by name, for debug toggling (?off=ssao,dof,...). */
-  passes: Record<'normal' | 'ssao' | 'vol' | 'dof' | 'particles' | 'bloom' | 'grade', { enabled: boolean }>;
+  passes: Record<'normal' | 'ssao' | 'vol' | 'dof' | 'particles' | 'bloom' | 'grade' | 'impact', { enabled: boolean }>;
 }
 
 export function createPost(
@@ -114,21 +194,27 @@ export function createPost(
   // GPU particles: after DoF (they defocus themselves) and fog (they fog themselves), before bloom.
   composer.addPass(particles);
 
-  // 4-5. Motion blur, heat distortion: not wired, the frame is static (Milestone 3+).
+  // 4. Motion blur: not wired yet.
+  // 5. Heat distortion and shockwave refraction, only while an impact ring is alive.
+  const ripple = new RippleEffect();
+  const ripplePass = new EffectPass(camera, ripple);
+  ripplePass.enabled = false;
+  composer.addPass(ripplePass);
   // 6. Bloom with lens dirt (+ exposure)
   const bloom = new BloomEffect({ mipmapBlur: true, intensity: 0.9, radius: 0.8, luminanceThreshold: 0.0, luminanceSmoothing: 0.0, levels: 8 });
   bloom.blendMode.opacity.value = 0.06;
   const bloomPass = new EffectPass(camera, bloom, new LensEffect(bloom, exposure, lensDirt));
   composer.addPass(bloomPass);
 
-  // 7-8. Tone mapping, grade, vignette, grain. Chromatic aberration is impact-only: left out.
+  // 7-8. Tone mapping, grade, vignette, grain; chromatic aberration on impacts only (first, so it reads the HDR input).
   const grain = new GrainEffect(0.06);
-  const gradePass = new EffectPass(camera,
+  const ca = new ImpactCAEffect();
+  const gradePass = new EffectPass(camera, ca,
     new ToneMappingEffect({ mode: ToneMappingMode.AGX }),
     new LUT3DEffect(ashForestLUT(saturation), { tetrahedralInterpolation: true }),
     new VignetteEffect({ offset: 0.25, darkness: 0.62 }),
     grain,
   );
   composer.addPass(gradePass);
-  return { composer, bloom, grain, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, bloom: bloomPass, grade: gradePass } };
+  return { composer, bloom, grain, impacts: new Impacts(ripple, ripplePass, ca), passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, impact: ripplePass, bloom: bloomPass, grade: gradePass } };
 }
