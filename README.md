@@ -12,6 +12,17 @@ npm run dev     # local dev server
 npm run build   # type-check and build to dist/
 ```
 
+## Controls
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Move | Arrows or A / D | D-pad or left stick |
+| Jump (hold for higher) | Space, Up, W, Z or K | A |
+| Pause | Esc | Start (or B) |
+| Menus | Arrows or W / S, Enter or Space, Esc to go back | D-pad, A to select, B to go back |
+
+Mouse works on every menu. Touch controls come later (Milestone 6). Music starts on your first click or key press (browsers block sound until then); a gamepad-only player needs one click or key press first.
+
 ## Live
 
 https://aieatassam.github.io/lumen-game/
