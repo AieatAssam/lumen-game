@@ -8,6 +8,7 @@ import { textBiome } from './ui/fireText';
 import { WaterPass, waterQuality } from './render/water';
 import { QUALITY, DynamicResolution, TARGET_MS, autoTier, setAutoTier, tierSetting, runtime } from './render/quality';
 import { LevelData, normalizeSeed, START_X, LEVEL_CHUNKS, type Biome } from './world/levelgen';
+import { fatal, probeCaps } from './render/caps';
 import { Particles, spawnParams, TIER_CAPACITY, type Tier } from './render/particles';
 import { worldUniforms } from './render/materials';
 import { VolumetricPass } from './render/volumetric';
@@ -105,7 +106,16 @@ window.__lumen = { seed, ready: false, programs: 0, draws: 0, frameMs: 0, fxMs: 
 
 await initRapier();
 
-const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false });
+let renderer: THREE.WebGLRenderer;
+try { renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false }); }
+catch { fatal('Lumen needs WebGL 2, which this browser or device does not offer. Try a current Chrome, Firefox or Safari.'); }
+const caps = probeCaps(renderer.getContext() as WebGL2RenderingContext);
+runtime.caps = caps;
+// Context lost (GPU reset, a phone reclaiming memory): play stops behind the pause menu; restored, the run is saved
+// and the page rebuilds itself, back at the last checkpoint with everything earned.
+let contextLost = false;
+renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); contextLost = true; live.clear(); if (started && !menu.open && !leaving) menu.show('pause'); });
+renderer.domElement.addEventListener('webglcontextrestored', () => { if (started && !leaving) save(); location.reload(); });
 renderer.setPixelRatio(1);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
@@ -652,6 +662,7 @@ function applyLuminance(l: number): void {
 }
 let worldT = 0;
 function frame(): void {
+  if (contextLost) { requestAnimationFrame(frame); return; }
   const f0 = performance.now();
   timer.update();
   const dt = stepMode ? Math.max(0, window.__lumen.target - game.simTime + 1e-6) : timer.getDelta();

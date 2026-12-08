@@ -1,3 +1,4 @@
+import { hdrType } from './quality';
 import * as THREE from 'three';
 import { QUALITY, type Quality } from './quality';
 import {
@@ -343,7 +344,7 @@ export function createPost(
   // same edges at 1080p); ?aa=msaa for the multisampled scene, ?aa=none.
   const AA = new URLSearchParams(location.search).get('aa') ?? 'fxaa';
   const gradeLUT = biome === 'city' ? cityLUT : biome === 'caverns' ? cavernsLUT : biome === 'peaks' ? peaksLUT : biome === 'core' ? coreLUT : ashForestLUT;
-  const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: AA === 'msaa' ? Number(new URLSearchParams(location.search).get('msaa') ?? 2) : 0 });
+  const composer = new EffectComposer(renderer, { frameBufferType: hdrType(), multisampling: AA === 'msaa' ? Number(new URLSearchParams(location.search).get('msaa') ?? 2) : 0 });
   composer.addPass(new RenderPass(scene, camera));
   if (afterRender) composer.addPass(afterRender); // the city's water, drawn over this frame's opaque copy
 

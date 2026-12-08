@@ -63,7 +63,19 @@ try {
   await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.keyboard.press('Enter')]); // Quit to menu: reloads
   await page.waitForFunction(() => window.__lumen?.ready, null, { timeout: 60000 });
   const sq = await page.evaluate(() => window.__lumen.screen()); check('Quit to menu returns to main menu', sq === 'main', String(sq) + ' ' + page.url());
-  // Continue after a boss kill: the saved seed is used and the boss stays dead.
+  // Context loss: play pauses; restored, the page rebuilds itself (no black screen).
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); // close and reopen nothing: back to the menu state
+  await load(); await page.keyboard.press('Enter'); await page.waitForTimeout(400); // New Game
+  await page.evaluate(() => { window.__ext = document.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context'); window.__ext.loseContext(); });
+  await page.waitForTimeout(300);
+  check('context lost: play pauses', (await screen()) === 'pause');
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.evaluate(() => window.__ext.restoreContext())]);
+  await page.waitForFunction(() => window.__lumen?.ready, null, { timeout: 60000 });
+  check('context restored: the game rebuilds', true);
+  errors.length = 0; // the lost context's own warnings are expected
+  // Continue after a boss kill: the saved seed is used and the boss stays dead. (From the main menu: a run in play saves
+  // itself when the page is left, which would overwrite the planted save.)
+  await load();
   await page.evaluate(() => localStorage.setItem('lumen.progress', JSON.stringify({ v: 2, seed: 7, bossDown: true, biome: 'city', motes: 3, total: 3, upgrades: {}, powers: ['dash', 'arc'], relit: [], taken: [], checkpoint: undefined })));
   await load();
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); // Continue

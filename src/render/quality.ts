@@ -1,3 +1,5 @@
+import * as THREE from 'three';
+import type { Caps } from './caps';
 import type { Tier } from './particles';
 
 // Quality tiers, as the brief's table. Shadow "lights": the moon (directional, mapSize) and the player's light (cube,
@@ -76,4 +78,6 @@ export class DynamicResolution {
 }
 
 /** The tier this page is running (settings shows it beside the choice). */
-export const runtime = { tier: 'high' as Tier };
+export const runtime = { tier: 'high' as Tier, caps: { float32: true, half: true } as Caps };
+/** Type for HDR render targets: half float where the GPU can render it, else 8-bit (banded, but a picture). */
+export const hdrType = (): THREE.TextureDataType => (runtime.caps.half ? THREE.HalfFloatType : THREE.UnsignedByteType);

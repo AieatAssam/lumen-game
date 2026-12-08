@@ -1,3 +1,4 @@
+import { hdrType } from './quality';
 import * as THREE from 'three';
 import { Pass } from 'postprocessing';
 import { mulberry32 } from '../rng';
@@ -252,7 +253,7 @@ function bakeNoise3D(seed: number, size = 64): THREE.Data3DTexture {
 export interface FogParams { ground: number; haze: number; ambient: THREE.Color; marchDist: number; moonScatter: number }
 
 export class VolumetricPass extends Pass {
-  private half = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+  private half = new THREE.WebGLRenderTarget(1, 1, { type: hdrType(), depthBuffer: false });
   private march: THREE.ShaderMaterial;
   private comp: THREE.ShaderMaterial;
   /** Debug: show only the in-scattered light. */

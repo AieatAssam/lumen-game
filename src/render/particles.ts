@@ -1,3 +1,4 @@
+import { runtime } from './quality';
 import * as THREE from 'three';
 import { Pass } from 'postprocessing';
 import { mulberry32, type Rng } from '../rng';
@@ -488,14 +489,15 @@ export class Particles extends Pass {
     this.rings = [{ start: 0, end: ambient, head: 0 }, { start: ambient, end: this.capacity, head: ambient }];
     this.death = new Float32Array(this.capacity).fill(-1);
 
-    if (!gl.extensions.has('EXT_color_buffer_float')) console.warn('Lumen: EXT_color_buffer_float missing; GPU particles will not simulate.');
+    // No float render targets (some phones): the particles stay off rather than drawing garbage state.
+    this.off = !runtime.caps.float32;
     const rt = () => new THREE.WebGLRenderTarget(WIDTH, this.rows, {
       count: 3, type: THREE.FloatType, format: THREE.RGBAFormat, depthBuffer: false,
       minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false,
     });
     this.targets = [rt(), rt()];
     // Start empty: clear both state buffers once.
-    for (const t of this.targets) { gl.setRenderTarget(t); gl.setClearColor(0x000000, 0); gl.clear(true, false, false); }
+    if (!this.off) for (const t of this.targets) { gl.setRenderTarget(t); gl.setClearColor(0x000000, 0); gl.clear(true, false, false); }
     gl.setRenderTarget(null);
 
     this.recTex = new THREE.DataTexture(this.recData, REC_TEXELS, MAX_RECORDS, THREE.RGBAFormat, THREE.FloatType);
@@ -655,6 +657,7 @@ export class Particles extends Pass {
 
   /** One fixed simulation tick. */
   private tick(): void {
+    if (this.off) return;
     const dt = DT * this.timeScale;
     if (dt <= 0) return;
     this.onTick?.(this.time);
@@ -685,7 +688,10 @@ export class Particles extends Pass {
   }
 
   /** Advances by real frame time on the fixed clock (at most maxSteps ticks per call; drops the rest). */
+  /** True when the GPU cannot render the float state: nothing simulates or draws. */
+  readonly off: boolean;
   update(frameDt: number, maxSteps = MAX_STEPS): void {
+    if (this.off) return;
     this.acc = Math.min(this.acc + frameDt, DT * maxSteps);
     while (this.acc >= DT) { this.acc -= DT; this.tick(); }
     this.alpha = this.acc / DT;
@@ -703,6 +709,7 @@ export class Particles extends Pass {
 
   /** Benchmark hook: one simulation pass whose result is discarded (state and clock unchanged). */
   benchStep(): void {
+    if (this.off) return;
     const rc = this.recCount;
     this.simMat.uniforms.uRecCount.value = 0;
     this.gl.setRenderTarget(this.targets[1 - this.cur]);
@@ -714,6 +721,7 @@ export class Particles extends Pass {
   }
 
   override render(renderer: THREE.WebGLRenderer, inputBuffer: THREE.WebGLRenderTarget): void {
+    if (this.off) return;
     const cam = this.opts.camera, d = this.drawMat.uniforms, s = this.simMat.uniforms;
     d.uAlpha.value = this.alpha;
     d.uTime.value = this.time;

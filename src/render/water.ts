@@ -1,3 +1,4 @@
+import { hdrType } from './quality';
 // Drowned-city water. Flooded streets and the drowned districts behind them share one material: Gerstner swell in
 // the vertex shader, analytic normals plus rain rings and chop in the fragment shader, screen-space reflection and
 // refraction against the opaque frame, foam where the water is shallow against the ground or a wall, and ordinary
@@ -153,7 +154,7 @@ export class WaterPass extends Pass {
     super('WaterPass');
     this.needsSwap = false;
     this.needsDepthTexture = true;
-    this.copy = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+    this.copy = new THREE.WebGLRenderTarget(1, 1, { type: hdrType(), depthBuffer: false });
     this.copyMat = new THREE.ShaderMaterial({
       vertexShader: 'varying vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 1.0, 1.0); }',
       fragmentShader: COPY_FRAG,
