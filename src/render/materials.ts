@@ -134,8 +134,7 @@ export function proceduralMaterial(kind: SurfaceKind, bump = 0.02, params: THREE
           vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
           float det = dot(sx, r1) * faceDirection;
           vec3 grad = sign(det) * (hx * r1 + hy * r2);
-          vec3 nb = abs(det) * normal - grad;
-          if (dot(nb, nb) > 1e-24) normal = normalize(nb); // degenerate derivatives on thin geometry: keep the normal (a NaN here became Inf specular)
+          normal = normalize(abs(det) * normal - grad);
         }`)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += lEmit;');
   };
