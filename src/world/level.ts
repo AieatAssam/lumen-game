@@ -12,6 +12,7 @@ export function surfaceAt(ground: Ground, x: number, feetY: number): number {
     const top = b.cy + b.hy;
     if (Math.abs(x - b.cx) <= b.hx && top <= feetY + 0.4 && top > h) h = top;
   }
+  if (ground.lifts) for (const L of ground.lifts) if (Math.abs(x - L.l.cx) <= L.l.hx && L.top <= feetY + 0.4 && L.top > h) h = L.top;
   return h;
 }
 

@@ -136,6 +136,7 @@ export class Game {
     this.checkpoint = this.safeX = startX;
     // Rest spots, and the boss arena's own checkpoint just inside its entrance.
     this.rests = [...ground.level.restSpots(), ground.level.arena.x0 + 2].sort((a, b) => a - b);
+    ground.lifts = this.lifts;
     for (let i = 0; i < LEVEL_CHUNKS; i++) for (const l of ground.level.chunk(i).lifts) { const top = liftTop(l, 0); this.lifts.push({ l, top, prevTop: top, body: this.phys.addLift(l.cx, top - LIFT_THICK / 2, l.hx, LIFT_THICK / 2) }); }
     player.reset(startX);
     this.x = this.prevX = startX;

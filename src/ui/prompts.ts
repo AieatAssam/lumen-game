@@ -12,6 +12,8 @@ export interface PromptCtx {
   x: number; vx: number; grounded: boolean; y: number; device: Device;
   /** Events seen so far in this run, latched by the game loop: 'move' 'jump' 'shortHop' 'wallSlide' 'wallJump' 'ledge' 'mote' 'shrine' 'upgrade'. */
   seen: ReadonlySet<string>;
+  /** The biome's boss is down and its exit is open (not in the core, whose ending follows). */
+  exitOpen?: boolean;
   ledgeTop: number;
   /** A level mote is within reach of the prompt range. */
   nearMote: boolean;
@@ -50,7 +52,8 @@ const nearLedge = (c: PromptCtx) => c.x > LEVEL.ledgeX0 - 10 && c.x < LEVEL.ledg
 export const PROMPTS: PromptTrigger[] = [
   { id: 'move', when: () => true, done: 'move', text: (d) => `${actionKeys('left', d)}  ${actionKeys('right', d)}   move` },
   { id: 'jump', when: (c) => c.seen.has('move'), done: 'jump', text: (d) => `${actionKeys('jump', d)}   jump` },
-  { id: 'hold', when: (c) => c.seen.has('jump'), done: 'shortHop', text: (d) => `Hold ${actionKeys('jump', d)} for a higher jump` },
+  // Yields to the wall lessons and retires once they are learned: a player who always holds jump has no short hop to log.
+  { id: 'hold', when: (c) => c.seen.has('jump') && !c.seen.has('wallSlide') && !nearWall(c), done: 'shortHop', text: (d) => `Hold ${actionKeys('jump', d)} for a higher jump` },
   { id: 'slide', when: (c) => nearWall(c) && !c.seen.has('wallSlide'), done: 'wallSlide', text: () => 'Fall against the wall to slide down it' },
   { id: 'walljump', when: (c) => nearWall(c) && c.seen.has('wallSlide') && !c.seen.has('wallJump'), done: 'wallJump', text: (d) => `${actionKeys('jump', d)} on the wall to kick off it, no direction needed` },
   { id: 'ledge', when: (c) => nearLedge(c) && c.seen.has('wallJump') && !c.seen.has('ledge'), done: 'ledge', text: () => 'Jump up onto the ledge' },
@@ -73,6 +76,7 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'mote', when: (c) => c.nearMote && !c.seen.has('mote'), done: 'mote', text: () => 'Gather the light: walk into the motes' },
   { id: 'shrine', when: (c) => c.nearShrine && c.seen.has('mote') && !c.seen.has('shrine'), done: 'shrine', text: (d) => `${actionKeys('interact', d)}   kindle the shrine` },
   { id: 'upgrade', when: (c) => c.affordable && c.seen.has('shrine') && !c.seen.has('upgrade'), done: 'upgrade', text: () => 'Motes can buy light: spend them at a shrine' },
+  { id: 'exit', when: (c) => !!c.exitOpen, done: 'exit', text: () => 'The way on is open: keep going east  →' },
 ];
 
 /** First prompt whose trigger is relevant and not yet done. */

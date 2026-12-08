@@ -737,6 +737,7 @@ function frame(): void {
     x: game.x, vx: game.move.vx, grounded: game.grounded, y: game.y, device: live.device, seen, ledgeTop,
     nearMote: levelMotes.some((m) => !progression.taken.has(m.id) && Math.abs(m.x - game.x) < 12),
     nearShrine: shrines.some((sh) => Math.abs(sh.x - game.x) < 6),
+    exitOpen: biome !== 'core' && bossDeadT > 4 && !leaving,
     affordable: UPGRADES.some((u) => progression.canBuy(u.id)),
     dashUnlocked: game.dashUnlocked && (biome !== 'forest' || bossDeadT > 4),
     arcUnlocked: game.arcLevel > 0,

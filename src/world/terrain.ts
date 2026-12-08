@@ -14,6 +14,8 @@ export interface Ground {
   killY: (x: number) => number;
   /** Blocks of the chunks loaded now (walls, steps, overhangs), kept current by the stream. */
   boxes: Box[];
+  /** Moving platforms (the core's lifts), live: their tops are surfaces too (foot placement reads them). */
+  lifts?: { l: { cx: number; hx: number }; top: number }[];
   level: LevelData;
 }
 
