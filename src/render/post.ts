@@ -328,7 +328,7 @@ export interface PostChain {
   /** Call once per frame before rendering: feeds the motion blur this frame's and last frame's camera. */
   motion: (camera: THREE.Camera, force?: boolean) => void;
   /** Passes by name, for debug toggling (?off=ssao,dof,...). */
-  passes: Record<'normal' | 'ssao' | 'vol' | 'dof' | 'particles' | 'motion' | 'bloom' | 'grade' | 'impact' | 'water', { enabled: boolean }>;
+  passes: Record<'normal' | 'ssao' | 'vol' | 'dof' | 'particles' | 'motion' | 'bloom' | 'grade' | 'impact' | 'water' | 'fxaa', { enabled: boolean }>;
 }
 
 export function createPost(
@@ -336,7 +336,9 @@ export function createPost(
   volumetric: VolumetricPass, particles: Pass, focusDistance: number, exposure: number, lensDirt: number, saturation: number,
   biome: 'forest' | 'city' | 'caverns' | 'peaks' | 'core' = 'forest', quality: Quality = QUALITY.high, afterRender?: Pass,
 ): PostChain {
-  const AA = new URLSearchParams(location.search).get('aa') ?? 'msaa';
+  // Anti-aliasing: FXAA on the graded frame (a fraction of 2x MSAA's cost on the half-float scene target, with the
+  // same edges at 1080p); ?aa=msaa for the multisampled scene, ?aa=none.
+  const AA = new URLSearchParams(location.search).get('aa') ?? 'fxaa';
   const gradeLUT = biome === 'city' ? cityLUT : biome === 'caverns' ? cavernsLUT : biome === 'peaks' ? peaksLUT : biome === 'core' ? coreLUT : ashForestLUT;
   const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: AA === 'msaa' ? Number(new URLSearchParams(location.search).get('msaa') ?? 2) : 0 });
   composer.addPass(new RenderPass(scene, camera));
@@ -407,7 +409,8 @@ export function createPost(
     grain,
   );
   composer.addPass(gradePass);
-  if (AA === 'fxaa') composer.addPass(new EffectPass(camera, new FXAAEffect()));
+  const fxaaPass = AA === 'fxaa' ? new EffectPass(camera, new FXAAEffect()) : { enabled: false }; // the last pass draws to the canvas
+  if (fxaaPass instanceof EffectPass) composer.addPass(fxaaPass);
   // Saturation eases with Luminance. Swapping LUT textures would redefine the effect (a grade pass recompile) and
   // rebuilding one allocates: instead the grade is baked at load at 12 saturations and the live LUT's data is
   // interpolated in place between the two nearest, then re-uploaded.
@@ -420,5 +423,5 @@ export function createPost(
     for (let j = 0; j < liveData.length; j++) liveData[j] = a[j] + (b[j] - a[j]) * f;
     live.needsUpdate = true;
   };
-  return { composer, bloom, grain, impacts: new Impacts(ripple, ripplePass, ca), setSaturation, dilation, motion, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, motion: mbPass, water: afterRender ?? { enabled: false }, impact: ripplePass, bloom: bloomPass, grade: gradePass } };
+  return { composer, bloom, grain, impacts: new Impacts(ripple, ripplePass, ca), setSaturation, dilation, motion, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, motion: mbPass, water: afterRender ?? { enabled: false }, fxaa: fxaaPass, impact: ripplePass, bloom: bloomPass, grade: gradePass } };
 }

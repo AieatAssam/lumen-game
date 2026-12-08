@@ -437,6 +437,20 @@ for (const ev of ['pointerdown', 'keydown', 'touchend']) addEventListener(ev, ge
 music.setLuminance(luminance);
 
 
+// Shader warm-up behind the menu: renderer.compile skips hidden objects (a boss's attack marks, power-up visuals), and
+// a program first drawn mid-fight stalls the frame while the driver finishes it (~50 ms). So once, early, every object
+// in the scene is drawn (shown, unculled, with its shadows) into the composer's buffer, then put back as it was.
+function prewarmHidden(): void {
+  const changed: [THREE.Object3D, boolean, boolean][] = [];
+  scene.traverse((o) => { changed.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
+  renderer.shadowMap.needsUpdate = true;
+  renderer.setRenderTarget(post.composer.inputBuffer);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(null);
+  for (const [o, v, f] of changed) { o.visible = v; o.frustumCulled = f; }
+  renderer.shadowMap.needsUpdate = true;
+}
+
 // Low tier: no shadow maps, a soft dark blob under the figure instead, shrinking and fading as it leaves the ground.
 const blob = quality.moonShadow ? null : (() => {
   const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -819,6 +833,7 @@ function frame(): void {
   }
   post.impacts.update(stepMode ? 1 / 60 : dt, camera.aspect, frames < 3 || benchFight);
   if (frames === 1) fx.prewarm(6); // after one rendered frame, so embers collide against real depth
+  if (frames === 2) prewarmHidden();
   else if (frames > 1) fx.update(stepMode ? Math.max(0, window.__lumen.target - fx.time) : dt, stepMode ? 1e6 : undefined);
   window.__lumen.time = game.simTime;
   window.__lumen.programs = renderer.info.programs?.length ?? 0;

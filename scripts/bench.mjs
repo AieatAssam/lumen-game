@@ -1,8 +1,8 @@
 // Frame time and per-pass cost for each biome x tier, in traversal (standing at the start, Luminance 0.5) and in the
 // boss fight (demo=boss stepped to FIGHT_AT s, impact passes forced on, a shockwave). 1920x1080 headless Chromium on Metal.
 // rAF p50/p90: 300 real frames at vsync (16.7 = holding 60). Flushed ms: frames back to back with a readPixels flush,
-// which adds a constant ~6 ms canvas readback in headless Chrome (it shows up as the 'grade' pass, the one that draws
-// to the canvas), so read it for relative costs, not as the frame a player sees.
+// which adds a constant ~6 ms canvas readback in headless Chrome (it shows up as the last pass, the one that draws
+// to the canvas: 'fxaa', or 'grade' with ?aa=msaa), so read it for relative costs, not as the frame a player sees.
 // Each cost is a paired A/B median (pass off vs all on, GPU flushed per frame): see benchPasses in src/main.ts.
 // Usage: node scripts/bench.mjs [biomes=forest,city,caverns,peaks,core] [tiers=high,medium,low] [modes=walk,fight]
 // Env MESHES=1: also the costliest scene objects (hidden vs shown). Env QUICK=1: frame times only, no per-pass A/B (a quarter of the time). Env DIST=<dir>: serve another build (an earlier one for before/after). Run after `npm run build`, with nothing else using the GPU. Prints a markdown table.
