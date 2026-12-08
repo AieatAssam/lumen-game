@@ -1,6 +1,7 @@
 // Serves dist/ with `vite preview`, opens it in headless Chromium with WebGL2,
 // saves a 1920x1080 PNG to screenshots/ and prints console errors.
 // Run after `npm run build`.
+// Env: VIEWPORT=390x844 (default 1920x1080), AUDIO=1 (click, then report AudioContext state and output RMS).
 // Usage: [AT=<sim seconds>] node scripts/screenshot.mjs [query] [out.png], e.g. "demo=run-jump&still=1" screenshots/run.png
 // AT waits until the simulation clock (window.__lumen.time) reaches that time before capturing: demo frames are deterministic.
 import { spawn } from 'node:child_process';
@@ -29,13 +30,20 @@ try {
   const browser = await chromium.launch({
     args: ['--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'],
   });
-  const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+  const [vw, vh] = (process.env.VIEWPORT ?? '1920x1080').split('x').map(Number);
+  const page = await browser.newPage({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1 });
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(`[${m.type()}] ${m.text()}`); });
   page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`));
   await page.goto(URL, { waitUntil: 'load' });
   await page.waitForFunction(() => window.__lumen?.ready, null, { timeout: 60000 });
   if (process.env.AT) await page.waitForFunction((at) => window.__lumen.time >= at, Number(process.env.AT), { timeout: 120000, polling: 16 });
+  if (process.env.AUDIO) {
+    // Trusted click in a corner (no menu button there) is the user gesture that starts the music.
+    await page.mouse.click(4, 4);
+    await page.waitForTimeout(2500);
+    console.log(`Audio: ${JSON.stringify(await page.evaluate(() => window.__lumen.audio()))}`);
+  }
   console.log(`Frame time: ${(await page.evaluate(() => window.__lumen.frameMs)).toFixed(1)} ms`);
   const webgl2 = await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'));
   console.log(`WebGL2 available: ${webgl2}`);
