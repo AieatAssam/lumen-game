@@ -1,29 +1,74 @@
-// Keyboard and gamepad, sampled once per simulation tick. Touch arrives in Milestone 6.
+// Keyboard and gamepad. Bindings live in one table: the controls screen reads it, so it cannot drift from the code.
+// Touch arrives in Milestone 6.
 export interface RawInput { move: number; jump: boolean }
+
+export type GameAction = 'left' | 'right' | 'jump' | 'pause';
+export type MenuAction = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back';
+export type Device = 'keyboard' | 'gamepad';
+
+/** Standard gamepad mapping: 0 A, 1 B, 9 Start, 12-15 d-pad up/down/left/right. */
+export const BINDINGS: Record<GameAction, { keys: string[]; pad: number[]; name: string }> = {
+  left: { keys: ['ArrowLeft', 'KeyA'], pad: [14], name: 'Move left' },
+  right: { keys: ['ArrowRight', 'KeyD'], pad: [15], name: 'Move right' },
+  jump: { keys: ['Space', 'ArrowUp', 'KeyW', 'KeyZ', 'KeyK'], pad: [0], name: 'Jump (hold for higher; wall slide, then jump off a wall)' },
+  pause: { keys: ['Escape'], pad: [9], name: 'Pause' },
+};
+
+const PAD_MENU: Record<number, MenuAction> = { 12: 'up', 13: 'down', 14: 'left', 15: 'right', 0: 'confirm', 1: 'back', 9: 'back' };
+const PAD_MENU_TRACK = Object.keys(PAD_MENU).map(Number);
+
+/** Display name for a KeyboardEvent.code. */
+export function keyName(code: string): string {
+  const named: Record<string, string> = {
+    Space: 'Space', Escape: 'Esc', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Enter: 'Enter',
+  };
+  return named[code] ?? code.replace(/^Key/, '').replace(/^Digit/, '');
+}
+
+const PAD_NAMES: Record<number, string> = { 0: 'A', 1: 'B', 9: 'Start', 12: 'D-pad up', 13: 'D-pad down', 14: 'D-pad left', 15: 'D-pad right' };
+export function padName(i: number): string { return PAD_NAMES[i] ?? `button ${i}`; }
 
 export class LiveInput {
   private readonly down = new Set<string>();
+  private readonly padPrev = new Map<number, boolean>();
+  /** Last device the player touched. Prompts show that device's keys or buttons. */
+  device: Device = 'keyboard';
+  /** Gamepad button edges since the last call to padEdges(). */
+  private padEdgeQueue: MenuAction[] = [];
+
   constructor() {
-    addEventListener('keydown', (e) => this.down.add(e.code));
+    addEventListener('keydown', (e) => { this.down.add(e.code); this.device = 'keyboard'; });
     addEventListener('keyup', (e) => this.down.delete(e.code));
     addEventListener('blur', () => this.down.clear());
   }
 
+  /** Held game actions, read each simulation tick. */
   sample(): RawInput {
-    let move = 0;
-    if (this.down.has('ArrowLeft') || this.down.has('KeyA')) move -= 1;
-    if (this.down.has('ArrowRight') || this.down.has('KeyD')) move += 1;
-    let jump = ['Space', 'ArrowUp', 'KeyW', 'KeyZ', 'KeyK'].some((k) => this.down.has(k));
     const pad = navigator.getGamepads?.()[0];
+    const held = (a: GameAction) => BINDINGS[a].keys.some((k) => this.down.has(k)) || (!!pad && BINDINGS[a].pad.some((b) => !!pad.buttons[b]?.pressed));
+    let move = (held('left') ? -1 : 0) + (held('right') ? 1 : 0);
     if (pad) {
       const ax = pad.axes[0] ?? 0;
       if (Math.abs(ax) > 0.25) move = Math.abs(ax) > Math.abs(move) ? Math.sign(ax) * Math.min(1, Math.abs(ax)) : move;
-      if (pad.buttons[14]?.pressed) move = -1;
-      if (pad.buttons[15]?.pressed) move = 1;
-      jump = jump || !!pad.buttons[0]?.pressed;
     }
-    return { move, jump };
+    return { move, jump: held('jump') };
   }
+
+  /** Gamepad presses that happened since the last call, as menu actions. Also records the device in use. */
+  padEdges(): MenuAction[] {
+    const pad = navigator.getGamepads?.()[0];
+    if (pad) {
+      for (const b of PAD_MENU_TRACK) {
+        const now = !!pad.buttons[b]?.pressed;
+        if (now && !this.padPrev.get(b)) { this.padEdgeQueue.push(PAD_MENU[b]); this.device = 'gamepad'; }
+        this.padPrev.set(b, now);
+      }
+      if (pad.buttons.some((b) => b?.pressed)) this.device = 'gamepad';
+    }
+    const out = this.padEdgeQueue; this.padEdgeQueue = [];
+    return out;
+  }
+
 }
 
 /** Scripted input for `?demo=`: each step lasts until `to` seconds of simulation time. Deterministic per tick. */
