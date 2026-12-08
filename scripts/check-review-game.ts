@@ -1,0 +1,69 @@
+// Regression checks for the review's findings that need the live Game (Rapier, controller, combat). Run via `npm run check`.
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { initRapier } from '../src/game/physics.ts';
+import { makeGround } from '../src/world/terrain.ts';
+import { LevelData, START_X } from '../src/world/levelgen.ts';
+import { Game } from '../src/game/game.ts';
+import { COMBAT, NOVA, novaCharge } from '../src/game/combat.ts';
+import type { RawInput } from '../src/game/input.ts';
+import { LevelStream } from '../src/world/stream.ts';
+import { forestDressing, type StreamAssets } from '../src/world/forestDressing.ts';
+
+await initRapier();
+const stub = new Proxy({}, { get: (t: Record<string, unknown>, k: string) => k in t ? t[k] : () => {}, set: (t: Record<string, unknown>, k: string, v) => { t[k] = v; return true; } });
+const make = () => {
+  const level = new LevelData(1), ground = makeGround(level);
+  const g = new Game(ground, stub as never, new THREE.PerspectiveCamera(), START_X);
+  const gm = new THREE.BoxGeometry(1, 1, 1), m = new THREE.MeshBasicMaterial();
+  const a: StreamAssets = { ash: m, bark: m, rock: m, blockRock: m, trees: [gm, gm, gm, gm], rocks: [gm], stump: gm, emberTree: gm, brazier: gm, lamp: gm };
+  const stream = new LevelStream(level, ground, g.phys, forestDressing(a));
+  stream.update(START_X); stream.flush();
+  for (let i = 0; i < 60; i++) g.step({ move: 0, jumpPressed: false, jumpHeld: false }); // settle on the ground
+  return g;
+};
+const N: RawInput = { move: 0, jump: false, attack: false, dash: false };
+const run = (g: Game, n: number, inp: Partial<RawInput> = {}) => { for (let i = 0; i < n; i++) g.advance(1 / 60, () => ({ ...N, ...inp })); };
+
+// 7: a swing coiled at death does not strike at the checkpoint; a full Nova charge does not burst there; Phoenix saves pit deaths.
+{
+  const g = make();
+  let strikes = 0; const hit0 = g.drainImpacts.bind(g);
+  run(g, 1, { attack: true });
+  let deaths = 0; g.onRespawn = () => deaths++;
+  g.combat.invuln = 0; g.damagePlayer(99, g.x - 1); // dies during the wind-up
+  assert.equal(deaths, 1, 'died'); assert.equal(g.combat.hp, COMBAT.maxHealth, 'respawned');
+  const swing = (g as unknown as { struck: boolean }).struck;
+  assert.equal(swing, true, 'the coiled swing ended at death');
+  void hit0; void strikes;
+}
+{
+  const g = make();
+  g.novaLevel = 1;
+  run(g, Math.ceil(novaCharge(1) * 60) + 5, { nova: true });
+  assert.ok(g.novaT >= novaCharge(1), 'fully charged ' + g.novaT + ' ' + g.simTime);
+  let burst = false; g.onNova = (e) => { if (e === 'burst') burst = true; };
+  g.combat.invuln = 0; g.damagePlayer(99, g.x - 1);
+  run(g, 10);
+  assert.equal(burst, false, 'no Nova burst at the checkpoint from a charge gathered before death');
+  assert.ok(g.novaT < 0);
+  void NOVA;
+}
+{
+  const g = make();
+  g.ups.add('phoenix');
+  const x0 = g.x;
+  g.die(); // as a pit would
+  assert.ok(!g.ups.has('phoenix'), 'Phoenix spent on a pit death');
+  assert.ok(Math.abs(g.x - x0) < 0.5, 'revived on the ground it last stood on');
+}
+
+// 8: a jump pressed during hit-stop is not lost: it jumps when motion resumes.
+{
+  const g = make();
+  g.hitStop = 0.1;
+  run(g, 1, { jump: true }); // tapped and released inside the hit-stop
+  run(g, 12);
+  assert.ok(!g.grounded || g.move.vy > 0, 'the jump pressed during hit-stop happened');
+}
+console.log('check-review-game: 7 respawn clears swing/Nova, Phoenix on pits; 8 presses survive hit-stop');

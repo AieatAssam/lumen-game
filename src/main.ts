@@ -7,7 +7,7 @@ import { buildCore, coreFx, type Core } from './world/core';
 import { textBiome } from './ui/fireText';
 import { WaterPass, waterQuality } from './render/water';
 import { QUALITY, DynamicResolution, TARGET_MS, autoTier, setAutoTier, tierSetting, runtime } from './render/quality';
-import { LevelData, START_X, LEVEL_CHUNKS, type Biome } from './world/levelgen';
+import { LevelData, normalizeSeed, START_X, LEVEL_CHUNKS, type Biome } from './world/levelgen';
 import { Particles, spawnParams, TIER_CAPACITY, type Tier } from './render/particles';
 import { worldUniforms } from './render/materials';
 import { VolumetricPass } from './render/volumetric';
@@ -55,7 +55,7 @@ import { RelightFx, firePoint } from './render/relight';
 // ?glide=<m/s> (the camera travels along the level at that speed, the player left behind: streaming checks),
 // ?motes=<n> (start with n motes), ?relit=all (every landmark already relit: before/after captures), ?bench=stream (with glide: per-frame cost while chunks stream, against the same frames standing still).
 const q = new URLSearchParams(location.search);
-const seed = Number.parseInt(q.get('seed') ?? '1', 10) || 1;
+const seed = normalizeSeed(Number.parseInt(q.get('seed') ?? '1', 10));
 // ?luminance=<0..1> is a debug override (no easing). Otherwise Luminance eases toward the progression's value.
 const lumOverride = q.get('luminance') !== null ? THREE.MathUtils.clamp(Number.parseFloat(q.get('luminance') ?? '') || 0, 0, 1) : null;
 let luminance = lumOverride ?? 0;
@@ -119,7 +119,7 @@ const { camera, scene } = world;
 const FOG = biome === 'city' ? { ground: 0.011, haze: 0.0013 } : biome === 'caverns' ? { ground: 0.012, haze: 0.0016 } : biome === 'peaks' ? { ground: 0.005, haze: 0.0005 } : biome === 'core' ? { ground: 0.005, haze: 0.00018 } : { ground: 0.008, haze: 0.0009 };
 const fogAmbient = biome === 'peaks' ? new THREE.Color(0.0014, 0.0017, 0.0024) : null, fogAmbient0 = fogAmbient?.clone();
 const volumetric = new VolumetricPass(camera, world.moon, world.player.light, world.player.leak, {
-  ...FOG, ambient: fogAmbient ?? biome === 'city' ? new THREE.Color(0.0011, 0.0019, 0.002) : biome === 'caverns' ? new THREE.Color(0.0012, 0.0008, 0.0024) : biome === 'peaks' ? new THREE.Color(0.0014, 0.0017, 0.0024) : biome === 'core' ? new THREE.Color(0.0012, 0.0005, 0.0002) : new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 140, moonScatter: biome === 'city' ? 1.6 : biome === 'caverns' ? 3 : biome === 'peaks' ? 0.7 : biome === 'core' ? 1.2 : 4,
+  ...FOG, ambient: fogAmbient ?? (biome === 'city' ? new THREE.Color(0.0011, 0.0019, 0.002) : biome === 'caverns' ? new THREE.Color(0.0012, 0.0008, 0.0024) : biome === 'core' ? new THREE.Color(0.0012, 0.0005, 0.0002) : new THREE.Color(0.0016, 0.0016, 0.002)), marchDist: 140, moonScatter: biome === 'city' ? 1.6 : biome === 'caverns' ? 3 : biome === 'peaks' ? 0.7 : biome === 'core' ? 1.2 : 4,
 }, worldUniforms.uSeedOffset.value, worldUniforms.uTime, quality.vol, quality.playerShadow);
 // SSAOEffect fills its noise texture with Math.random; seed it so the same seed gives the same frame.
 const mathRandom = Math.random;
@@ -357,7 +357,7 @@ const sample = (t: number): RawInput => {
   if (q.get('cast') && t >= Number(q.get('cast')) && t < Number(q.get('cast')) + 0.05) return { move: 0, jump: false, attack: false, dash: false, arc: true }; // capture: one Arc cast at a set time
   const r = live.sample();
   if (!gate) return r;
-  if (!r.jump && r.move === 0) gate = false;
+  if (!r.jump && r.move === 0 && !r.attack && !r.dash && !r.arc && !r.well && !r.time && !r.nova) gate = false;
   return { move: 0, jump: false, attack: false, dash: false };
 };
 const ledgeBox = biome === 'forest' ? world.level.chunk(LevelData.indexAt(LEVEL.ledgeX0 + 1)).boxes.find((b) => b.kind === 'step') : undefined;
@@ -577,6 +577,7 @@ fx.compile();
 if (q.get('nocloak') === '1') world.player.setCloakVisible(false);
 window.__lumen.state = () => ({ x: +game.x.toFixed(2), hp: game.combat.hp, motes: progression.motes, total: progression.total, lum: +luminance.toFixed(3), relit: progression.relit.size, boss: boss.s.mode, bossHp: boss.s.hp, bossX: +boss.s.x.toFixed(1), bossMesh: boss.mesh.position.toArray().map((v) => +v.toFixed(1)), bossVis: boss.mesh.visible, phase: boss.s.phase, dash: game.dashUnlocked, flash: biome === 'peaks' ? +(world as Peaks).lightning.flash.toFixed(3) : 0, key: +world.moon.intensity.toFixed(2), py: +game.y.toFixed(2), live: motes.debug() });
 const timer = new THREE.Timer();
+timer.connect(document); // a hidden tab's time is not caught up on return
 const tmpV = new THREE.Vector3(), tmpM4 = new THREE.Matrix4();
 let dashGlow = 0;
 let benchFight = false;
@@ -607,8 +608,10 @@ let glideT0 = Infinity, programs0 = 0;
 const streamStats = { still: [] as number[], moving: [] as number[], work: [] as number[] };
 let frames = 0;
 let cpuMs = 0, drawCalls = 0;
-addEventListener('keydown', (e) => {
-  if (e.code === 'Escape' && started && !menu.open) menu.show('pause');
+// Hidden tab: pause, drop held input; the timer (connected to the document) restarts its baseline on return.
+document.addEventListener('visibilitychange', () => {
+  live.clear();
+  if (document.hidden && started && !menu.open && !leaving) menu.show('pause');
 });
 // Everything Luminance drives: the player light (intensity, radius, colour), the mote trail, bloom, the grade's
 // saturation (rebuilt only when it moves by 0.02), the world's glow, the music. Called only while the value changes.
@@ -643,10 +646,11 @@ function frame(): void {
   ft.setTime(t);
   post.grain.uniforms.get('frameIndex')!.value = still ? 0 : Math.floor(t * 24);
 
-  // Gamepad: menus take presses; in the game, B or Start opens the pause menu.
-  for (const a of live.padEdges()) {
-    if (menu.open) menu.handle(a);
-    else if (started && a === 'back') menu.show('pause');
+  // Every press is read once, by whoever owns input now: an open menu, else play (Start or Esc pauses; never
+  // during a transition, whose fade owns the screen).
+  for (const p of live.presses()) {
+    if (menu.open) { if (p.menu) menu.handle(p.menu); }
+    else if (started && p.pause && !leaving) menu.show('pause');
   }
   const running = started && !menu.open;
   const alpha = running ? game.advance(dt, sample) : 1;

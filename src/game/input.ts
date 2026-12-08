@@ -22,7 +22,15 @@ export const BINDINGS: Record<GameAction, { keys: string[]; pad: number[]; name:
 };
 
 const PAD_MENU: Record<number, MenuAction> = { 12: 'up', 13: 'down', 14: 'left', 15: 'right', 0: 'confirm', 1: 'back', 9: 'back' };
-const PAD_MENU_TRACK = Object.keys(PAD_MENU).map(Number);
+const PAD_TRACK = [...new Set([...Object.keys(PAD_MENU).map(Number), ...BINDINGS.pause.pad])];
+const KEY_MENU: Record<string, MenuAction> = {
+  ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left',
+  ArrowRight: 'right', KeyD: 'right', Enter: 'confirm', Space: 'confirm', Escape: 'back',
+};
+const GAME_KEYS = new Set(Object.values(BINDINGS).flatMap((b) => b.keys));
+
+/** One press, read once by whoever owns input that frame: a menu takes `menu` (B or Esc is back there), play takes `pause` (Start or Esc only). */
+export interface Press { menu?: MenuAction; pause: boolean }
 
 /** Display name for a KeyboardEvent.code. */
 export function keyName(code: string): string {
@@ -40,39 +48,51 @@ export class LiveInput {
   private readonly padPrev = new Map<number, boolean>();
   /** Last device the player touched. Prompts show that device's keys or buttons. */
   device: Device = 'keyboard';
-  /** Gamepad button edges since the last call to padEdges(). */
-  private padEdgeQueue: MenuAction[] = [];
+  private queue: Press[] = [];
+  /** Keys pressed since the last sample: a tap released between two simulation ticks still counts once. */
+  private readonly tapped = new Set<string>();
 
   constructor() {
-    addEventListener('keydown', (e) => { this.down.add(e.code); this.device = 'keyboard'; });
+    addEventListener('keydown', (e) => {
+      this.device = 'keyboard';
+      if (GAME_KEYS.has(e.code) || KEY_MENU[e.code]) e.preventDefault(); // no page scroll on Space or arrows
+      if (e.repeat) return;
+      this.down.add(e.code); this.tapped.add(e.code);
+      this.queue.push({ menu: KEY_MENU[e.code], pause: BINDINGS.pause.keys.includes(e.code) });
+    });
     addEventListener('keyup', (e) => this.down.delete(e.code));
-    addEventListener('blur', () => this.down.clear());
+    addEventListener('blur', () => this.clear());
   }
+
+  /** Forget everything held or queued (focus lost, tab hidden). */
+  clear(): void { this.down.clear(); this.tapped.clear(); this.queue = []; }
 
   /** Held game actions, read each simulation tick. */
   sample(): RawInput {
     const pad = navigator.getGamepads?.()[0];
-    const held = (a: GameAction) => BINDINGS[a].keys.some((k) => this.down.has(k)) || (!!pad && BINDINGS[a].pad.some((b) => !!pad.buttons[b]?.pressed));
+    const held = (a: GameAction) => BINDINGS[a].keys.some((k) => this.down.has(k) || this.tapped.has(k)) || (!!pad && BINDINGS[a].pad.some((b) => !!pad.buttons[b]?.pressed));
     let move = (held('left') ? -1 : 0) + (held('right') ? 1 : 0);
     if (pad) {
       const ax = pad.axes[0] ?? 0;
       if (Math.abs(ax) > 0.25) move = Math.abs(ax) > Math.abs(move) ? Math.sign(ax) * Math.min(1, Math.abs(ax)) : move;
     }
-    return { move, jump: held('jump'), attack: held('attack'), dash: held('dash'), arc: held('arc'), well: held('well'), time: held('time'), nova: held('nova') };
+    const r = { move, jump: held('jump'), attack: held('attack'), dash: held('dash'), arc: held('arc'), well: held('well'), time: held('time'), nova: held('nova') };
+    this.tapped.clear();
+    return r;
   }
 
-  /** Gamepad presses that happened since the last call, as menu actions. Also records the device in use. */
-  padEdges(): MenuAction[] {
+  /** Presses since the last call (keyboard events and gamepad edges), in order. Also records the device in use. */
+  presses(): Press[] {
     const pad = navigator.getGamepads?.()[0];
     if (pad) {
-      for (const b of PAD_MENU_TRACK) {
+      for (const b of PAD_TRACK) {
         const now = !!pad.buttons[b]?.pressed;
-        if (now && !this.padPrev.get(b)) { this.padEdgeQueue.push(PAD_MENU[b]); this.device = 'gamepad'; }
+        if (now && !this.padPrev.get(b)) this.queue.push({ menu: PAD_MENU[b], pause: BINDINGS.pause.pad.includes(b) });
         this.padPrev.set(b, now);
       }
       if (pad.buttons.some((b) => b?.pressed)) this.device = 'gamepad';
     }
-    const out = this.padEdgeQueue; this.padEdgeQueue = [];
+    const out = this.queue; this.queue = [];
     return out;
   }
 

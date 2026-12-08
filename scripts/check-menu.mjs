@@ -15,6 +15,13 @@ const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} 
 try {
   const browser = await chromium.launch({ args: ['--use-angle=metal', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  // A stub gamepad the test presses (navigator.getGamepads returns it once __padOn is set).
+  await page.addInitScript(() => {
+    window.__padBtns = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
+    navigator.getGamepads = () => (window.__padOn ? [{ buttons: window.__padBtns, axes: [0, 0, 0, 0], connected: true, mapping: 'standard', id: 'stub', index: 0 }] : []);
+  });
+  const pad = async (b) => { await page.evaluate((b) => { window.__padOn = true; window.__padBtns[b].pressed = true; }, b); await page.waitForTimeout(150); await page.evaluate((b) => { window.__padBtns[b].pressed = false; }, b); await page.waitForTimeout(150); };
+  const screen = () => page.evaluate(() => window.__lumen.screen());
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(e.message));
@@ -39,11 +46,23 @@ try {
   await page.waitForTimeout(800);
   const p1 = await page.evaluate(() => window.__lumen.time);
   check('simulation stops while paused', Math.abs(p1 - p0) < 1e-6, `(${p0.toFixed(3)} -> ${p1.toFixed(3)})`);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+  check('Esc closes pause and does not reopen it (one press, one owner)', (await screen()) === null);
+  await pad(1);
+  check('pad B in play does not pause (it casts Arc)', (await screen()) === null);
+  await pad(9);
+  check('pad Start pauses', (await screen()) === 'pause');
+  await pad(1);
+  check('pad B is back in a menu', (await screen()) === null);
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+  await page.waitForTimeout(150);
+  check('hiding the tab pauses', (await screen()) === 'pause');
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: false, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('Enter'); // Quit to menu: reloads
-  await page.waitForLoadState('load');
+  await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.keyboard.press('Enter')]); // Quit to menu: reloads
   await page.waitForFunction(() => window.__lumen?.ready, null, { timeout: 60000 });
-  check('Quit to menu returns to main menu', (await page.evaluate(() => window.__lumen.screen())) === 'main');
+  const sq = await page.evaluate(() => window.__lumen.screen()); check('Quit to menu returns to main menu', sq === 'main', String(sq) + ' ' + page.url());
   const uniq = [...new Set(errors)];
   check('no console errors', uniq.length === 0, uniq.slice(0, 3).join(' | '));
   await browser.close();

@@ -34,7 +34,6 @@ export class Menu {
   private lum = 0.5;
 
   constructor(private ft: FireText, private root: HTMLElement, private music: Music, private hooks: MenuHooks, private device: () => Device) {
-    addEventListener('keydown', (e) => this.onKey(e));
   }
 
   get open(): boolean { return this.screen !== null; }
@@ -47,18 +46,6 @@ export class Menu {
 
   setLuminance(l: number): void { this.lum = l; if (this.open) this.build(); }
   resize(w: number, h: number): void { this.w = w; this.h = h; if (this.open) this.build(); }
-
-  private onKey(e: KeyboardEvent): void {
-    if (!this.open) return;
-    const map: Record<string, MenuAction> = {
-      ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left',
-      ArrowRight: 'right', KeyD: 'right', Enter: 'confirm', Space: 'confirm', Escape: 'back',
-    };
-    const a = map[e.code];
-    if (!a) return;
-    e.preventDefault();
-    this.handle(a);
-  }
 
   /** Keyboard and gamepad navigation. */
   handle(a: MenuAction): void {

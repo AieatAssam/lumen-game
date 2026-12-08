@@ -125,7 +125,7 @@ export class Game {
   onTeleport?: (x: number) => void;
   constructor(private readonly ground: Ground, private readonly player: Player, private readonly camera: THREE.PerspectiveCamera, startX: number) {
     this.phys = new Physics(startX, ground.height(startX));
-    this.checkpoint = startX;
+    this.checkpoint = this.safeX = startX;
     // Rest spots, and the boss arena's own checkpoint just inside its entrance.
     this.rests = [...ground.level.restSpots(), ground.level.arena.x0 + 2].sort((a, b) => a - b);
     for (let i = 0; i < LEVEL_CHUNKS; i++) for (const l of ground.level.chunk(i).lifts) { const top = liftTop(l, 0); this.lifts.push({ l, top, prevTop: top, body: this.phys.addLift(l.cx, top - LIFT_THICK / 2, l.hx, LIFT_THICK / 2) }); }
@@ -160,14 +160,22 @@ export class Game {
 
   /** One fixed tick. Public so checks and demos can drive the simulation deterministically. */
   private prevArc = false; private prevWell = false; private prevTime = false;
+  /** Presses made during hit-stop, applied on the first tick after it. */
+  private readonly held = { jumpPressed: false, attack: false, dash: false, arc: false, well: false, time: false };
   step(input: Input & { dash?: boolean; arc?: boolean; well?: boolean; time?: boolean; nova?: boolean }): void {
     this.prevX = this.x; this.prevY = this.y; this.prevCamX = this.camX; this.prevCamY = this.camY;
     this.trauma = Math.max(0, this.trauma - 1.5 * DT);
+    const h = this.held;
     if (this.hitStop > 0) { // hit-stop: everything holds this pose; the clock still runs so demos stay in sync
+      h.jumpPressed ||= input.jumpPressed; h.attack ||= !!input.attack; h.dash ||= !!input.dash; h.arc ||= !!input.arc; h.well ||= !!input.well; h.time ||= !!input.time;
       this.hitStop = Math.max(0, this.hitStop - DT);
       this.player.freeze(); this.enemies?.freeze(); this.flyers?.freeze(); this.boss?.freeze();
       this.tick++;
       return;
+    }
+    if (h.jumpPressed || h.attack || h.dash || h.arc || h.well || h.time) {
+      input = { ...input, jumpPressed: input.jumpPressed || h.jumpPressed, attack: input.attack || h.attack, dash: input.dash || h.dash, arc: input.arc || h.arc, well: input.well || h.well, time: input.time || h.time };
+      h.jumpPressed = h.attack = h.dash = h.arc = h.well = h.time = false;
     }
     const rising = this.move.jumping && !input.jumpHeld && this.move.vy > 0;
     // Flare Dash: held direction, else facing. While it runs the controller is bypassed: a short gather, then a flat
@@ -220,6 +228,7 @@ export class Game {
     this.x = r.x; this.y = r.y;
     // Falling into a pit kills; reaching a rest spot on foot makes it the checkpoint.
     if (this.y - CHAR_FOOT < this.ground.killY(this.x)) { this.die(); this.tick++; return; }
+    if (this.move.grounded) this.safeX = this.x;
     if (this.move.grounded) for (const rx of this.rests) if (rx > this.checkpoint && Math.abs(this.x - rx) < 1.5) { this.checkpoint = rx; this.onCheckpoint?.(rx); }
     if (dashing && COMBAT.dashTime - this.combat.dashT >= COMBAT.dashWindup)
     { this.enemies?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit, true);
@@ -366,12 +375,21 @@ export class Game {
     }
   }
 
-  /** A fall into a pit: same as dying in a fight. */
-  die(): void { this.impact(this.x, this.y, 0.6, 'hurt'); this.onHurt?.(); this.respawn(); }
+  /** A fall into a pit: same as dying in a fight, except that Phoenix sets the figure back on the last ground it stood on. */
+  die(): void {
+    this.impact(this.x, this.y, 0.6, 'hurt'); this.onHurt?.();
+    if (!phoenixSaves(this.ups)) { this.respawn(); return; }
+    this.respawn(this.ground.height(this.safeX) > this.ground.killY(this.safeX) + 0.3 ? this.safeX : this.checkpoint); // never onto a lift's lava
+    this.hitStop = 0.08; this.trauma = 1;
+    this.onPhoenix?.(this.x, this.y);
+  }
+  /** Last x the figure stood on solid ground (Phoenix's revive point after a pit). */
+  safeX = 0;
 
-  /** Back to the checkpoint with full health and a short invulnerability window. */
-  respawn(): void {
-    const x = this.checkpoint, y = this.ground.height(x) + CHAR_FOOT;
+  /** Back to the checkpoint (or x) with full health and a short invulnerability window. Everything transient (a coiled
+   * swing, a Nova charge, wall contact, buffered presses, hit-stop) ends here: nothing crosses the death. */
+  respawn(at = this.checkpoint): void {
+    const x = at, y = this.ground.height(x) + CHAR_FOOT;
     this.onTeleport?.(x);
     this.player.reset(x);
     this.phys.teleport(x, y);
@@ -380,6 +398,10 @@ export class Game {
     this.move.vx = 0; this.move.vy = 0; this.knock = 0;
     resetCombat(this.combat);
     this.combat.invuln = COMBAT.invulnTime;
+    Object.assign(this.move, newMoveState());
+    this.struck = true; this.hitStop = 0; this.hurtT = 0;
+    const h = this.held; h.jumpPressed = h.attack = h.dash = h.arc = h.well = h.time = false;
+    if (this.nova.t >= 0) { this.nova.t = -1; this.onNova?.('cancel', x, y); }
     this.onRespawn?.();
   }
   /** After a respawn (the boss goes back to sleep). */

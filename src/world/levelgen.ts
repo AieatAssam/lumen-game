@@ -817,7 +817,7 @@ export class LevelData {
   private readonly cache = new Map<number, ChunkData>();
   readonly arena: Arena;
   constructor(seed: number, biome: Biome = 'forest') {
-    this.seed = seed; this.biome = biome;
+    this.seed = normalizeSeed(seed); this.biome = biome;
     const a = this.chunk(LEVEL_CHUNKS - 1);
     this.arena = { x0: LEVEL_X1 - ARENA_CHUNKS * CHUNK + 10, x1: LEVEL_X1 - 1, floor: a.heights[0] };
   }
@@ -864,4 +864,11 @@ export class LevelData {
     for (let i = 0; i < LEVEL_CHUNKS; i++) { const r = this.chunk(i).rest; if (r !== null) out.push(r); }
     return out;
   }
+}
+
+/** Any number to a seed every generator accepts: a positive integer up to 2^31-1 (modulo indexing needs it positive). */
+export function normalizeSeed(n: number): number {
+  if (Number.isInteger(n) && n >= 1 && n <= 2147483647) return n;
+  if (!Number.isFinite(n)) return 1;
+  return Math.trunc(Math.abs(n)) % 2147483647 || 1;
 }
