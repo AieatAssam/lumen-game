@@ -160,6 +160,7 @@ const boss = biome === 'city' ? new UndertowActor(scene, fx, arena, arena.x0 + 2
   : biome === 'peaks' ? new TempestActor(scene, fx, arena, arena.x0 + 24, seed) : new BossActor(scene, fx, arena, arena.x0 + 32, seed);
 game.boss = boss;
 game.onRespawn = () => boss.reset();
+if ('onBolt' in boss) boss.onBolt = () => music.thunder(40, true, game.worldScale); // its own bolts, close overhead
 game.onCheckpoint = (x) => { progression.checkpoint = x; save(); };
 // Per simulation tick (not per frame, so a slow frame cannot carry the body past a mote or a landmark): motes drift
 // and are gathered; passing close (or dashing through) relights a landmark for good, and it drops its motes once.
@@ -535,7 +536,7 @@ function frame(): void {
   followMoon(world, camera.position.x);
   [crawlers.lo, crawlers.hi] = stream.activeRange();
   [flyers.lo, flyers.hi] = [crawlers.lo, crawlers.hi];
-  if (biome === 'peaks') { const lt = (world as Peaks).lightning; if (q.get('strike')) lt.forceAt = Number(q.get('strike')); lt.update(worldT); fogAmbient!.copy(fogAmbient0!).addScalar(lt.flash * 0.006); }
+  if (biome === 'peaks') { const lt = (world as Peaks).lightning; if (q.get('strike')) lt.forceAt = Number(q.get('strike')); lt.onStrike ??= (dist, bolt) => music.thunder(dist, bolt, game.worldScale); lt.update(worldT); music.setGust(game.gust.k); fogAmbient!.copy(fogAmbient0!).addScalar(lt.flash * 0.006); }
   forestFx.update(camera.position.x, camera.position.y);
   // After the kill: the shrine rises where it fell, then the level's closing line, held a while and let go.
   if (bossDeadT >= 0 && running) {

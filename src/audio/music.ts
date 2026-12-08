@@ -19,6 +19,7 @@ const D2 = 73.42;
 /** D minor pentatonic-leaning set: D F G A C, plus Bb for colour. Semitones above D. */
 const SCALE = [0, 3, 5, 7, 10, 12, 15, 17];
 const CITY_SCALE = [-5, -4, 0, 2, 7, 8, 12]; // A phrygian over the A1 drone: colder, closer
+const PEAK_SCALE = [-5, -3, -2, 0, 2, 3, 7, 9]; // A aeolian over an A1 drone: open, cold, the ninth up top
 const CAVE_SCALE = [-2, 0, 2, 4, 5, 9, 10, 14]; // C lydian over a C2 drone: suspended, glassy, the raised fourth
 const midi = (semi: number, octave: number) => D2 * Math.pow(2, (octave - 2) + semi / 12);
 
@@ -36,6 +37,10 @@ export class Music {
   constructor(private readonly biome: 'forest' | 'city' | 'caverns' | 'peaks' = 'forest') {}
   private get city(): boolean { return this.biome === 'city'; }
   private get caves(): boolean { return this.biome === 'caverns'; }
+  private get peaks(): boolean { return this.biome === 'peaks'; }
+  private verb?: ConvolverNode;
+  private noise?: AudioBuffer;
+  private gale?: { gain: GainNode; bp: BiquadFilterNode[] };
 
   /** The effects bus for one-shot sounds (sfx.ts), or null before the first user gesture. */
   effectsBus(): { ctx: AudioContext; out: AudioNode } | null { return this.ctx ? { ctx: this.ctx, out: this.fx } : null; }
@@ -96,7 +101,7 @@ export class Music {
     const drift = ctx.createOscillator(); drift.frequency.value = 0.031;
     const driftAmt = ctx.createGain(); driftAmt.gain.value = 9;
     drift.connect(driftAmt);
-    const root = this.city ? D2 * 0.75 : this.caves ? D2 * Math.pow(2, -2 / 12) : D2; // the city's drone a fourth below (A1); the caverns' a tone below (C2)
+    const root = this.city ? D2 * 0.75 : this.caves ? D2 * Math.pow(2, -2 / 12) : this.peaks ? D2 * Math.pow(2, -5 / 12) : D2; // the peaks' a fourth under (A1) // the city's drone a fourth below (A1); the caverns' a tone below (C2)
     for (const [f, a] of [[root, 0.09], [root * 1.5, 0.05]] as const) {
       const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
       driftAmt.connect(o.detune);
@@ -144,6 +149,22 @@ export class Music {
       drip();
     }
 
+    this.verb = verb; this.noise = noiseBuf;
+    if (this.peaks) {
+      // The gale: the open-air wind louder and brighter, plus two whistling resonances (wind over rock and cable) that
+      // wander in pitch; setGust swells the whole gale and pushes the whistles up when a gust blows.
+      wg.gain.value = 0.08; bp.frequency.value = 650; lfoAmt.gain.value = 300;
+      const howl = ctx.createGain(); howl.gain.value = 0.7; howl.connect(this.musicBus); howl.connect(verb);
+      const bps: BiquadFilterNode[] = [];
+      for (const [f, q, a, r] of [[740, 22, 0.35, 0.043], [1310, 30, 0.18, 0.061], [310, 9, 0.5, 0.027]] as const) {
+        const b = ctx.createBiquadFilter(); b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q;
+        const m = ctx.createOscillator(); m.frequency.value = r; const ma = ctx.createGain(); ma.gain.value = f * 0.12;
+        m.connect(ma); ma.connect(b.frequency); m.start();
+        const g = ctx.createGain(); g.gain.value = a;
+        wind.connect(b); b.connect(g); g.connect(howl); bps.push(b);
+      }
+      this.gale = { gain: howl, bp: bps };
+    }
     if (this.caves) {
       // Resonance: the wind through two narrow cave modes that wander slowly, and a deep rumble under everything.
       for (const [f, q, a, r] of [[112, 28, 0.5, 0.021], [237, 34, 0.35, 0.017], [530, 40, 0.18, 0.029]] as const) {
@@ -189,7 +210,13 @@ export class Music {
       o.connect(g); g.connect(this.musicBus); g.connect(verb); o.start();
       this.voiceGains.push({ thr, gain: g, level });
     };
-    if (this.caves) { // the caverns' layers: a lydian chord built up as the crystals wake
+    if (this.peaks) { // the peaks' layers: open fifths over A, then the ninth and the minor seventh, a high glint
+      voice(0.12, 'sine', midi(-5, 3), 0.05);    // A2
+      voice(0.3, 'sine', midi(2, 3), 0.032);     // E3
+      voice(0.5, 'triangle', midi(9, 3), 0.024); // B3, the ninth
+      voice(0.7, 'sine', midi(5, 4), 0.02);      // G4, the minor seventh
+      voice(0.88, 'sine', midi(2, 5), 0.013);    // E5 glint
+    } else if (this.caves) { // the caverns' layers: a lydian chord built up as the crystals wake
       voice(0.15, 'sine', midi(-2, 3), 0.05);    // C3
       voice(0.3, 'sine', midi(5, 3), 0.03);      // G3
       voice(0.5, 'triangle', midi(2, 4), 0.025); // E4
@@ -208,7 +235,7 @@ export class Music {
     if (!this.ctx) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
-    const scale = this.city ? CITY_SCALE : this.caves ? CAVE_SCALE : SCALE;
+    const scale = this.city ? CITY_SCALE : this.caves ? CAVE_SCALE : this.peaks ? PEAK_SCALE : SCALE;
     const pick = scale[Math.floor(Math.random() * scale.length)];
     const oct = 3 + Math.floor(Math.random() * 2);
     const o = ctx.createOscillator();
@@ -223,6 +250,35 @@ export class Music {
     o.start(t); o.stop(t + 12);
     // Next note: 3 to 7 seconds, longer as Luminance rises the world is no less quiet, just less empty.
     this.noteTimer = window.setTimeout(() => this.scheduleNote(), (3 + Math.random() * 4) * 1000);
+  }
+
+  /** Storm peaks: the gale swells with a gust (0..1). */
+  setGust(k: number): void {
+    if (!this.ctx || !this.gale) return;
+    const t = this.ctx.currentTime;
+    this.gale.gain.gain.setTargetAtTime(0.7 + 1.6 * k, t, 0.25);
+  }
+
+  /** Thunder for a strike dist m away: it arrives dist/343 s after the flash (world seconds, so Time Dilation stretches
+   * the wait too). A crack when close, then a long low roll; louder and brighter the nearer it is. */
+  thunder(dist: number, bolt: boolean, worldScale = 1): void {
+    if (!this.ctx || !this.noise || !this.verb) return;
+    const ctx = this.ctx, delay = dist / 343 / Math.max(0.3, worldScale), near = Math.min(1, 120 / Math.max(30, dist));
+    const t = ctx.currentTime + delay, dur = 3 + 4 * (1 - near) + Math.random() * 2;
+    const roll = ctx.createBufferSource(); roll.buffer = this.noise; roll.loop = true; roll.playbackRate.value = 0.45 + Math.random() * 0.2;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(220 + 900 * near, t); lp.frequency.exponentialRampToValueAtTime(60, t + dur);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t);
+    const peak = (bolt ? 0.5 : 0.25) * (0.35 + 0.65 * near);
+    g.gain.exponentialRampToValueAtTime(peak, t + 0.08 + 0.5 * (1 - near));
+    for (let k = 1; k < 5; k++) g.gain.exponentialRampToValueAtTime(peak * (0.25 + 0.5 * Math.random()) * (1 - k / 6), t + (dur * k) / 5); // it rolls
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    roll.connect(lp); lp.connect(g); g.connect(this.musicBus); g.connect(this.verb);
+    roll.start(t); roll.stop(t + dur + 0.1);
+    if (near > 0.5 && bolt) { // the crack of a close strike
+      const c = ctx.createBufferSource(); c.buffer = this.noise; const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1800;
+      const cg = ctx.createGain(); cg.gain.setValueAtTime(0.0001, t); cg.gain.exponentialRampToValueAtTime(0.4 * near, t + 0.005); cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+      c.connect(hp); hp.connect(cg); cg.connect(this.fx); cg.connect(this.verb); c.start(t); c.stop(t + 0.4);
+    }
   }
 
   private readonly live = new Set<OscillatorNode | AudioBufferSourceNode>();
