@@ -63,7 +63,7 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'nova', when: (c) => !!c.novaUnlocked, done: 'nova', text: (d) => `Nova is yours:   hold ${actionKeys('nova', d)}   to gather the core's light, let go to burst` },
   { id: 'overcharge', when: (c) => c.boon === 'overcharge', done: 'up-overcharge', text: () => 'Overcharge: your light burns twice as far and strikes twice as hard, to the end of the land' },
   { id: 'swarm', when: (c) => c.boon === 'swarm', done: 'up-swarm', text: () => 'Swarm: motes circle you and strike whatever comes near' },
-  { id: 'prism', when: (c) => c.boon === 'prism', done: 'up-prism', text: () => 'Prism: every strike splits into three, high, level and low' },
+  { id: 'prism', when: (c) => c.boon === 'prism', done: 'up-prism', text: () => 'Prism: every swing splits into three, high, level and low' },
   { id: 'magnet', when: (c) => c.boon === 'magnet', done: 'up-magnet', text: () => 'Magnet: motes fly to you from afar' },
   { id: 'phoenix', when: (c) => c.boon === 'phoenix', done: 'up-phoenix', text: () => 'Phoenix: fall once, and you rise again where you stand' },
   { id: 'gust', when: (c) => !!c.gustNear, done: 'gust', text: (d) => `The gale gusts off the peaks: jump in the lull, or ${actionKeys('dash', d)} straight through` },

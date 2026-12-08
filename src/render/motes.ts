@@ -52,22 +52,28 @@ export class Motes {
     return true;
   }
 
-  /** Drops n motes at x, y that fly up and out, then drift to the player. */
-  spawnDrop(x: number, y: number, n: number): void {
+  /** Drops n motes at x, y that fly up and out, then drift to the player. Returns how many found no free slot (the
+   * caller banks them: a reward is never lost to a full pool). */
+  spawnDrop(x: number, y: number, n: number): number {
     for (let i = 0; i < n; i++) {
       const s = this.free();
-      if (!s) return;
+      if (!s) return n - i;
       const a = Math.PI * (0.25 + 0.5 * Math.random());
       Object.assign(s, { live: true, id: null, x, y: y + 0.3, vx: Math.cos(a) * 2.2 * (i % 2 ? -1 : 1), vy: Math.sin(a) * 3.5, age: 0 });
     }
+    return 0;
   }
 
   /** Motes live now with level ids. */
   has(id: string): boolean { return this.slots.some((s) => s.live && s.id === id); }
 
   /** Live level motes sitting at x-range: used to despawn those far away. */
-  despawnFar(x: number, range: number): void {
-    for (const s of this.slots) if (s.live && s.id !== null && Math.abs(s.x - x) > range) s.live = false;
+  /** Frees motes far from x: level motes come back when near again; dropped ones (earned) are returned as a count to
+   * bank, so missed drops never hold slots forever. */
+  despawnFar(x: number, range: number): number {
+    let banked = 0;
+    for (const s of this.slots) if (s.live && Math.abs(s.x - x) > range) { s.live = false; if (s.id === null) banked++; }
+    return banked;
   }
 
   /** Live motes as 'x,y' (debug probes). */

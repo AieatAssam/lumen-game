@@ -66,4 +66,20 @@ const run = (g: Game, n: number, inp: Partial<RawInput> = {}) => { for (let i = 
   run(g, 12);
   assert.ok(!g.grounded || g.move.vy > 0, 'the jump pressed during hit-stop happened');
 }
-console.log('check-review-game: 7 respawn clears swing/Nova, Phoenix on pits; 8 presses survive hit-stop');
+// 19: every kill pays even when more than the FX pool fall in one tick; Overcharge doubles power damage; Swarm draws.
+{
+  const g = make();
+  const hit = (g as unknown as { onEnemyHit: (h: { x: number; y: number; killed: boolean }) => void }).onEnemyHit;
+  for (let i = 0; i < 12; i++) hit({ x: i, y: 0, killed: true });
+  let n = 0; g.drainKills(() => n++);
+  assert.equal(n, 12, 'twelve kills in one tick, twelve rewards');
+  assert.equal(g.dmgK, 1); g.ups.add('overcharge'); assert.equal(g.dmgK, 2, 'Overcharge doubles every strike');
+}
+{
+  const { Motes } = await import('../src/render/motes.ts');
+  const m = new Motes(stub as never, new THREE.Scene());
+  let over = 0; for (let i = 0; i < 40; i++) over += m.spawnDrop(0, 0, 1);
+  assert.ok(over > 0, 'the pool fills'); 
+  assert.equal(m.despawnFar(500, 60) + over, 40, 'drops left behind are banked, none lost');
+}
+console.log('check-review-game: 19 kills, Overcharge, drops banked; 7 respawn clears swing/Nova, Phoenix on pits; 8 presses survive hit-stop');

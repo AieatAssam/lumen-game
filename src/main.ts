@@ -205,6 +205,8 @@ if ('onBolt' in boss) boss.onBolt = () => music.thunder(40, true, game.worldScal
 game.onCheckpoint = (x) => { progression.checkpoint = x; save(); };
 // Per simulation tick (not per frame, so a slow frame cannot carry the body past a mote or a landmark): motes drift
 // and are gathered; passing close (or dashing through) relights a landmark for good, and it drops its motes once.
+/** Drops motes; any the pool cannot hold are banked at once. */
+const drop = (x: number, y: number, n: number) => { const over = motes.spawnDrop(x, y, n); if (over) progression.collect(over); };
 const onMote = (id: string | null) => {
   progression.collect(1);
   seen.add('mote');
@@ -216,7 +218,7 @@ const onRelit = (id: string) => {
   const l = stream.landmarks.get(id)!;
   relightFx.ignite(l);
   const p = firePoint(l, tmpV);
-  motes.spawnDrop(game.x + (p.x - game.x) * 0.5, Math.max(game.y, p.y - 0.6), RELIGHT_MOTES);
+  drop(game.x + (p.x - game.x) * 0.5, Math.max(game.y, p.y - 0.6), RELIGHT_MOTES);
   world.player.flashAt(p.x, p.y, 30);
   const o = music.effectsBus(); if (o) sfxDash(o);
   seen.add('relight');
@@ -271,7 +273,7 @@ boss.onSlam = (x, y) => {
 boss.onDeath = (x, y) => {
   game.hitStop = 0.08; game.trauma = 1;
   const v = tmpV.set(x, y, 0).project(camera); post.impacts.hit(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, 2.5);
-  motes.spawnDrop(x, y, 12);
+  drop(x, y, 12);
   if (biome === 'forest') { progression.powers.add('dash'); game.dashUnlocked = true; }
   else if (biome === 'city') { progression.powers.add('arc'); applyArc(); }
   else if (biome === 'caverns') { progression.powers.add('well'); applyArc(); }
@@ -682,8 +684,12 @@ function frame(): void {
       game.arcBolts = null;
     }
     // Every impact: sparks, a refraction ring and aberration, and its sound (hit-stop, shake and flash are the game's).
+    game.drainKills((x, y) => drop(x, y, 2));
+    if (game.swarmBolt) { // Swarm: a thread of sparks from the circling motes to what they struck
+      const [x0, y0, x1, y1] = game.swarmBolt; game.swarmBolt = null;
+      for (let k = 0; k <= 4; k++) fx.burst('spark', 6, Object.assign(hitP, { x: x0 + (x1 - x0) * k / 4, y: y0 + (y1 - y0) * k / 4, z: 0.1, bx: 0.04, by: 0.04, bz: 0.04, vx: 0, vy: 0.5, vz: 0, velSpread: 2, temperature: 6000, brightness: 35, life: 0.25, size: 0.005, resting: false, randomAge: false }));
+    }
     game.drainImpacts((i) => {
-      if (i.kind === 'kill') motes.spawnDrop(i.x, i.y, 2);
       const dir = i.kind === 'hurt' ? -game.facing : Math.sign(i.x - game.x) || game.facing;
       fx.burst('spark', i.kind === 'kill' ? 50 : 60, Object.assign(hitP, { x: i.x, y: i.y, z: 0.15, bx: 0.08, by: 0.08, bz: 0.05, vx: 3.2 * dir, vy: 1.6, vz: 0, velSpread: 5, temperature: i.kind === 'hurt' ? 2600 : 3800, brightness: 40, life: 0.5, size: 0.006, resting: false, randomAge: false }));
       const v = tmpV.set(i.x, i.y, 0).project(camera);
@@ -802,7 +808,7 @@ function frame(): void {
   trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
   if (running) {
     for (const m of levelMotes) if (Math.abs(m.x - game.x) < 36 && !progression.taken.has(m.id)) motes.spawnLevel(m.id, m.x, m.y);
-    motes.despawnFar(game.x, 60);
+    progression.collect(motes.despawnFar(game.x, 60)); // drops left behind are banked, not lost
   }
   motes.draw(t);
   if (q.get('relit') === 'all') for (const id of stream.landmarks.keys()) progression.relit.add(id); // debug: before/after captures

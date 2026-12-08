@@ -89,6 +89,11 @@ export class Game {
   /** Impacts since the last drainImpacts(), pooled. */
   private readonly impacts: Impact[] = Array.from({ length: 8 }, () => ({ x: 0, y: 0, strength: 0, kind: 'hit' as const }));
   private nImpacts = 0;
+  /** Kills since the last drainKills(): every one pays, however many fall in a tick (the impact pool above is FX only). */
+  private readonly kills: { x: number; y: number }[] = []; private nKills = 0;
+  drainKills(fn: (x: number, y: number) => void): void { for (let i = 0; i < this.nKills; i++) fn(this.kills[i].x, this.kills[i].y); this.nKills = 0; }
+  /** Overcharge: every strike (swing, dash, Arc, Well, Nova, its burn, Swarm, Phoenix) hits twice as hard. */
+  get dmgK(): number { return this.ups.has('overcharge') ? BOON.overcharge : 1; }
   /** Swing and dash strikes are numbered so a crawler is hit once per strike. */
   private strikeId = 0; private swingId = -1; private dashId = -1; private struck = true;
   dashDir = 1;
@@ -113,7 +118,10 @@ export class Game {
     this.player.flashAt(x, y + 0.4, 45 * strength);
     if (this.nImpacts < this.impacts.length) Object.assign(this.impacts[this.nImpacts++], { x, y, strength, kind });
   }
-  private readonly onEnemyHit = (h: CrawlerHit) => this.impact(h.x, h.y, h.killed ? 1.5 : 1, h.killed ? 'kill' : 'hit');
+  private readonly onEnemyHit = (h: CrawlerHit) => {
+    if (h.killed) { (this.kills[this.nKills] ??= { x: 0, y: 0 }).x = h.x; this.kills[this.nKills++].y = h.y; }
+    this.impact(h.x, h.y, h.killed ? 1.5 : 1, h.killed ? 'kill' : 'hit');
+  };
   /** Facing for attacks and dashes: the last direction of travel. */
   get facing(): number { return this.player.facing; }
 
@@ -284,7 +292,7 @@ export class Game {
     const T: ArcTarget[] = [];
     this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
     const id = ++this.strikeId;
-    for (const i of novaReach(T, this.x, this.y)) T[i].hit(NOVA.damage, Math.sign(T[i].x - this.x) || this.facing, id);
+    for (const i of novaReach(T, this.x, this.y)) T[i].hit(NOVA.damage * this.dmgK, Math.sign(T[i].x - this.x) || this.facing, id);
     if (this.boss && 'nova' in this.boss) this.boss.nova(this.x, this.y, NOVA.radius, NOVA.damage, id, this.onEnemyHit); // the core's heart, wherever it hangs
     if (this.novaLevel >= 3) this.burn = { x: this.x, y: this.y, t: 0, next: 0 };
     this.hitStop = Math.max(this.hitStop, 0.08); this.trauma = 1;
@@ -292,6 +300,8 @@ export class Game {
   }
 
   /** Swarm: the orbiting motes strike the nearest foe in reach (shown as a bolt). */
+  /** Swarm's last strike (x0, y0, x1, y1), taken by the renderer. */
+  swarmBolt: [number, number, number, number] | null = null;
   private swarmStrike(): void {
     const T: ArcTarget[] = [];
     this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
@@ -300,8 +310,8 @@ export class Game {
     if (best < 0) return;
     this.swarmT = BOON.swarmEvery;
     const t = T[best];
-    t.hit(BOON.swarmDamage, Math.sign(t.x - this.x) || this.facing, ++this.strikeId);
-    this.arcBolts = [[this.x, this.y + 0.9, t.x, t.y]]; this.player.flashAt(t.x, t.y, 20);
+    t.hit(BOON.swarmDamage * this.dmgK, Math.sign(t.x - this.x) || this.facing, ++this.strikeId);
+    this.swarmBolt = [this.x, this.y + 0.9, t.x, t.y]; this.player.flashAt(t.x, t.y, 20);
   }
 
   /** The burning field: ticks on whatever stands in it until it gutters out. */
@@ -312,8 +322,8 @@ export class Game {
     if (b.t < b.next) return;
     b.next += NOVA.burnTick;
     const id = ++this.strikeId, r = NOVA.burnR;
-    this.enemies?.strike(b.x - r, b.x + r, b.y, NOVA.burnDamage, this.facing, id, this.onEnemyHit, true);
-    this.flyers?.strike(b.x - r, b.x + r, b.y, NOVA.burnDamage, this.facing, id, this.onEnemyHit);
+    this.enemies?.strike(b.x - r, b.x + r, b.y, NOVA.burnDamage * this.dmgK, this.facing, id, this.onEnemyHit, true);
+    this.flyers?.strike(b.x - r, b.x + r, b.y, NOVA.burnDamage * this.dmgK, this.facing, id, this.onEnemyHit);
   }
 
   /** Arc: chain lightning from the figure through the nearest live targets (crawlers, flyers, an open boss core). */
@@ -328,7 +338,7 @@ export class Game {
     if (!chain.length) { this.arcBolts = [[ox, oy, ox + this.facing * 2.2, oy - 0.6]]; return; } // a fizzle into the ground
     const id = ++this.strikeId;
     this.arcBolts = chain.map(([a, b]) => [a < 0 ? ox : T[a].x, a < 0 ? oy : T[a].y, T[b].x, T[b].y]);
-    for (const [a, b] of chain) T[b].hit(ARC.damage, Math.sign(T[b].x - (a < 0 ? ox : T[a].x)) || this.facing, id);
+    for (const [a, b] of chain) T[b].hit(ARC.damage * this.dmgK, Math.sign(T[b].x - (a < 0 ? ox : T[a].x)) || this.facing, id);
     this.hitStop = Math.max(this.hitStop, 0.05);
   }
 
@@ -346,8 +356,8 @@ export class Game {
     };
     if (w.t < WELL.hold) { this.enemies?.held(grab); this.flyers?.held(grab); if (this.boss && 'well' in this.boss) this.boss.well(w.x); return; }
     const id = ++this.strikeId;
-    this.enemies?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage, this.facing, id, this.onEnemyHit, true);
-    this.flyers?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage, this.facing, id, this.onEnemyHit);
+    this.enemies?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage * this.dmgK, this.facing, id, this.onEnemyHit, true);
+    this.flyers?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage * this.dmgK, this.facing, id, this.onEnemyHit);
     if (this.wellLevel >= 3) { this.shield = WELL.shield; this.shieldT = WELL.shieldTime; }
     this.hitStop = Math.max(this.hitStop, 0.07); this.trauma = Math.min(1, this.trauma + 0.6);
     this.onWell?.('boom', w.x, w.y);
@@ -369,7 +379,7 @@ export class Game {
       this.combat.hp = COMBAT.maxHealth; this.combat.invuln = COMBAT.invulnTime; // Phoenix: back on the spot, burning
       const T: ArcTarget[] = [], id = ++this.strikeId;
       this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
-      for (const i of novaReach(T, this.x, this.y, BOON.phoenixR)) T[i].hit(BOON.phoenixDamage, Math.sign(T[i].x - this.x) || 1, id);
+      for (const i of novaReach(T, this.x, this.y, BOON.phoenixR)) T[i].hit(BOON.phoenixDamage * this.dmgK, Math.sign(T[i].x - this.x) || 1, id);
       this.hitStop = 0.08; this.trauma = 1;
       this.onPhoenix?.(this.x, this.y);
     }
