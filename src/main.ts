@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { ashForestFx, buildAshForest, CAMERA_DISTANCE, followMoon, streamLevel } from './world/ashForest';
 import { LevelData, START_X, LEVEL_CHUNKS } from './world/levelgen';
-import { boxMesh } from './world/level';
 import { Particles, spawnParams, TIER_CAPACITY, type Tier } from './render/particles';
 import { worldUniforms } from './render/materials';
 import { VolumetricPass } from './render/volumetric';
@@ -202,7 +201,9 @@ fx.compile();
 // Compile every program the level can need now, for the target the scene really renders into (the composer's linear
 // buffer): a block mesh stands in for blocks not yet streamed; crawlers all exist from load. No compiles mid-play.
 {
-  const sample = boxMesh({ cx: startX, cy: world.ground.height(startX) - 40, hx: 1, hy: 1, kind: 'step' }, world.assets.blockRock);
+  const sg = new THREE.BoxGeometry(2, 2, 2); sg.deleteAttribute('uv'); // blocks carry position and normal only
+  const sample = new THREE.Mesh(sg, world.assets.blockRock);
+  sample.position.set(startX, world.ground.height(startX) - 40, -2); sample.castShadow = sample.receiveShadow = true;
   scene.add(sample);
   renderer.setRenderTarget(post.composer.inputBuffer);
   renderer.compile(scene, camera);

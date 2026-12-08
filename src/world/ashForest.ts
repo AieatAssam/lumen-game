@@ -108,7 +108,7 @@ export function buildAshForest(seed: number): AshForest {
   const bark = proceduralMaterial('bark', 0.012);
   const ash = proceduralMaterial('ash', 0.035);
   const rock = proceduralMaterial('rock', 0.03);
-  const blockRock = proceduralMaterial('rock', 0.08);
+  const blockRock = proceduralMaterial('rock', 0.045);
 
   // Far ground: the seed's own, behind the streamed patches, across the whole level.
   const far = new THREE.Mesh(farGroundGeometry(ground), ash);

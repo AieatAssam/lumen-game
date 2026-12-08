@@ -3,7 +3,7 @@ import type RAPIER from '@dimforge/rapier2d-compat';
 import { mulberry32, range, type Rng } from '../rng';
 import type { Physics } from '../game/physics';
 import { CHUNK, chunkRng, LevelData, LEVEL_X0, SAMPLES, STEP, type ChunkData, type Landmark } from './levelgen';
-import { boxMesh } from './level';
+import { chunkBlocksGeometry } from './level';
 import { groundRows, PATCH_Z_FAR, type Ground } from './terrain';
 
 // Streams the level around the camera, chunk by chunk, in two windows:
@@ -16,6 +16,7 @@ import { groundRows, PATCH_Z_FAR, type Ground } from './terrain';
 
 export const NEAR_BEHIND = 56, NEAR_AHEAD = 72, MID_BEHIND = 130, MID_AHEAD = 150;
 const BUDGET_MS = 1.0;
+const CAST_TREES = 4;
 
 interface Placement { x: number; y: number; z: number; s: number; ry: number; tilt?: number; lie?: number }
 
@@ -136,7 +137,7 @@ export interface StreamAssets {
   emberTree: THREE.BufferGeometry; brazier: THREE.BufferGeometry; lamp: THREE.BufferGeometry;
 }
 
-interface NearChunk { data: ChunkData; colliders: RAPIER.Collider[]; patch?: Patch; boxes: THREE.Mesh[]; job?: Generator<void>; ready: boolean; stumps: THREE.Vector3[]; embers: THREE.Vector3[] }
+interface NearChunk { data: ChunkData; colliders: RAPIER.Collider[]; patch?: Patch; blocks?: THREE.Mesh; job?: Generator<void>; ready: boolean; stumps: THREE.Vector3[]; embers: THREE.Vector3[] }
 interface MidChunk { job?: Generator<void>; ready: boolean }
 
 export class LevelStream {
@@ -164,8 +165,10 @@ export class LevelStream {
     const band = (key: string, geo: THREE.BufferGeometry, mat: THREE.Material, cap: number, shadows: boolean) => {
       const b = new Band(geo, mat, cap, shadows); this.bands.set(key, b); this.group.add(b.mesh);
     };
-    a.trees.forEach((g, i) => { band(`tree${i}`, g, a.bark, 96, true); band(`treeFar${i}`, g, a.bark, 256, false); });
-    a.rocks.forEach((g, i) => { band(`rock${i}`, g, a.rock, 96, true); band(`rockFar${i}`, g, a.rock, 384, false); });
+    // Shadow casters cost a draw per shadow pass (the moon, and six for the figure's cube map), so few kinds cast:
+    // trees near the plane in CAST_TREES shapes, props and blocks. Rocks, foreground and far trees only receive.
+    a.trees.forEach((g, i) => { if (i < CAST_TREES) band(`tree${i}`, g, a.bark, 96, true); band(`treeFar${i}`, g, a.bark, 256, false); });
+    a.rocks.forEach((g, i) => band(`rockFar${i}`, g, a.rock, 420, false));
     band('stump', a.stump, a.bark, 16, true);
     band('emberTree', a.emberTree, a.bark, 16, true);
     band('brazier', a.brazier, a.rock, 16, true);
@@ -215,7 +218,7 @@ export class LevelStream {
   private addNear(i: number): void {
     const data = this.level.chunk(i);
     const colliders = [this.phys.addTerrain(data.x0, STEP, data.heights), ...data.boxes.map((b) => this.phys.addBox(b.cx, b.cy, b.hx, b.hy))];
-    const c: NearChunk = { data, colliders, boxes: [], ready: false, stumps: [], embers: [] };
+    const c: NearChunk = { data, colliders, ready: false, stumps: [], embers: [] };
     c.job = this.nearJob(c);
     this.near.set(i, c);
   }
@@ -224,7 +227,7 @@ export class LevelStream {
     const c = this.near.get(i)!;
     for (const col of c.colliders) this.phys.remove(col);
     if (c.patch) { c.patch.mesh.visible = false; c.patch.chunk = -1; this.pool.push(c.patch); }
-    for (const m of c.boxes) { this.group.remove(m); m.geometry.dispose(); }
+    if (c.blocks) { this.group.remove(c.blocks); c.blocks.geometry.dispose(); }
     for (const b of this.bands.values()) b.set(i, undefined);
     if (c.ready) for (const l of c.data.landmarks) { const m = this.landmarks.get(l.id)!; this.landmarks.delete(l.id); this.onLandmark?.(m, false); }
     this.near.delete(i);
@@ -257,14 +260,14 @@ export class LevelStream {
     for (let x = d.x0 + rng() * 18; x < d.x1; x += range(rng, 14, 22)) {
       const z = range(rng, 4, 6);
       if (mood < 0.5 && rng() < 0.5) continue;
-      put(`tree${Math.floor(rng() * nT)}`, { x, y: g.groundY(x, z), z, s: range(rng, 0.8, 0.95), ry: rng() * 6.28 });
+      put(`treeFar${Math.floor(rng() * nT)}`, { x, y: g.groundY(x, z), z, s: range(rng, 0.8, 0.95), ry: rng() * 6.28 });
     }
     // Near trees (shadow casters, kept few).
     const nNear = Math.round(4.5 * mood * range(rng, 0.7, 1.3));
     for (let k = 0; k < nNear; k++) {
       const z = range(rng, -2.6, -30), x = range(rng, d.x0, d.x1);
       if (blocked(x, z, 1.5)) continue;
-      put(`tree${Math.floor(rng() * nT)}`, { x, y: g.groundY(x, z), z, s: range(rng, 0.8, 1.25), ry: rng() * 6.28 });
+      put(`tree${Math.floor(rng() * CAST_TREES)}`, { x, y: g.groundY(x, z), z, s: range(rng, 0.8, 1.25), ry: rng() * 6.28 });
     }
     yield;
     // Rocks: a few casting near the plane, many more as dressing.
@@ -272,7 +275,7 @@ export class LevelStream {
       const z = range(rng, 4, -32), x = range(rng, d.x0, d.x1);
       if ((z > -2.5 && z < 2) || blocked(x, z, 0.5)) continue;
       const s = range(rng, 0.15, 0.9) * (z < -10 ? 1.8 : 1);
-      put(`${k < 6 ? 'rock' : 'rockFar'}${k % nR}`, { x, y: g.groundY(x, z) - s * 0.3, z, s, ry: rng() * 6.28, tilt: range(rng, -0.3, 0.3) });
+      put(`rockFar${k % nR}`, { x, y: g.groundY(x, z) - s * 0.3, z, s, ry: rng() * 6.28, tilt: range(rng, -0.3, 0.3) });
     }
     // Burning stump: the strip's own at x 2.3; elsewhere about one chunk in three.
     const stump = (x: number, z: number) => {
@@ -284,7 +287,7 @@ export class LevelStream {
     // Fallen trunks lying in the near background.
     if (rng() < 0.4) {
       const z = -range(rng, 3.5, 14), x = range(rng, d.x0, d.x1);
-      if (!blocked(x, z, 3)) put(`tree${Math.floor(rng() * nT)}`, { x, y: g.groundY(x, z) + 0.25, z, s: range(rng, 0.45, 0.7), ry: range(rng, -0.6, 0.6), lie: Math.PI / 2 * (rng() < 0.5 ? 1 : -1) * range(rng, 0.92, 1) });
+      if (!blocked(x, z, 3)) put(`tree${Math.floor(rng() * CAST_TREES)}`, { x, y: g.groundY(x, z) + 0.25, z, s: range(rng, 0.45, 0.7), ry: range(rng, -0.6, 0.6), lie: Math.PI / 2 * (rng() < 0.5 ? 1 : -1) * range(rng, 0.92, 1) });
     }
     // Landmarks (inert until relit).
     const marks: Landmark[] = [];
@@ -296,19 +299,16 @@ export class LevelStream {
     }
     yield;
     // Blocks.
-    for (const b of d.boxes) {
-      const m = boxMesh(b, this.a.blockRock);
-      if (b.kind === 'end') m.castShadow = false; // the level's end cliffs: nothing behind them to shade
-      c.boxes.push(m);
-      yield;
-    }
+    // Blocks, merged: one mesh per chunk.
+    const bg = yield* chunkBlocksGeometry(d.boxes, g.groundY, this.level.seed * 977 + i);
+    if (bg) { c.blocks = new THREE.Mesh(bg, this.a.blockRock); c.blocks.castShadow = c.blocks.receiveShadow = true; }
     // Ground patch.
     const patch = this.pool.pop()!;
     patch.chunk = i; c.patch = patch;
     yield* patch.build(d, g);
     // Show it all at once.
     patch.mesh.visible = true;
-    for (const m of c.boxes) this.group.add(m);
+    if (c.blocks) this.group.add(c.blocks);
     for (const [k, l] of lists) this.bands.get(k)!.set(i, matrices(l));
     c.ready = true;
     for (const l of marks) { this.landmarks.set(l.id, l); this.onLandmark?.(l, true); }
@@ -329,12 +329,11 @@ export class LevelStream {
       put(`treeFar${Math.floor(rng() * nT)}`, { x, y: g.groundY(x, z), z, s: range(rng, 0.7, 1.2), ry: rng() * 6.28 });
       if (k % 5 === 4) yield;
     }
-    // Cliffs behind: big rocks in the mid distance, two or three a chunk. They cast the moon's shadow over the play
-    // plane (the low moon shines between them in shafts), which is most of the forest's darkness.
-    const nc = 2 + (rng() < 0.3 ? 1 : 0);
-    for (let k = 0; k < nc; k++) {
-      const z = range(rng, -90, -260), x = range(rng, d.x0, d.x1), s = range(rng, 18, 45);
-      put(`rock${Math.floor(rng() * nR)}`, { x, y: g.groundY(x, z) - s * 0.2, z, s, ry: rng() * 6.28 });
+    // Cliffs far behind, about one chunk in two: low enough that the moonlit sky, the ridges and the fog shafts stay
+    // open above them (the approved look is lit from behind; big near cliffs turned whole sections black).
+    if (rng() < 0.5) {
+      const z = range(rng, -160, -300), x = range(rng, d.x0, d.x1), s = range(rng, 14, 28);
+      put(`rockFar${Math.floor(rng() * nR)}`, { x, y: g.groundY(x, z) - s * 0.35, z, s, ry: rng() * 6.28 });
     }
     for (const [k, l] of lists) this.bands.get(k)!.set(-1 - i, matrices(l));
     const m = this.mid.get(i);
