@@ -274,6 +274,7 @@ export class Player {
   private seqT = -1;
   private seqKind: 'jump' | 'land' = 'jump';
   private phase = 0;
+  private prevVx = 0;
   private facing = 1;
 
   constructor(seed: number, private readonly ground: Ground) {
@@ -380,13 +381,16 @@ export class Player {
     // Facing follows travel; a wall slide faces away from the wall. The gait phase always advances with distance.
     if (Math.abs(s.vx) > 0.5) this.facing = Math.sign(s.vx);
     if (s.wallSliding) this.facing = -s.wall;
-    this.phase += Math.abs(s.vx) * dt * (2 * Math.PI * 0.6 / (2 * 0.3)); // one stride = 1 m: 2A = 0.6 m of stance travel
+    // Gait phase advances with distance travelled; stride length grows mildly with speed (see syncPose).
+    const spd = THREE.MathUtils.clamp(Math.abs(s.vx) / s.maxSpeed, 0, 1);
+    this.phase += Math.abs(s.vx) * dt * (2 * Math.PI) / (0.8 + 0.2 * spd);
     p.phase = this.phase;
+    const accel = (s.vx - this.prevVx) / dt; this.prevVx = s.vx;
     sp.air.step(s.grounded ? 0 : 1, 40, 9, dt);
     p.air = sp.air.v;
     const walkAmp = Math.abs(speed) * (1 - p.air);
 
-    sp.lean.step(Math.abs(speed) * 0.22 * (s.grounded ? 1 : 0.5) + THREE.MathUtils.clamp(-s.vy * 0.015 * this.facing, -0.1, 0.1), 120, 13, dt);
+    sp.lean.step(THREE.MathUtils.clamp(accel * this.facing * 0.02, -0.15, 0.15) + 0.03 * p.speed * (s.grounded ? 1 : 0) + THREE.MathUtils.clamp(-s.vy * 0.015 * this.facing, -0.1, 0.1), 120, 13, dt);
     sp.head.step(-sp.lean.v * 0.6, 90, 9, dt);
     p.lean = sp.lean.v; p.head = sp.head.v;
     const swing = Math.sin(this.phase);
@@ -397,7 +401,8 @@ export class Player {
     const elbowT = s.grounded ? -0.3 : 0.6;
     sp.elbowL.step(elbowT, 60, 6, dt); sp.elbowR.step(elbowT, 60, 6, dt);
     p.armL = sp.armL.v; p.armR = sp.armR.v; p.elbowL = sp.elbowL.v; p.elbowR = sp.elbowR.v;
-    sp.bob.step(s.grounded ? -Math.abs(Math.sin(this.phase * 2)) * 0.035 * walkAmp : 0, 150, 14, dt);
+    // Hip sinks at mid-stance (both feet under the hip), rises mid-swing: one dip per half cycle.
+    sp.bob.step(s.grounded ? 0.03 * walkAmp * 0.5 * (1 + Math.cos(2 * (this.phase - 2 * Math.PI * 0.7))) : 0, 150, 14, dt);
     p.bob = sp.bob.v;
 
     // Squash: a short squash at take-off (anticipation, though the launch is not delayed), a stretch while
@@ -449,7 +454,10 @@ export class Player {
     // angle, so a local x maps to world x by cos(turn); ground height is sampled there.
     const cosT = Math.cos(this.group.rotation.y);
     const groundAt = (lx: number) => this.ground.height(originX + lx * cosT) - originY;
-    const A = p.speed * 0.3 * (1 - p.air);
+    // Stride length L grows mildly with speed; stance covers 60% of the cycle and moves the foot back by 0.6 L
+    // in the body frame, so the planted foot matches the body's travel (no slide).
+    const L = 0.8 + 0.2 * p.speed;
+    const A = 0.3 * L * (1 - p.air) * THREE.MathUtils.clamp(p.speed * 4, 0, 1);
     const liftK = p.speed > 0.05 ? 1 : 0;
     const footOf = (side: number) => {
       // Stance covers 60% of the cycle and moves the foot from +A to -A relative to the hip; swing is the rest,

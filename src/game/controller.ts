@@ -13,8 +13,8 @@ export interface MoveState {
 export interface Events { jump: boolean; wallJump: boolean; land: boolean }
 
 export const TUNING = {
-  maxSpeed: 7.5,
-  accelGround: 46, decelGround: 60,
+  maxSpeed: 4.8,
+  accelGround: 17, decelGround: 40,
   accelAir: 28, decelAir: 12,
   gravity: 36, fallMul: 1.6, lowJumpMul: 2.6,
   jumpV: 13.5,          // apex ~2.5 m when held
