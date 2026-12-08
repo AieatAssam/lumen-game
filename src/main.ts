@@ -202,7 +202,7 @@ const UP_LOOK: Record<PowerUp, [THREE.BufferGeometry, THREE.Color]> = {
   magnet: [new THREE.TorusGeometry(0.26, 0.07, 8, 24), new THREE.Color(1.5, 3, 8)],
   phoenix: [new THREE.ConeGeometry(0.22, 0.55, 10), new THREE.Color(8, 2.2, 0.6)],
 };
-const upMat = (c: THREE.Color) => new THREE.MeshBasicMaterial({ color: c, toneMapped: false });
+const upMat = (c: THREE.Color) => new THREE.MeshBasicMaterial({ color: c.clone().multiplyScalar(0.3), toneMapped: false }); // dim enough that bloom keeps the hue
 const pickups = (demo || fxMode ? [] : world.level.powerUps()).map((u) => {
   const m = new THREE.Mesh(UP_LOOK[u.kind][0], upMat(UP_LOOK[u.kind][1]));
   m.position.set(u.x, world.level.height(u.x) + 1.2, 0); scene.add(m);
@@ -218,7 +218,7 @@ const takeUp = (u: typeof pickups[number]) => {
 };
 // Active looks: Swarm's three orbiting motes, Magnet's turning ring, Phoenix's ember over the shoulder.
 const swarmBits = Array.from({ length: 3 }, () => { const m = new THREE.Mesh(UP_LOOK.swarm[0], upMat(UP_LOOK.swarm[1])); m.scale.setScalar(0.5); m.visible = false; scene.add(m); return m; });
-const magnetRing = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.015, 6, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1, 2.6), transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+const magnetRing = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.03, 6, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 0.9, 3), transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
 magnetRing.visible = false; scene.add(magnetRing);
 const phoenixMote = new THREE.Mesh(UP_LOOK.phoenix[0], upMat(UP_LOOK.phoenix[1])); phoenixMote.scale.setScalar(0.4); phoenixMote.visible = false; scene.add(phoenixMote);
 game.onPhoenix = (x, y) => {
