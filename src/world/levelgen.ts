@@ -41,6 +41,9 @@ export const LIMITS = {
   wallMin: ENVELOPE.heldApex + 1.0,                                               // walls that need wall jumps
   wallMax: ENVELOPE.heldApex + 3.4,
   headroom: 2.1,                                                                  // under overhangs and in caves
+  /** The city's dash channels: wider than any jump, inside a jump plus Flare Dash with margin. */
+  dashGapMin: Math.ceil((ENVELOPE.flatReach + 0.3) / STEP) * STEP,
+  dashGapMax: Math.floor((ENVELOPE.flatReach + ENVELOPE.dashReach * 0.55) / STEP) * STEP,
 };
 
 /** Axis-aligned block on the play plane: centre (cx, cy), half extents (hx, hy). */
@@ -262,7 +265,9 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
         // A flooded street: wade in, cross a channel of deep water, wade out.
         const u0 = snap(range(rng, A + 1, A + 3)), u3 = snap(range(rng, B - 3, B - 1));
         flatten(u0 - 1, u3 + 1, 2);
-        const gap = snap(LIMITS.gapMin + (LIMITS.gapMax - LIMITS.gapMin) * Math.min(1, (0.25 + 0.6 * d) * range(rng, 0.7, 1)));
+        // Past the city's opening a channel may be one only the Flare Dash crosses.
+        const gap = index >= CITY_INTRO + 2 && rng() < 0.35 + 0.3 * d ? snap(range(rng, LIMITS.dashGapMin, LIMITS.dashGapMax))
+          : snap(LIMITS.gapMin + (LIMITS.gapMax - LIMITS.gapMin) * Math.min(1, (0.25 + 0.6 * d) * range(rng, 0.7, 1)));
         const m = snap(range(rng, u0 + 7, u3 - 7 - gap));
         wade(u0 + 1, m - 1.5);
         pit(m, gap, true);

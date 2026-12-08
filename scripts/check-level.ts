@@ -13,7 +13,7 @@
 // without dying (no pocket, no dead end). Fails print the seed and the position.
 import assert from 'node:assert/strict';
 import { CHAR_FOOT, CHAR_RADIUS, newMoveState, stepController, TUNING, type MoveState } from '../src/game/controller.ts';
-import { CRAWLER } from '../src/game/combat.ts';
+import { COMBAT, CRAWLER, dashMotion } from '../src/game/combat.ts';
 import { ENVELOPE, SIM_DT } from '../src/world/envelope.ts';
 import { baseHeight, CHUNK, generateChunk, LEVEL_CHUNKS, LEVEL_X0, LevelData, LIMITS, type ChunkData, SAMPLES, START_X, STEP, type Box } from '../src/world/levelgen.ts';
 
@@ -26,7 +26,7 @@ const STEP_UP = 0.28;            // largest rise the body walks up between sampl
 interface Surface { x0: number; x1: number; y: (x: number) => number; box: number }
 interface Policy { v0: number; move: number; hold: number }
 
-function verify(lv: LevelData): { ok: true; nodes: number; flights: number } | { ok: false; why: string } {
+function verify(lv: LevelData, dash = lv.biome === 'city'): { ok: true; nodes: number; flights: number } | { ok: false; why: string } {
   const seed = lv.seed;
   const N = LEVEL_CHUNKS * SAMPLES + 1;
   const H = new Float64Array(N), KILL = new Float64Array(N);
@@ -123,12 +123,14 @@ function verify(lv: LevelData): { ok: true; nodes: number; flights: number } | {
   let flights = 0;
   // One flight of the controller from (x, y) with state s. Calls add() with each wall it touches (the player may
   // jump off any of them) and with the surface it lands on; ends on landing, death or giving up.
-  function fly(x: number, y: number, s: MoveState, pol: (t: number) => { move: number; press: boolean; held: boolean }, wall0: -1 | 0 | 1, add: (n: number) => void): void {
+  function fly(x: number, y: number, s: MoveState, pol: (t: number) => { move: number; press: boolean; held: boolean }, wall0: -1 | 0 | 1, add: (n: number) => void, dashAt = -1, dashDir = 0): void {
     flights++;
     let wall: -1 | 0 | 1 = wall0, lastWall = -1;
+    const dashTicks = Math.round(COMBAT.dashTime / SIM_DT);
     for (let t = 0; t < 240; t++) {
       const p = pol(t);
       stepController(s, { move: p.move, jumpPressed: p.press, jumpHeld: p.held }, { grounded: false, wall }, SIM_DT, TUNING);
+      if (dashAt >= 0 && t >= dashAt && t < dashAt + dashTicks) dashMotion(s, dashDir, (t - dashAt) * SIM_DT, SIM_DT, TUNING.maxSpeed); // Flare Dash (the city): one air dash
       wall = 0;
       // Horizontal: blocks stop the body and give a wall contact; a terrain face only stops it.
       let nx = x + s.vx * SIM_DT;
@@ -140,6 +142,7 @@ function verify(lv: LevelData): { ok: true; nodes: number; flights: number } | {
         x = nx; s.vx = 0;
         const [sup, sb] = support(x, y);
         if (y - FOOT <= sup + 0.06) { add(land(x, sup, sb)); return; } // standing against the face, not on it
+        if (y - FOOT < killAt(x)) return; // already under (deep water): no wall to climb
         if (hb !== lastWall) { add(wallNode(hb, side, y)); lastWall = hb; }
         if (p.move * side > 0) wall = side as -1 | 1; // held into the face: the controller slides on it
       }
@@ -181,6 +184,10 @@ function verify(lv: LevelData): { ok: true; nodes: number; flights: number } | {
               const s = newMoveState(); s.vx = p.v0;
               s.vy = TUNING.jumpV; s.jumping = true; // the jump tick itself (stepController's ground jump)
               fly(x, y, s, (t) => ({ move: p.move, press: false, held: t + 1 < p.hold }), 0, add);
+              if (dash && p.hold > 5 && p.move !== 0) for (const at of [4, 14, 26]) {
+                const s2 = newMoveState(); s2.vx = p.v0; s2.vy = TUNING.jumpV; s2.jumping = true;
+                fly(x, y, s2, (t) => ({ move: p.move, press: false, held: t + 1 < p.hold }), 0, add, at, d);
+              }
             }
           }
         }
@@ -197,6 +204,7 @@ function verify(lv: LevelData): { ok: true; nodes: number; flights: number } | {
       const ny = y - 0.25;
       const [sup, sb] = support(x, y);
       if (ny - FOOT <= sup) add(land(x, sup, sb));
+      else if (ny - FOOT < killAt(x)) { /* slid under the water */ }
       else if (ny - FOOT < bx.cy + bx.hy - 0.05 && ny + FOOT > bx.cy - bx.hy + 0.05) add(wallNode(b, side, ny));
       else { const s = newMoveState(); s.vy = -TUNING.wallSlideMax; fly(x, ny, s, () => ({ move: 0, press: false, held: false }), 0, add); }
       // Wall jumps: away, neutral, or steering back; held throughout or short.
@@ -227,7 +235,7 @@ function verify(lv: LevelData): { ok: true; nodes: number; flights: number } | {
   }
   while (bq.length) { const n = bq.pop()!; for (const m of rev.get(n) ?? []) if (!back.has(m)) { back.add(m); bq.push(m); } }
   for (const n of reached) if (!back.has(n)) {
-    const where = n < surfaces.length ? `surface x ${surfaces[n].x0.toFixed(2)}..${surfaces[n].x1.toFixed(2)} y ${surfaces[n].y(surfaces[n].x0).toFixed(2)}` : `wall of box ${wallInfo[n - surfaces.length].b} at y ${wallInfo[n - surfaces.length].y}`;
+    const where = n < surfaces.length ? `surface x ${surfaces[n].x0.toFixed(2)}..${surfaces[n].x1.toFixed(2)} y ${surfaces[n].y(surfaces[n].x0).toFixed(2)}` : `wall of box ${JSON.stringify(boxes[wallInfo[n - surfaces.length].b])} side ${wallInfo[n - surfaces.length].side} kill ${killAt(boxes[wallInfo[n - surfaces.length].b].cx).toFixed(2)} at y ${wallInfo[n - surfaces.length].y}`;
     const x = n < surfaces.length ? surfaces[n].x0 : boxes[wallInfo[n - surfaces.length].b].cx;
     if (process.env.DEBUG) { const dump = (m: number, dep: number): void => { if (dep > 12) return; console.log(" ".repeat(dep), m, m < surfaces.length ? surfaces[m] : wallInfo[m - surfaces.length], edges[m]); for (const e of edges[m] ?? []) if (e > m - 1 || dep < 2) dump(e, dep + 1); }; dump(n, 0); }
     return { ok: false, why: `trapped: ${where} (chunk ${LevelData.indexAt(x)}, ${lv.chunk(LevelData.indexAt(x)).section}) cannot reach the arena` };
@@ -258,6 +266,7 @@ for (const seed of [1, 2, 77, 123456, 0x7fffffff]) {
 assert.ok(LIMITS.gapMax < ENVELOPE.flatReach - 2 * BW, 'gaps beyond jump reach');
 assert.ok(LIMITS.stepMax < ENVELOPE.heldApex, 'steps beyond jump height');
 assert.ok(ENVELOPE.chimneyGain(LIMITS.chimneyMin) > 1 && ENVELOPE.chimneyGain(LIMITS.chimneyMax) > 1, 'shaft widths outside the wall-jump envelope');
+assert.ok(LIMITS.dashGapMin > ENVELOPE.flatReach && LIMITS.dashGapMax < ENVELOPE.flatReach + ENVELOPE.dashReach - 2 * BW, 'city dash channels outside the jump-plus-dash envelope');
 assert.ok(!ENVELOPE.singleWallClimb, 'envelope changed: a single wall can now be climbed (generator assumes shafts)');
 
 // 3. The verifier catches what it must: a level with one chunk replaced by an impossible obstacle fails.
@@ -315,3 +324,17 @@ console.log(`  envelope: held apex ${ENVELOPE.heldApex.toFixed(2)} m, tap ${ENVE
 console.log(`  limits: gap ≤ ${LIMITS.gapMax} m, step ≤ ${LIMITS.stepMax.toFixed(2)} m, shaft ${LIMITS.chimneyMin.toFixed(2)}-${LIMITS.chimneyMax.toFixed(2)} m wide, walls ${LIMITS.wallMin.toFixed(2)}-${LIMITS.wallMax.toFixed(2)} m`);
 console.log(`  estimated traversal ${minutes.toFixed(1)} min; sections ${JSON.stringify(sections)}`);
 assert.ok(minutes > 8 && minutes < 12, `estimated traversal ${minutes.toFixed(1)} min is outside 8-12`);
+
+// 5. The drowned city: completable over the same seeds with Flare Dash (one air dash a flight); count where it is required.
+{
+  const t1 = performance.now();
+  let needDash = 0, cn = 0;
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const lv = new LevelData(seed, 'city');
+    const r = verify(lv);
+    if (!r.ok) { console.error(`check-level: city seed ${seed}: ${r.why}`); process.exit(1); }
+    cn += r.nodes;
+    if (seed <= 40 && !verify(new LevelData(seed, 'city'), false).ok) needDash++;
+  }
+  console.log(`check-level: city ${SEEDS} seeds completable with Flare Dash (${cn} nodes, ${((performance.now() - t1) / 1000).toFixed(1)} s); dash required on ${needDash} of the first ${Math.min(40, SEEDS)}`);
+}
