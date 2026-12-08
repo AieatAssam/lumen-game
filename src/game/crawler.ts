@@ -359,17 +359,20 @@ export class Crawlers {
     return n;
   }
 
+  /** Only the streamed ones are posed, packed at the front of the instance buffer; the draw and the upload cover
+   * just those (offscreen ones cost nothing however long the level or dense New Game Plus makes the list). */
   render(alpha: number): void {
-    this.list.forEach((c, i) => {
+    let n = 0;
+    for (const c of this.list) {
       const on = this.on(c);
       if (c.active) c.mesh.visible = on;
-      if (on) c.render(alpha, this.legs, i * SEGS);
-      else for (let k = 0; k < SEGS; k++) this.legs.setMatrixAt(i * SEGS + k, ZERO);
-    });
-    this.legs.instanceMatrix.needsUpdate = true;
+      if (on) c.render(alpha, this.legs, n++ * SEGS);
+    }
+    this.legs.count = n * SEGS;
+    const m = this.legs.instanceMatrix;
+    m.clearUpdateRanges(); m.addUpdateRange(0, n * SEGS * 16); m.needsUpdate = true;
   }
 
   /** Benchmark: show or hide every crawler. */
   setVisible(v: boolean): void { for (const c of this.list) c.mesh.visible = v && this.on(c); this.legs.visible = v && this.list.length > 0; }
 }
-const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);

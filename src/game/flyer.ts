@@ -180,14 +180,17 @@ export class Flyers {
     return n;
   }
 
+  /** Only the streamed ones are posed, packed at the front of the instance buffer; the draw and the upload cover
+   * just those (offscreen ones cost nothing however long the level or dense New Game Plus makes the list). */
   render(alpha: number): void {
-    this.list.forEach((f, i) => {
+    let n = 0;
+    for (const f of this.list) {
       const on = this.on(f);
       if (f.active) f.mesh.visible = on;
-      if (on) f.render(alpha, this.limbs, i * SEGS);
-      else for (let k = 0; k < SEGS; k++) this.limbs.setMatrixAt(i * SEGS + k, ZERO);
-    });
-    this.limbs.instanceMatrix.needsUpdate = true;
+      if (on) f.render(alpha, this.limbs, n++ * SEGS);
+    }
+    this.limbs.count = n * SEGS;
+    const m = this.limbs.instanceMatrix;
+    m.clearUpdateRanges(); m.addUpdateRange(0, n * SEGS * 16); m.needsUpdate = true;
   }
 }
-const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
