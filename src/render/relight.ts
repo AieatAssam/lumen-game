@@ -14,6 +14,7 @@ export function firePoint(l: Landmark, out: THREE.Vector3): THREE.Vector3 {
   if (l.kind === 'emberTree') return out.set(l.x, l.y + 2.4, l.z);
   if (l.kind === 'crystal') return out.set(l.x, l.y + 1.3, l.z);
   if (l.kind === 'beacon') return out.set(l.x, l.y + 2.05, l.z);
+  if (l.kind === 'hearth') return out.set(l.x, l.y + 2.3, l.z);
   if (l.kind === 'streetLamp') return out.set(l.x + 1.15 * Math.cos(l.ry), l.y + 4.82, l.z - 1.15 * Math.sin(l.ry));
   const ry = l.ry;
   return out.set(l.x + 0.48 * Math.cos(ry), l.y + 2.5, l.z - 0.48 * Math.sin(ry));
@@ -70,6 +71,7 @@ export class RelightFx {
         const big = e.l.kind === 'emberTree' ? 1.6 : 1;
         for (const em of [this.flames[i], this.cores[i]]) { em.p.x = p.x; em.p.y = p.y - 0.05; em.p.z = p.z; em.active = true; }
         this.flames[i].rate = 55 * big * (0.4 + 0.6 * grow);
+        this.flames[i].p.temperature = e.l.kind === 'hearth' ? 4200 : 2400; this.cores[i].p.temperature = e.l.kind === 'hearth' ? 6000 : 3000; // hearths burn white-gold
         this.cores[i].rate = 50 * (0.4 + 0.6 * grow);
       }
     }

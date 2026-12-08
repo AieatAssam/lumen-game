@@ -28,6 +28,7 @@ export function makeGround(level: LevelData): Ground {
   if (level.biome === 'city') return makeCityGround(level);
   if (level.biome === 'caverns') return makeCavernGround(level);
   if (level.biome === 'peaks') return makePeaksGround(level);
+  if (level.biome === 'core') return makeCoreGround(level);
   const groundY = (x: number, z: number) => {
     const back = Math.max(0, -z - 1.5); // 0 on the play strip
     const front = Math.max(0, z - 2.5);
@@ -114,6 +115,34 @@ function makePeaksGround(level: LevelData): Ground {
     if (far > 0) { const r = 1 - Math.abs(fbm2(n2, x * 0.004 + 50, z * 0.006, 4)); y += far * (r * r * 80 + 5); }
     y -= front * front * 0.45 + front * 1.2;
     return y;
+  };
+  return { height, groundY, killY: (x) => level.killY(x), boxes: [], level };
+}
+
+/** Height of the core's molten sea (world y). */
+export const LAVA_Y = -7;
+/** The molten river in front of the strip: its surface, this far below the strip's lowest ground nearby. */
+export const RIVER_DROP = 1.1;
+export function riverY(level: LevelData, x: number): number { let m = Infinity; for (let d = -5; d <= 5; d += 1) m = Math.min(m, level.height(x + d)); return Math.max(LAVA_Y, m - RIVER_DROP); }
+
+/** The core: the strip is a basalt causeway. Behind it a broken shelf, then the rock drops under the molten sea; far
+ * out, black shores rise in terraces toward the walls of the machine. In front the rock falls into the same sea under
+ * the lens, so molten light comes up from below the frame. */
+function makeCoreGround(level: LevelData): Ground {
+  const base = baseHeight(level.seed, 'core');
+  const n2 = valueNoise2D(level.seed ^ 0x7a11);
+  const height = (x: number) => level.height(x);
+  const groundY = (x: number, z: number) => {
+    const back = Math.max(0, -z - 1.5), front = Math.max(0, z - 2.4);
+    const near = back < 6 ? height(x) : 0;
+    let y = back < 6 ? near + (base(x) - near) * THREE.MathUtils.smoothstep(back, 0, 6) : base(x);
+    y += fbm2(n2, x * 0.25, z * 0.25, 3) * (0.15 + Math.min(back, 8) * 0.08) * Math.min(1, back / 2 + 0.1);
+    const lip = 7 + 4 * fbm2(n2, x * 0.04, 2.2, 3);
+    y += (LAVA_Y - 3 - y) * THREE.MathUtils.smoothstep(back, lip, lip + 7); // the shelf breaks off into the sea
+    const shore = THREE.MathUtils.smoothstep(back, 1100, 1480);
+    if (shore > 0) { const r = fbm2(n2, x * 0.006 + 20, z * 0.006, 4); y += shore * (Math.round(r * 5) / 5 * 40 + 18 + r * 12); } // terraced black shores
+    if (front > 0) { const r = riverY(level, x) - 0.8; y += (r - y) * THREE.MathUtils.smoothstep(front, 0, 0.9); y += THREE.MathUtils.smoothstep(front, 13, 20) * 1.6; } // a molten river under the lens, its far bank out of focus
+    return Math.max(y, LAVA_Y - 4);
   };
   return { height, groundY, killY: (x) => level.killY(x), boxes: [], level };
 }

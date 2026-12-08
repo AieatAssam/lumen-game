@@ -137,6 +137,26 @@ function peaksLUT(saturation: number, size = 32): LookupTexture {
   return new LookupTexture(data, size);
 }
 
+// Core grade: true black shadows (no lift: the void), neutral cold-grey mids, highlights pushed to white-gold; colour
+// kept only in the hot light (molten orange, the figure), a strong S-curve.
+function coreLUT(saturation: number, size = 32): LookupTexture {
+  const data = new Float32Array(size * size * size * 4);
+  let i = 0;
+  for (let b = 0; b < size; b++) for (let g = 0; g < size; g++) for (let r = 0; r < size; r++) {
+    let c = [r / (size - 1), g / (size - 1), b / (size - 1)];
+    const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    const warm = Math.max(0, c[0] - c[2]) / Math.max(1e-3, Math.max(c[0], c[1], c[2]));
+    c = c.map((v) => l + (v - l) * saturation * (0.45 + 0.75 * warm));
+    const sh = Math.max(0, 1 - l * 3), hi = Math.min(1, Math.max(0, (l - 0.3) / 0.7));
+    const shadowTint = [0.0, 0.0, 0.004], highTint = [0.05, 0.025, -0.045];
+    c = c.map((v, k) => v + shadowTint[k] * sh + highTint[k] * hi);
+    c = c.map((v) => { const x = Math.min(1, Math.max(0, v)); return x + 0.32 * x * (1 - x) * (2 * x - 1); });
+    c = c.map((v) => Math.max(0, v * 1.01 - 0.004));
+    data[i++] = c[0]; data[i++] = c[1]; data[i++] = c[2]; data[i++] = 1;
+  }
+  return new LookupTexture(data, size);
+}
+
 const RIPPLES = 4;
 const RIPPLE_LIFE = 0.45;
 
@@ -150,8 +170,21 @@ class RippleEffect extends Effect {
       uniform vec4 uRings[${RIPPLES}];
       uniform float uAspect;
       uniform vec4 uLens; // Gravity Well: xy centre (uv), z radius (uv height), w strength
+      uniform vec4 uGrav[3]; // the core's gravity anomalies, as uLens
+      uniform vec2 uHaze; // the core's heat haze: x strength, y time
+      vec2 lensOff(vec2 uv, vec4 L) {
+        vec2 d = (uv - L.xy) * vec2(uAspect, 1.0);
+        float dist = length(d) + 1e-5, R = L.z;
+        return -d / dist * L.w * R * R / max(dist, R * 0.45) * exp(-dist * dist / (9.0 * R * R));
+      }
       void mainUv(inout vec2 uv) {
         vec2 off = vec2(0.0);
+        if (uHaze.x > 1e-4) { // heat haze: rising, wavering shimmer, strongest low in the frame where the molten light is
+          float w = uHaze.x * (0.35 + 0.65 * smoothstep(0.75, 0.0, uv.y));
+          vec2 q = vec2(uv.x * uAspect * 38.0, uv.y * 26.0 - uHaze.y * 2.2);
+          off += w * vec2(sin(q.y * 1.3 + sin(q.x * 0.7 + uHaze.y * 1.1) * 2.0), cos(q.x * 0.9 + q.y * 0.6 + uHaze.y * 1.7)) * 0.0018;
+        }
+        for (int i = 0; i < 3; i++) if (uGrav[i].w > 1e-4) off += lensOff(uv, uGrav[i]);
         if (uLens.w > 1e-4) { // gravitational lensing: the image bends in toward the well, an Einstein ring at the rim
           vec2 d = (uv - uLens.xy) * vec2(uAspect, 1.0);
           float dist = length(d) + 1e-5, R = uLens.z;
@@ -176,7 +209,7 @@ class RippleEffect extends Effect {
       }
       void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) { outputColor = inputColor; }`, {
       blendFunction: BlendFunction.SET,
-      uniforms: new Map<string, THREE.Uniform>([['uRings', new THREE.Uniform(rings)], ['uAspect', new THREE.Uniform(16 / 9)], ['uLens', new THREE.Uniform(new THREE.Vector4())]]),
+      uniforms: new Map<string, THREE.Uniform>([['uRings', new THREE.Uniform(rings)], ['uAspect', new THREE.Uniform(16 / 9)], ['uLens', new THREE.Uniform(new THREE.Vector4())], ['uGrav', new THREE.Uniform([new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()])], ['uHaze', new THREE.Uniform(new THREE.Vector2())]]),
     });
     this.rings = rings;
   }
@@ -243,9 +276,12 @@ export class Impacts {
   }
   /** Gravity Well lensing at screen uv (y up), radius in screen heights; strength 0 turns it off. */
   lens(u: number, v: number, r: number, strength: number): void { (this.ripple.uniforms.get('uLens')!.value as THREE.Vector4).set(u, v, r, strength); }
-  /** Ages rings and enables the pass only while one is alive (or a well bends the light). */
+  /** The core's standing distortions: heat haze (strength, time) and up to three gravity anomalies (as lens()). */
+  haze(strength: number, t: number): void { (this.ripple.uniforms.get('uHaze')!.value as THREE.Vector2).set(strength, t); }
+  grav(i: number, u: number, v: number, r: number, strength: number): void { (this.ripple.uniforms.get('uGrav')!.value as THREE.Vector4[])[i].set(u, v, r, strength); }
+  /** Ages rings and enables the pass only while one is alive (or a well bends the light, or the core's haze is on). */
   update(dt: number, aspect: number, forceOn = false): void {
-    let alive = (this.ripple.uniforms.get('uLens')!.value as THREE.Vector4).w > 1e-4;
+    let alive = (this.ripple.uniforms.get('uLens')!.value as THREE.Vector4).w > 1e-4 || (this.ripple.uniforms.get('uHaze')!.value as THREE.Vector2).x > 1e-4;
     for (const r of this.ripple.rings) { r.z = Math.min(RIPPLE_LIFE, r.z + dt); alive ||= r.z < RIPPLE_LIFE; }
     this.ripple.uniforms.get('uAspect')!.value = aspect;
     this.pass.enabled = alive || forceOn;
@@ -272,7 +308,7 @@ export function createPost(
   volumetric: VolumetricPass, particles: Pass, focusDistance: number, exposure: number, lensDirt: number, saturation: number,
   biome: 'forest' | 'city' | 'caverns' | 'peaks' | 'core' = 'forest', afterRender?: Pass,
 ): PostChain {
-  const gradeLUT = biome === 'city' ? cityLUT : biome === 'caverns' ? cavernsLUT : biome === 'peaks' ? peaksLUT : ashForestLUT;
+  const gradeLUT = biome === 'city' ? cityLUT : biome === 'caverns' ? cavernsLUT : biome === 'peaks' ? peaksLUT : biome === 'core' ? coreLUT : ashForestLUT;
   const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: Number(new URLSearchParams(location.search).get('msaa') ?? 2) });
   composer.addPass(new RenderPass(scene, camera));
   if (afterRender) composer.addPass(afterRender); // the city's water, drawn over this frame's opaque copy

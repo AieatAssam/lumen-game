@@ -3,6 +3,7 @@ import { ashForestFx, buildAshForest, CAMERA_DISTANCE, followMoon, streamLevel, 
 import { buildCity, cityFx, setCityRenderer, type City } from './world/city';
 import { buildCaverns, cavernFx, type Caverns } from './world/caverns';
 import { buildPeaks, peaksFx, type Peaks } from './world/peaks';
+import { buildCore, coreFx, type Core } from './world/core';
 import { textBiome } from './ui/fireText';
 import { WaterPass } from './render/water';
 import { LevelData, START_X, LEVEL_CHUNKS, type Biome } from './world/levelgen';
@@ -93,16 +94,17 @@ renderer.info.autoReset = false;
 document.body.appendChild(renderer.domElement);
 
 if (biome === 'city') setCityRenderer(renderer);
-const world: World = biome === 'city' ? buildCity(seed) : biome === 'caverns' ? buildCaverns(seed, renderer) : biome === 'peaks' ? buildPeaks(seed) : buildAshForest(seed, biome);
+const world: World = biome === 'city' ? buildCity(seed) : biome === 'caverns' ? buildCaverns(seed, renderer) : biome === 'peaks' ? buildPeaks(seed) : biome === 'core' ? buildCore(seed) : buildAshForest(seed, biome);
 if (biome === 'peaks') textBiome.style = 'lightning';
+if (biome === 'core') textBiome.style = 'radiance';
 world.player.setLuminance(luminance);
 worldUniforms.uGlow.value = 0.6 + 1.2 * luminance; // embers and cracks flare as the world relights
 const { camera, scene } = world;
 
-const FOG = biome === 'city' ? { ground: 0.011, haze: 0.0013 } : biome === 'caverns' ? { ground: 0.012, haze: 0.0016 } : biome === 'peaks' ? { ground: 0.005, haze: 0.0005 } : { ground: 0.008, haze: 0.0009 };
+const FOG = biome === 'city' ? { ground: 0.011, haze: 0.0013 } : biome === 'caverns' ? { ground: 0.012, haze: 0.0016 } : biome === 'peaks' ? { ground: 0.005, haze: 0.0005 } : biome === 'core' ? { ground: 0.005, haze: 0.00018 } : { ground: 0.008, haze: 0.0009 };
 const fogAmbient = biome === 'peaks' ? new THREE.Color(0.0014, 0.0017, 0.0024) : null, fogAmbient0 = fogAmbient?.clone();
 const volumetric = new VolumetricPass(camera, world.moon, world.player.light, world.player.leak, {
-  ...FOG, ambient: fogAmbient ?? biome === 'city' ? new THREE.Color(0.0011, 0.0019, 0.002) : biome === 'caverns' ? new THREE.Color(0.0012, 0.0008, 0.0024) : biome === 'peaks' ? new THREE.Color(0.0014, 0.0017, 0.0024) : new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 140, moonScatter: biome === 'city' ? 1.6 : biome === 'caverns' ? 3 : biome === 'peaks' ? 0.7 : 4,
+  ...FOG, ambient: fogAmbient ?? biome === 'city' ? new THREE.Color(0.0011, 0.0019, 0.002) : biome === 'caverns' ? new THREE.Color(0.0012, 0.0008, 0.0024) : biome === 'peaks' ? new THREE.Color(0.0014, 0.0017, 0.0024) : biome === 'core' ? new THREE.Color(0.0012, 0.0005, 0.0002) : new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 140, moonScatter: biome === 'city' ? 1.6 : biome === 'caverns' ? 3 : biome === 'peaks' ? 0.7 : biome === 'core' ? 1.2 : 4,
 }, worldUniforms.uSeedOffset.value, worldUniforms.uTime);
 // SSAOEffect fills its noise texture with Math.random; seed it so the same seed gives the same frame.
 const mathRandom = Math.random;
@@ -361,7 +363,7 @@ addEventListener('keydown', (e) => {
 });
 
 // Particles: the forest's embers, smoke, ash and dust; the player's trail of motes; scripted debug effects.
-const forestFx = biome === 'city' ? cityFx(fx, world as City, stream, progression.relit) : biome === 'caverns' ? cavernFx(fx, world as Caverns, stream, progression.relit) : biome === 'peaks' ? peaksFx(fx, world as Peaks, stream, () => game.worldTime) : ashForestFx(fx, world as AshForest, stream);
+const forestFx = biome === 'city' ? cityFx(fx, world as City, stream, progression.relit) : biome === 'caverns' ? cavernFx(fx, world as Caverns, stream, progression.relit) : biome === 'peaks' ? peaksFx(fx, world as Peaks, stream, () => game.worldTime) : biome === 'core' ? coreFx(fx, world as Core, stream, () => worldT) : ashForestFx(fx, world as AshForest, stream);
 const trailTemp = 1500 + 2900 * Math.pow(luminance, 0.9) + 600;
 const trail = fx.emitter('mote', spawnParams({ bx: 0.22, by: 0.45, bz: 0.15, vy: 0.2, velSpread: 0.35, temperature: trailTemp, brightness: 4 + 26 * luminance, life: 1.6 + 1.6 * luminance, size: 0.007 }), 3 + 70 * luminance);
 const fxP = spawnParams();
@@ -450,6 +452,7 @@ function applyLuminance(l: number): void {
   trail.p.life = 1.6 + 1.6 * l;
   music.setLuminance(l);
   menu.setLuminance(l);
+  if (biome === 'core') (world as Core).star.uniforms.uLum.value = l;
 }
 let worldT = 0;
 function frame(): void {
@@ -539,6 +542,17 @@ function frame(): void {
   [flyers.lo, flyers.hi] = [crawlers.lo, crawlers.hi];
   if (biome === 'peaks') { const lt = (world as Peaks).lightning; if (q.get('strike')) lt.forceAt = Number(q.get('strike')); lt.onStrike ??= (dist, bolt) => music.thunder(dist, bolt, game.worldScale); lt.update(worldT); music.setGust(game.gust.k); fogAmbient!.copy(fogAmbient0!).addScalar(lt.flash * 0.006); }
   forestFx.update(camera.position.x, camera.position.y);
+  if (biome === 'core') { // heat haze over everything; the light bends round the nearest anomalies
+    post.impacts.haze(0.7, worldT);
+    const near = (forestFx as ReturnType<typeof coreFx>).nearest;
+    for (let k = 0; k < 3; k++) {
+      const a = near[k];
+      if (!a) { post.impacts.grav(k, 0, 0, 0, 0); continue; }
+      const c = tmpV.set(a.x, a.y, a.z).project(camera), u = c.x * 0.5 + 0.5, v = c.y * 0.5 + 0.5;
+      const up = tmpV.set(a.x, a.y + 1, a.z).project(camera).y * 0.5 + 0.5 - v;
+      post.impacts.grav(k, u, v, up * a.r * 0.35, Math.abs(c.x) < 1.6 ? 0.5 : 0);
+    }
+  }
   // After the kill: the shrine rises where it fell, then the level's closing line, held a while and let go.
   if (bossDeadT >= 0 && running) {
     if (bossDeadT === 0) shrinePlace(boss.s.x);

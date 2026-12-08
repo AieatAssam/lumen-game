@@ -24,13 +24,15 @@ export const worldUniforms = {
   /** Crystal caverns: the player's light focused through the crystals. xyz the light, w strength (0: off). */
   uCaustic: { value: new THREE.Vector4() },
   uCausticColor: { value: new THREE.Color(1, 1, 1) },
+  /** The core: height of the molten sea (basalt glows hotter toward it). */
+  uLavaY: { value: -9 },
 };
 
 /** Set before building a biome's materials: every procedural surface (not creatures or crystals) then receives the
  * player's caustics. Only the caverns turn it on, so the other biomes' shaders are unchanged. */
 export const materialFlags = { caustics: false };
 
-export type SurfaceKind = 'bark' | 'ash' | 'rock' | 'char' | 'asphalt' | 'facade' | 'metal' | 'lampGlass' | 'cave' | 'crystal' | 'slate' | 'wood';
+export type SurfaceKind = 'bark' | 'ash' | 'rock' | 'char' | 'asphalt' | 'facade' | 'metal' | 'lampGlass' | 'cave' | 'crystal' | 'slate' | 'wood' | 'basalt';
 
 // Each surface writes height (for bump), albedo, roughness multiplier and emission from world position P and normal N.
 const SURFACES: Record<SurfaceKind, string> = {
@@ -247,6 +249,40 @@ const SURFACES: Record<SurfaceKind, string> = {
     lH += snow * (drift * 0.3 - 0.2);
     lEmit = vec3(0.7, 0.8, 1.0) * sparkle * 0.04;
   `,
+  // The core's basalt and obsidian: black cooled rock in columns and flows, glassy obsidian patches (mirror-smooth,
+  // so the molten light below shows in them), a crust cracked over still-hot rock: the cracks glow orange low down and
+  // toward white-gold where they are hottest, more the nearer the molten sea (uLavaY) and with the world's glow.
+  basalt: /* glsl */ `
+    float n = fbm(P * 0.45, 4);
+    float d = snoise(P * 2.7);
+    float side = 1.0 - abs(N.y);
+    // Columnar jointing on steep faces: vertical bands.
+    float cols = abs(sin(P.x * 2.3 + n * 2.0) * sin(P.z * 2.3 + 1.3 + n * 2.0));
+    lH = n * 0.6 + d * 0.12 + (1.0 - smoothstep(0.0, 0.12, cols)) * 0.25 * side;
+    vec3 rockC = mix(vec3(0.008, 0.0075, 0.0075), vec3(0.03, 0.027, 0.025), smoothstep(-0.5, 0.7, n + 0.25 * d));
+    float glass = smoothstep(0.25, 0.55, fbm(P * 0.3 + 21.0, 3)); // obsidian
+    lAlbedo = mix(rockC, vec3(0.006, 0.0055, 0.006), glass);
+    lRough = mix(0.82, 0.06, glass);
+    // Cracks: the edges of a Voronoi tiling (cooling joints), warped a little, plus fine hairline splits.
+    vec3 vp = P * vec3(0.8, 1.1, 0.8) + 0.35 * vec3(snoise(P * 0.7), snoise(P * 0.7 + 5.0), snoise(P * 0.7 + 9.0));
+    vec3 vi = floor(vp), vf = fract(vp); float v1 = 8.0, v2 = 8.0;
+    for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) for (int c = -1; c <= 1; c++) {
+      vec3 g = vec3(float(a), float(b), float(c));
+      vec3 o = fract(sin(vec3(dot(vi + g, vec3(127.1, 311.7, 74.7)), dot(vi + g, vec3(269.5, 183.3, 246.1)), dot(vi + g, vec3(113.5, 271.9, 124.6)))) * 43758.5453);
+      vec3 r = g + o - vf; float dd = dot(r, r);
+      if (dd < v1) { v2 = v1; v1 = dd; } else if (dd < v2) v2 = dd;
+    }
+    float edge = sqrt(v2) - sqrt(v1);
+    float crack = (1.0 - smoothstep(0.0, 0.07, edge)) * smoothstep(-0.4, 0.2, snoise(P * 0.35 + 2.0));
+    crack = max(crack, pow(max(0.0, 1.0 - abs(snoise(P * 3.1 + 11.0))), 40.0) * 0.4) * (1.0 - glass * 0.7);
+    float heat = exp(-max(0.0, P.y - uSeedOffset.y - uLavaY) * 0.22) + 0.1;
+    float pulse = 0.75 + 0.25 * sin(uTime * 0.9 + n * 6.0);
+    float t = clamp(heat * pulse * (0.7 + 0.6 * fbm(P * 0.2 + 3.0, 2)), 0.0, 1.4);
+    vec3 hot = mix(vec3(1.0, 0.18, 0.02), vec3(1.0, 0.72, 0.32), smoothstep(0.6, 1.2, t));
+    lH -= crack * 0.5;
+    lAlbedo *= 1.0 - 0.7 * crack;
+    lEmit = hot * crack * t * t * (0.6 + 0.8 * uGlow) * 1.4;
+  `,
   // Weathered timber and rope: grey, split along the grain, frost in the cracks.
   wood: /* glsl */ `
     vec3 an = abs(N);
@@ -281,6 +317,7 @@ uniform vec4 uRelit[${RELIT_SLOTS}];
 uniform vec3 uRelitColor;
 uniform vec4 uCaustic;
 uniform vec3 uCausticColor;
+uniform float uLavaY;
 varying vec3 vLWorld;
 varying vec3 vLNormal;
 // Triplanar FBM: three axis-aligned slices of the 3D noise blended by the normal.

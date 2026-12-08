@@ -52,7 +52,7 @@ export const LIMITS = {
 export type BoxKind = 'wall' | 'step' | 'overhang' | 'ceiling' | 'end' | 'bridge';
 export interface Box { cx: number; cy: number; hx: number; hy: number; kind: BoxKind }
 /** Objects the player relights. `id` is stable and derived from seed, kind and position; ry: the prop's turn. */
-export type LandmarkKind = 'brazier' | 'lamp' | 'emberTree' | 'streetLamp' | 'crystal' | 'beacon';
+export type LandmarkKind = 'brazier' | 'lamp' | 'emberTree' | 'streetLamp' | 'crystal' | 'beacon' | 'hearth';
 export interface Landmark { id: string; kind: LandmarkKind; x: number; y: number; z: number; ry: number }
 /** water: surface height of flooded pits (city); shallow: a wading pool whose floor is walkable, not a hazard. */
 export interface Pit { x0: number; x1: number; floor: number; ember: boolean; water?: number; shallow?: boolean }
@@ -107,6 +107,7 @@ export function baseHeight(seed: number, biome: Biome = 'forest'): (x: number) =
   if (biome === 'city') return (x: number) => fbm2(n, x * 0.022, 0.5, 3) * 1.6; // streets: long, gentle grades
   if (biome === 'caverns') return (x: number) => fbm2(n, x * 0.03, 2.5, 4) * 1.8 + fbm2(n, x * 0.4, 9.5, 2) * 0.2; // cave floor
   if (biome === 'peaks') return (x: number) => fbm2(n, x * 0.035, 4.5, 4) * 2.6 + fbm2(n, x * 0.5, 11.5, 2) * 0.22; // a ridge crest, rough underfoot
+  if (biome === 'core') return (x: number) => fbm2(n, x * 0.03, 6.5, 4) * 1.8 + fbm2(n, x * 0.6, 13.5, 2) * 0.15; // a basalt causeway
   return (x: number) => fbm2(n, x * 0.045, 0.5, 4) * 3.2 + fbm2(n, x * 0.4, 9.5, 2) * 0.25;
 }
 
@@ -129,7 +130,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
   const maxIn = (u0: number, u1: number) => { let m = -Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.max(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
   const minIn = (u0: number, u1: number) => { let m = Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.min(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
   const feature = (u0: number, u1: number) => c.features.push([x0 + u0, x0 + u1]);
-  const landmark = (kind: LandmarkKind, u: number, z: number) => (kind = biome === 'caverns' ? 'crystal' : biome === 'peaks' ? 'beacon' : kind, c.landmarks.push({ id: `${seed}:${biome === 'forest' ? '' : biome + ':'}${kind}:${Math.round((x0 + u) * 100)}`, kind, x: x0 + u, y: at(u), z, ry: mulberry32(index * 31 + x0 + u)() * 6.28 }));
+  const landmark = (kind: LandmarkKind, u: number, z: number) => (kind = biome === 'caverns' ? 'crystal' : biome === 'peaks' ? 'beacon' : biome === 'core' ? 'hearth' : kind, c.landmarks.push({ id: `${seed}:${biome === 'forest' ? '' : biome + ':'}${kind}:${Math.round((x0 + u) * 100)}`, kind, x: x0 + u, y: at(u), z, ry: mulberry32(index * 31 + x0 + u)() * 6.28 }));
   // Flattens [u0, u1] to the height at its middle, easing over `ease` metres on each side (inside the chunk).
   const flatten = (u0: number, u1: number, ease: number, level = at((u0 + u1) / 2)) => {
     for (let k = 0; k <= SAMPLES; k++) {
