@@ -36,8 +36,8 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'move', when: () => true, done: 'move', text: (d) => `${actionKeys('left', d)}  ${actionKeys('right', d)}   move` },
   { id: 'jump', when: (c) => c.seen.has('move'), done: 'jump', text: (d) => `${actionKeys('jump', d)}   jump` },
   { id: 'hold', when: (c) => c.seen.has('jump'), done: 'shortHop', text: (d) => `Hold ${actionKeys('jump', d)} for a higher jump` },
-  { id: 'slide', when: (c) => nearWall(c) && !c.seen.has('wallSlide'), done: 'wallSlide', text: () => 'Keep moving into the wall to slide down it' },
-  { id: 'walljump', when: (c) => nearWall(c) && c.seen.has('wallSlide') && !c.seen.has('wallJump'), done: 'wallJump', text: (d) => `${actionKeys('jump', d)} while sliding to jump off the wall` },
+  { id: 'slide', when: (c) => nearWall(c) && !c.seen.has('wallSlide'), done: 'wallSlide', text: () => 'Fall against the wall to slide down it' },
+  { id: 'walljump', when: (c) => nearWall(c) && c.seen.has('wallSlide') && !c.seen.has('wallJump'), done: 'wallJump', text: (d) => `${actionKeys('jump', d)} on the wall to kick off it, no direction needed` },
   { id: 'ledge', when: (c) => nearLedge(c) && c.seen.has('wallJump') && !c.seen.has('ledge'), done: 'ledge', text: () => 'Jump up onto the ledge' },
   { id: 'attack', when: (c) => c.seen.has('jump'), done: 'attack', text: (d) => `${actionKeys('attack', d)}   strike outward with light` },
   // Flare Dash: taught the moment the boss's death unlocks it.

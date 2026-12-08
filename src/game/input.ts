@@ -10,7 +10,7 @@ export type Device = 'keyboard' | 'gamepad';
 export const BINDINGS: Record<GameAction, { keys: string[]; pad: number[]; name: string }> = {
   left: { keys: ['ArrowLeft', 'KeyA'], pad: [14], name: 'Move left' },
   right: { keys: ['ArrowRight', 'KeyD'], pad: [15], name: 'Move right' },
-  jump: { keys: ['Space', 'ArrowUp', 'KeyW', 'KeyZ', 'KeyK'], pad: [0], name: 'Jump (hold for higher; wall slide, then jump off a wall)' },
+  jump: { keys: ['Space', 'ArrowUp', 'KeyW', 'KeyZ', 'KeyK'], pad: [0], name: 'Jump (hold for higher; on a wall, jump alone kicks off it)' },
   attack: { keys: ['KeyJ', 'KeyX'], pad: [2], name: 'Attack (light pulse in the facing direction)' },
   dash: { keys: ['ShiftLeft', 'KeyC', 'ShiftRight', 'KeyL'], pad: [5, 7], name: 'Flare Dash (invulnerable streak through enemies)' },
   interact: { keys: ['KeyE'], pad: [3], name: 'Interact (at a shrine)' },
@@ -104,6 +104,8 @@ export const DEMOS: Record<string, { startX: number; steps: DemoStep[]; crawlers
   },
   boss: { startX: 1259, steps: [] },
   motes: { startX: -12, crawlers: [22, 36], steps: [] }, // relights the start brazier, gathers tutorial motes and two crawlers' drops (agent in main.ts) // the boss fight, played by the rule-based agent (bossAgent.ts)
+  // Up the tutorial shaft pressing jump alone after the first leap: no direction held (direction-free wall jumps).
+  'wall-free': { startX: 55, steps: [{ to: 3.45, move: 1 }, { to: 3.55, move: 1, jump: true }, { to: 3.75, move: 0 }, { to: 3.87, move: 0, jump: true }, { to: 4.17, move: 0 }, { to: 4.29, move: 0, jump: true }, { to: 4.59, move: 0 }, { to: 4.71, move: 0, jump: true }, { to: 5.01, move: 0 }, { to: 5.13, move: 0, jump: true }, { to: 5.43, move: 0 }, { to: 5.55, move: 0, jump: true }, { to: 5.85, move: 0 }, { to: 5.97, move: 0, jump: true }, { to: 6.27, move: 0 }, { to: 6.39, move: 0, jump: true }, { to: 6.69, move: 0 }, { to: 6.81, move: 0, jump: true }, { to: 7.11, move: 0 }, { to: 7.23, move: 0, jump: true }, { to: 7.53, move: 0 }, { to: 7.65, move: 0, jump: true }, { to: 7.95, move: 0 }] },
   run: { startX: 0, steps: [{ to: 60, move: 1 }] }, // hold right: with ?at=, runs across streamed chunks
   wall: {
     startX: 55,

@@ -10,6 +10,8 @@ export { CHAR_FOOT, CHAR_HALF_HEIGHT, CHAR_RADIUS };
 
 /** Collision groups, (memberships << 16) | filter. The player and enemies collide with terrain, never with each other. */
 export const PLAYER_GROUPS = 0x0001_0001;
+/** How far either side the body feels for a wall (m). */
+const WALL_PROBE = 0.04;
 export const ENEMY_GROUPS = 0x0002_0001;
 
 export async function initRapier(): Promise<void> {
@@ -63,14 +65,20 @@ export class Physics {
     const nx = x + m.x, ny = y + m.y;
     this.body.setNextKinematicTranslation({ x: nx, y: ny });
     this.world.step();
+    const grounded = this.kcc.computedGrounded();
+    // Wall contact is probed on both sides every tick, not read from this tick's own collisions: those only exist
+    // while moving into the wall, so letting go of the direction used to drop the wall (no slide, no wall jump).
     let wall: -1 | 0 | 1 = 0;
-    for (let i = 0; i < this.kcc.numComputedCollisions(); i++) {
-      const c = this.kcc.computedCollision(i);
-      if (!c) continue;
-      const n = c.normal1;
-      if (Math.abs(n.x) > 0.7 && Math.abs(n.y) < 0.5) wall = n.x < 0 ? 1 : -1; // normal points away from the wall
+    for (const side of [1, -1] as const) {
+      this.kcc.computeColliderMovement(this.collider, { x: side * WALL_PROBE, y: 0 }, undefined, PLAYER_GROUPS);
+      if (Math.abs(this.kcc.computedMovement().x) > WALL_PROBE * 0.5) continue;
+      for (let i = 0; i < this.kcc.numComputedCollisions(); i++) {
+        const n = this.kcc.computedCollision(i)?.normal1;
+        if (n && Math.abs(n.x) > 0.7 && Math.abs(n.y) < 0.5) { wall = side; break; }
+      }
+      if (wall) break;
     }
-    this.contacts = { grounded: this.kcc.computedGrounded(), wall };
+    this.contacts = { grounded, wall };
     return { x: nx, y: ny, vx: m.x, vy: m.y };
   }
 }

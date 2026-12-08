@@ -15,6 +15,8 @@ export interface MoveState {
   grounded: boolean; wall: -1 | 0 | 1; wallSliding: boolean;
   coyote: number; buffer: number; jumping: boolean;
   wallLock: number; lockSide: -1 | 0 | 1;
+  /** Seconds a wall jump is still allowed after leaving a wall, and that wall's side. */
+  wallCoyote: number; coyoteSide: -1 | 0 | 1;
 }
 export interface Events { jump: boolean; wallJump: boolean; land: boolean }
 
@@ -22,17 +24,18 @@ export const TUNING = {
   maxSpeed: 4.3,
   accelGround: 17, decelGround: 40,
   accelAir: 28, decelAir: 12,
-  gravity: 36, fallMul: 1.6, lowJumpMul: 2.6,
+  gravity: 36, fallMul: 1.85, lowJumpMul: 2.6, // snappy: falls faster than it rises
   jumpV: 13.5,          // apex ~2.5 m when held
   coyoteTime: 0.1,
   bufferTime: 0.12,
-  wallSlideMax: 3.0,
+  wallSlideMax: 3.0, wallSlideEase: 22, // the slide catches a fall over a few frames, not in one
   wallJumpX: 8.0, wallJumpY: 12.5,
-  wallLockTime: 0.2,
+  wallLockTime: 0.2,     // after a kick: cannot steer back into the wall, and speed carries without a direction held
+  wallCoyoteTime: 0.1,
 };
 
 export function newMoveState(): MoveState {
-  return { vx: 0, vy: 0, grounded: false, wall: 0, wallSliding: false, coyote: 0, buffer: 0, jumping: false, wallLock: 0, lockSide: 0 };
+  return { vx: 0, vy: 0, grounded: false, wall: 0, wallSliding: false, coyote: 0, buffer: 0, jumping: false, wallLock: 0, lockSide: 0, wallCoyote: 0, coyoteSide: 0 };
 }
 
 function approach(v: number, target: number, step: number): number {
@@ -46,20 +49,27 @@ export function stepController(s: MoveState, inp: Input, c: Contacts, dt: number
   s.coyote = c.grounded ? t.coyoteTime : Math.max(0, s.coyote - dt);
   s.buffer = inp.jumpPressed ? t.bufferTime : Math.max(0, s.buffer - dt);
   s.wallLock = Math.max(0, s.wallLock - dt);
+  if (c.wall !== 0 && !c.grounded) { s.wallCoyote = t.wallCoyoteTime; s.coyoteSide = c.wall; } else s.wallCoyote = Math.max(0, s.wallCoyote - dt);
+  if (c.grounded) s.wallCoyote = 0;
 
   // Horizontal: accelerate towards the target speed, never snap.
   const locked = s.wallLock > 0 && inp.move * s.lockSide > 0; // just wall-jumped: cannot push back into the wall
   const move = locked ? 0 : inp.move;
   const target = move * t.maxSpeed;
-  const rate = move !== 0 ? (c.grounded ? t.accelGround : t.accelAir) : (c.grounded ? t.decelGround : t.decelAir);
+  const carry = s.wallLock > 0 && move === 0; // a kick keeps its speed through the lock: chained wall jumps need no direction
+  const rate = carry ? 0 : move !== 0 ? (c.grounded ? t.accelGround : t.accelAir) : (c.grounded ? t.decelGround : t.decelAir);
   s.vx = approach(s.vx, target, rate * dt);
 
   // Jumps: ground/coyote jump, or wall jump away from a wall.
   if (s.buffer > 0 && s.coyote > 0) {
     s.vy = t.jumpV; s.coyote = 0; s.buffer = 0; s.jumping = true; ev.jump = true;
-  } else if (s.buffer > 0 && !c.grounded && c.wall !== 0) {
-    s.vx = -c.wall * t.wallJumpX; s.vy = t.wallJumpY; s.buffer = 0; s.jumping = true;
-    s.lockSide = c.wall; s.wallLock = t.wallLockTime; ev.wallJump = true;
+  } else if (s.buffer > 0 && !c.grounded && (c.wall !== 0 || s.wallCoyote > 0)) {
+    // Always away from the wall, whatever is held; holding away adds a touch of distance, toward a touch of height.
+    const side = c.wall !== 0 ? c.wall : s.coyoteSide;
+    const shade = inp.move * -side; // +1 away, -1 toward
+    s.vx = -side * t.wallJumpX * (1 + 0.08 * shade); s.vy = t.wallJumpY * (1 - 0.04 * shade);
+    s.buffer = 0; s.jumping = true; s.wallCoyote = 0;
+    s.lockSide = side; s.wallLock = t.wallLockTime; ev.wallJump = true;
   }
 
   // Gravity: heavier when falling, lighter while rising with the button released (variable height).
@@ -69,8 +79,12 @@ export function stepController(s: MoveState, inp: Input, c: Contacts, dt: number
   s.vy -= g * dt;
 
   s.wall = c.wall;
-  s.wallSliding = !c.grounded && c.wall !== 0 && s.vy < 0;
-  if (s.wallSliding) s.vy = Math.max(s.vy, -t.wallSlideMax);
+  // Slides when falling against a wall, held direction or not; pushing away lets go at once.
+  s.wallSliding = !c.grounded && c.wall !== 0 && s.vy < 0 && inp.move * c.wall >= 0;
+  if (s.wallSliding) { // friction takes over from gravity: eases toward the slide speed (from above or below)
+    s.vy += g * dt;
+    s.vy = Math.min(s.vy, 0) + (-t.wallSlideMax - Math.min(s.vy, 0)) * (1 - Math.exp(-t.wallSlideEase * dt));
+  }
 
   if (c.grounded && s.vy <= 0) { s.vy = 0; s.jumping = false; }
   s.grounded = c.grounded;

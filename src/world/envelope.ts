@@ -71,9 +71,11 @@ function compute(): Envelope {
   const held = jumpArc(run, 1e9, 1), tap = jumpArc(run, 1, 1);
   const chimneyGain = (w: number) => {
     // Body centre leaves the first face at +radius and touches the far face at w - radius.
-    const a = wallJumpArc(1e9, 1), need = w - 2 * CHAR_RADIUS;
-    for (let i = 0; i < a.dx.length; i++) if (a.dx[i] >= need) return a.dy[i];
-    return -Infinity;
+    // Best of holding away and holding nothing (the kick's speed carries through the lock when nothing is held).
+    const need = w - 2 * CHAR_RADIUS;
+    let best = -Infinity;
+    for (const move of [1, 0]) { const a = wallJumpArc(1e9, move); for (let i = 0; i < a.dx.length; i++) if (a.dx[i] >= need) { best = Math.max(best, a.dy[i]); break; } }
+    return best;
   };
   let chimneyMin = Infinity, chimneyMax = 0;
   for (let w = 0.6; w <= 6; w += 0.05) if (chimneyGain(w) >= 1) { chimneyMin = Math.min(chimneyMin, w); chimneyMax = Math.max(chimneyMax, w); }

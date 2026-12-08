@@ -79,9 +79,38 @@ const hold = (frames: number[], pressAt: number, heldFor: number) => (f: number)
   const s = newMoveState();
   for (let f = 0; f < 120; f++) stepController(s, { move: 1, jumpPressed: false, jumpHeld: false }, { grounded: false, wall: 1 }, DT);
   if (!s.wallSliding) throw new Error('wall slide: not sliding');
-  if (Math.abs(s.vy + TUNING.wallSlideMax) > 1e-6) throw new Error(`wall slide: vy ${s.vy} not at cap ${-TUNING.wallSlideMax}`);
+  if (Math.abs(s.vy + TUNING.wallSlideMax) > 0.05) throw new Error(`wall slide: vy ${s.vy} not at cap ${-TUNING.wallSlideMax}`);
   stepController(s, { move: -1, jumpPressed: true, jumpHeld: true }, { grounded: false, wall: 1 }, DT);
   if (!(s.vy > 0 && s.vx < 0)) throw new Error('wall jump: should go up and away from the wall');
+}
+
+// 5. Wall slide and wall jump need no direction: falling against a wall with nothing held slides; jump alone kicks
+// away; the kick keeps its speed through the lock with nothing held; a jump a few frames after leaving still kicks.
+{
+  const s = newMoveState(); s.vy = -8;
+  for (let f = 0; f < 60; f++) stepController(s, { move: 0, jumpPressed: false, jumpHeld: false }, { grounded: false, wall: -1 }, DT);
+  if (!s.wallSliding || Math.abs(s.vy + TUNING.wallSlideMax) > 0.05) throw new Error('wall slide with no direction held');
+  stepController(s, { move: 0, jumpPressed: true, jumpHeld: true }, { grounded: false, wall: -1 }, DT);
+  if (!(s.vx >= TUNING.wallJumpX - 1e-6 && s.vy > 0)) throw new Error('wall jump with no direction held must kick away');
+  const v0 = s.vx;
+  for (let f = 0; f < 6; f++) stepController(s, { move: 0, jumpPressed: false, jumpHeld: true }, { grounded: false, wall: 0 }, DT);
+  if (Math.abs(s.vx - v0) > 1e-6) throw new Error('kick speed carries through the lock');
+  const c = newMoveState(); c.vy = -2;
+  stepController(c, { move: 0, jumpPressed: false, jumpHeld: false }, { grounded: false, wall: 1 }, DT);
+  for (let f = 0; f < 4; f++) stepController(c, { move: 0, jumpPressed: false, jumpHeld: false }, { grounded: false, wall: 0 }, DT);
+  const ev = stepController(c, { move: 0, jumpPressed: true, jumpHeld: true }, { grounded: false, wall: 0 }, DT);
+  if (!ev.wallJump || c.vx >= 0) throw new Error('wall coyote: a jump 5 frames after leaving a wall still kicks away');
+  // Chained: kicking alone between two walls 1.8 m apart climbs.
+  const k = newMoveState(); let x = 0.2, y = 0, side: -1 | 1 = -1, prev = false;
+  for (let f = 0; f < 240; f++) {
+    const wall = x <= 0.2 ? -1 : x >= 1.6 ? 1 : 0;
+    const press = wall !== 0 && wall === side && !prev; prev = press;
+    if (press) side = (-side) as -1 | 1;
+    stepController(k, { move: 0, jumpPressed: press, jumpHeld: true }, { grounded: false, wall: wall as -1 | 0 | 1 }, DT);
+    x = Math.min(1.6, Math.max(0.2, x + k.vx * DT)); y += k.vy * DT;
+  }
+  if (!(y > 4)) throw new Error(`chained wall jumps with jump alone should climb a shaft (rose ${y.toFixed(2)} m)`);
+  console.log(`direction-free wall jumps: climbed ${y.toFixed(1)} m in 4 s pressing jump alone`);
 }
 
 console.log('check-controller: all checks passed');

@@ -147,7 +147,7 @@ export class Menu {
     });
     const notes = [
       'Hold jump for a higher jump.',
-      'Jump while sliding down a wall to wall-jump.',
+      'Jump on a wall to kick off it; no direction needed. Press again on the next wall to climb.',
       'Mouse and touch work on every menu.',
       'Touch controls come later.',
     ];
