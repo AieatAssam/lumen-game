@@ -5,7 +5,8 @@ import { buildCaverns, cavernFx, type Caverns } from './world/caverns';
 import { buildPeaks, peaksFx, type Peaks } from './world/peaks';
 import { buildCore, coreFx, type Core } from './world/core';
 import { textBiome } from './ui/fireText';
-import { WaterPass } from './render/water';
+import { WaterPass, waterQuality } from './render/water';
+import { QUALITY, DynamicResolution, TARGET_MS, autoTier, setAutoTier, tierSetting, runtime } from './render/quality';
 import { LevelData, START_X, LEVEL_CHUNKS, type Biome } from './world/levelgen';
 import { Particles, spawnParams, TIER_CAPACITY, type Tier } from './render/particles';
 import { worldUniforms } from './render/materials';
@@ -62,7 +63,15 @@ const still = q.get('still') === '1';
 const off = new Set((q.get('off') ?? '').split(','));
 const demo = q.get('demo') && DEMOS[q.get('demo')!] ? q.get('demo')! : null;
 const screenParam = q.get('screen');
-const tier: Tier = (q.get('tier') ?? 'high') in TIER_CAPACITY ? (q.get('tier') ?? 'high') as Tier : 'high';
+// Tier: ?tier= wins, then the player's choice in settings, then the load benchmark's earlier pick on this device; with
+// none of those, start on high and let the load benchmark (below) decide. Captures and benches never auto-pick.
+const urlTier = q.get('tier') !== null && q.get('tier')! in TIER_CAPACITY ? q.get('tier') as Tier : null;
+const setTier = tierSetting();
+const tier: Tier = urlTier ?? (setTier !== 'auto' ? setTier : autoTier() ?? 'high');
+const quality = QUALITY[tier];
+runtime.tier = tier;
+const tierFrom = urlTier ? 'url' : setTier !== 'auto' ? 'settings' : autoTier() ? 'auto' : 'auto, testing';
+waterQuality.ssr = quality.ssr;
 const fxMode = q.get('fx');
 // The run: a saved one (localStorage) if there is one, else a fresh forest run. ?biome=city starts a fresh run in the
 // drowned city with Flare Dash held (as if the forest had just been finished).
@@ -79,7 +88,7 @@ const biome: Biome = progression.biome;
 const music = new Music(biome);
 const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(progression.toJSON())); } catch { /* storage blocked: play on unsaved */ } };
 
-declare global { interface Window { __lumen: { ready: boolean; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
+declare global { interface Window { __lumen: { ready: boolean; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
 // ?step=1: the simulation only advances to window.__lumen.target (set by capture scripts), so frame strips
 // sample exact, consecutive simulation times regardless of how slowly the headless browser renders.
 const stepMode = q.get('step') === '1';
@@ -92,6 +101,7 @@ renderer.setPixelRatio(1);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.enabled = quality.moonShadow > 0; // low tier: blob shadows instead
 renderer.info.autoReset = false;
 document.body.appendChild(renderer.domElement);
 
@@ -100,6 +110,9 @@ const world: World = biome === 'city' ? buildCity(seed) : biome === 'caverns' ? 
 if (biome === 'peaks') textBiome.style = 'lightning';
 if (biome === 'core') textBiome.style = 'radiance';
 world.player.setLuminance(luminance);
+if (quality.moonShadow) world.moon.shadow.mapSize.set(quality.moonShadow, quality.moonShadow);
+world.player.light.castShadow = quality.playerShadow;
+world.player.leak.castShadow = quality.playerShadow;
 worldUniforms.uGlow.value = 0.6 + 1.2 * luminance; // embers and cracks flare as the world relights
 const { camera, scene } = world;
 
@@ -107,14 +120,14 @@ const FOG = biome === 'city' ? { ground: 0.011, haze: 0.0013 } : biome === 'cave
 const fogAmbient = biome === 'peaks' ? new THREE.Color(0.0014, 0.0017, 0.0024) : null, fogAmbient0 = fogAmbient?.clone();
 const volumetric = new VolumetricPass(camera, world.moon, world.player.light, world.player.leak, {
   ...FOG, ambient: fogAmbient ?? biome === 'city' ? new THREE.Color(0.0011, 0.0019, 0.002) : biome === 'caverns' ? new THREE.Color(0.0012, 0.0008, 0.0024) : biome === 'peaks' ? new THREE.Color(0.0014, 0.0017, 0.0024) : biome === 'core' ? new THREE.Color(0.0012, 0.0005, 0.0002) : new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 140, moonScatter: biome === 'city' ? 1.6 : biome === 'caverns' ? 3 : biome === 'peaks' ? 0.7 : biome === 'core' ? 1.2 : 4,
-}, worldUniforms.uSeedOffset.value, worldUniforms.uTime);
+}, worldUniforms.uSeedOffset.value, worldUniforms.uTime, quality.vol, quality.playerShadow);
 // SSAOEffect fills its noise texture with Math.random; seed it so the same seed gives the same frame.
 const mathRandom = Math.random;
 Math.random = mulberry32(seed ^ 0x55a0);
 const fx = new Particles(renderer, { tier, seed, camera, playerLight: world.player.light, moon: world.moon, fog: FOG, focus: CAMERA_DISTANCE });
 const post = createPost(renderer, scene, camera, volumetric, fx, CAMERA_DISTANCE, 1.0, Number(q.get('dirt') ?? (biome === 'forest' ? 0.2 : 0.07)),
   0.8 + 0.55 * luminance, // luminance brings colour back into the world
-  biome, biome === 'city' ? new WaterPass(scene, camera, (world as City).water) : biome === 'caverns' ? new WaterPass(scene, camera, [(world as Caverns).crystals]) : undefined);
+  biome, quality, biome === 'city' ? new WaterPass(scene, camera, (world as City).water) : biome === 'caverns' ? new WaterPass(scene, camera, [(world as Caverns).crystals]) : undefined);
 Math.random = mathRandom;
 post.bloom.intensity = 0.7 + 0.9 * luminance;
 // Debug: ?off=ssao,vol,dof,bloom,grade disables passes; ?volonly=1 shows only fog in-scatter.
@@ -424,6 +437,37 @@ for (const ev of ['pointerdown', 'keydown', 'touchend']) addEventListener(ev, ge
 music.setLuminance(luminance);
 
 
+// Low tier: no shadow maps, a soft dark blob under the figure instead, shrinking and fading as it leaves the ground.
+const blob = quality.moonShadow ? null : (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d')!, rg = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  rg.addColorStop(0, 'rgba(0,0,0,1)'); rg.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = rg; g.fillRect(0, 0, 64, 64);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.9).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, color: 0x000000 }));
+  m.renderOrder = 1; scene.add(m);
+  return m;
+})();
+
+// Dynamic resolution: the render scale follows the frame rate (see DynamicResolution). Off for captures and benches
+// (?dyn=0, step, still); ?scale=<0.5..1> pins a scale.
+const dynres = new DynamicResolution((s) => { renderer.setPixelRatio(s); resize(); });
+const dynOn = q.get('dyn') !== '0' && !stepMode && !still && q.get('scale') === null;
+if (q.get('scale') !== null) renderer.setPixelRatio(THREE.MathUtils.clamp(Number(q.get('scale')) || 1, 0.5, 1));
+// Load benchmark: with no tier chosen yet on this device, the first 90 frames after the shaders settle (behind the
+// menu) are timed on high; the median picks the tier, it is remembered, and the page restarts on it if it is lower.
+const loadBench = !urlTier && setTier === 'auto' && !autoTier() && !stepMode && !still && !demo && !fxMode && q.get('bench') === null;
+const loadTimes: number[] = [];
+dynres.enabled = dynOn && !loadBench; // not while the load benchmark times full resolution
+function loadBenchFrame(dtMs: number): void {
+  if (frames < 40 || loadTimes.length >= 90) return;
+  loadTimes.push(dtMs);
+  if (loadTimes.length < 90) return;
+  const p50 = [...loadTimes].sort((a, b) => a - b)[45];
+  const pick: Tier = p50 <= TARGET_MS * 1.3 ? 'high' : p50 <= TARGET_MS * 2.2 ? 'medium' : 'low';
+  console.info(`Lumen load benchmark: p50 ${p50.toFixed(1)} ms on high: ${pick}`);
+  setAutoTier(pick);
+  if (pick !== tier) location.reload(); else dynres.enabled = dynOn;
+}
+
 function resize(): void {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
@@ -565,6 +609,8 @@ function frame(): void {
   timer.update();
   const dt = stepMode ? Math.max(0, window.__lumen.target - game.simTime + 1e-6) : timer.getDelta();
   const t = still ? 0 : stepMode ? game.simTime : timer.getElapsed();
+  const frameMs = timer.getDelta() * 1000;
+  if (!stepMode) { dynres.update(frameMs); if (loadBench) loadBenchFrame(frameMs); }
   // The world's clock (Time Dilation slows it): shaders, weather and lightning run on it; the figure and the HUD do not.
   worldT = still ? 0 : stepMode ? game.worldTime : worldT + dt * (started && !menu.open ? game.worldScale : 1);
   worldUniforms.uTime.value = worldT;
@@ -776,13 +822,20 @@ function frame(): void {
   else if (frames > 1) fx.update(stepMode ? Math.max(0, window.__lumen.target - fx.time) : dt, stepMode ? 1e6 : undefined);
   window.__lumen.time = game.simTime;
   window.__lumen.programs = renderer.info.programs?.length ?? 0;
-  const sp = focusC ? tmpV.set(focusC.mesh.position.x, focusC.mesh.position.y, 0).project(camera) : world.player.group.position.clone().setY(world.player.group.position.y + 0.9).project(camera);
+  const sp = focusC ? tmpV.set(focusC.mesh.position.x, focusC.mesh.position.y, 0).project(camera) : tmpV.copy(world.player.group.position).setY(world.player.group.position.y + 0.9).project(camera);
   window.__lumen.px = sp.x * 0.5 + 0.5; window.__lumen.py = 0.5 - sp.y * 0.5;
   if (glide >= 0) { window.__lumen.px = 0.5; window.__lumen.py = 0.5; }
 
   const t0 = performance.now();
   if (frames > 20 && glide >= 0) streamStats.work.push(t0 - w0);
   renderer.info.reset();
+  if (blob) {
+    const gp = world.player.group.position, gy = world.ground.height(gp.x), h = Math.max(0, gp.y - gy);
+    blob.position.set(gp.x, gy + 0.03, gp.z);
+    blob.scale.setScalar(1 + h * 0.25);
+    (blob.material as THREE.MeshBasicMaterial).opacity = 0.55 / (1 + h * 0.8);
+  }
+  post.motion(camera, frames < 3);
   post.composer.render();
   ft.render(renderer);
   drawCalls = window.__lumen.draws = renderer.info.render.calls;
@@ -791,7 +844,8 @@ function frame(): void {
     overlay.textContent = [
       `frame   ${(cpuMs).toFixed(1)} ms cpu (submit)   bench ${window.__lumen.frameMs.toFixed(1)} ms gpu`,
       `draws   ${drawCalls}   seed ${seed}   luminance ${luminance.toFixed(2)}`,
-      `fx      ${fx.liveCount().toLocaleString()} / ${fx.capacity.toLocaleString()} particles   tier ${fx.tier}`,
+      `tier    ${tier} (${tierFrom})   res scale ${renderer.getPixelRatio().toFixed(1)} (${renderer.domElement.width}x${renderer.domElement.height})${dynres.enabled ? ' dynamic' : ' fixed'}   frame ${dynres.ms.toFixed(1)} ms (${(1000 / Math.max(dynres.ms, 1)).toFixed(0)} fps, target ${(1000 / TARGET_MS).toFixed(0)})`,
+      `fx      ${fx.liveCount().toLocaleString()} / ${fx.capacity.toLocaleString()} particles`,
       `input   ${demo ? `demo ${demo}` : 'live'}   tick ${game.tick}`,
       `level   chunk ${LevelData.indexAt(game.x)}/${LEVEL_CHUNKS} ${world.level.chunk(LevelData.indexAt(game.x)).section}   live ${stream.liveNear} near ${stream.liveMid} mid   jobs ${stream.pending}   checkpoint ${game.checkpoint.toFixed(0)}   programs ${renderer.info.programs?.length}`,
       game.info,
@@ -823,7 +877,7 @@ function gpuMs(fn: () => void): number {
 
 // ?bench=passes: paired A/B in one page. Alternates 60-frame blocks with each pass (or MSAA) off against all on,
 // three rounds, and logs the median cost of each. Separate page loads vary by more than one pass costs.
-function benchPasses(n: number): void {
+function benchPasses(n: number): { frame: number; cost: Record<string, number> } {
   const gl = renderer.getContext();
   const px = new Uint8Array(4);
   const block = (m = n) => {
@@ -834,22 +888,34 @@ function benchPasses(n: number): void {
   };
   const med = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
   const msaa = post.composer.multisampling;
-  const keys = [...Object.keys(post.passes), 'msaa'] as string[];
-  const cost: Record<string, string> = {};
+  const keys = [...Object.keys(post.passes), 'msaa', 'shadows', 'materials'] as string[];
+  const plain = new THREE.MeshBasicMaterial({ color: 0x404040 });
+  const cost: Record<string, number> = {};
+  const toggle = (k: string, on: boolean) => {
+    if (k === 'msaa') post.composer.multisampling = on ? msaa : 0;
+    else if (k === 'shadows') renderer.shadowMap.autoUpdate = on;
+    else if (k === 'materials') scene.overrideMaterial = on ? null : plain; // scene shading (and its overdraw) against flat grey
+    else post.passes[k as keyof typeof post.passes].enabled = on;
+  };
   const all: number[] = [];
   for (const k of keys) {
     const d: number[] = [];
     for (let r = 0; r < 3; r++) {
       const on = block(); all.push(on);
-      if (k === 'msaa') post.composer.multisampling = 0; else post.passes[k as keyof typeof post.passes].enabled = false;
+      const was = k === 'msaa' || k === 'shadows' || k === 'materials' || post.passes[k as keyof typeof post.passes].enabled;
+      if (!was) { d.push(0); continue; }
+      toggle(k, false);
       block(8); // warm-up after the change
       d.push(on - block());
-      if (k === 'msaa') post.composer.multisampling = msaa; else post.passes[k as keyof typeof post.passes].enabled = true;
+      toggle(k, true);
       block(8);
     }
-    cost[k] = med(d).toFixed(2);
+    cost[k] = +med(d).toFixed(2);
   }
-  console.info(`Lumen bench: frame ${med(all).toFixed(2)} ms; cost per pass (ms): ${JSON.stringify(cost)}`);
+  const frame = +med(all).toFixed(2);
+  cost.rest = +(frame - Object.values(cost).reduce((a, b) => a + b, 0)).toFixed(2); // geometry, CPU submit, canvas write
+  console.info(`Lumen bench: frame ${frame} ms; cost per pass (ms): ${JSON.stringify(cost)}`);
+  return { frame, cost };
 }
 
 // ?bench=fight: paired A/B in one page: crawlers drawn and the impact passes (ripple, aberration) running, against
@@ -916,6 +982,26 @@ function benchmark(): void {
   // Particle passes alone, timed on the GPU when the timer-query extension exists.
   window.__lumen.fxMs = { sim: gpuMs(() => fx.benchStep()), draw: gpuMs(() => fx.render(renderer, post.composer.inputBuffer)) };
   if (q.get('bench') === 'passes') benchPasses(30);
+  // scripts/bench.mjs: the pass breakdown on demand (after the script has stepped the sim to the moment it wants),
+  // with fight=true holding the impact passes on and a shockwave and sparks burst every block.
+  window.__lumen.bench = (fight, quick = false) => {
+    benchFight = fight;
+    if (fight) { post.impacts.hit(0.5, 0.5, 1); post.impacts.update(0, camera.aspect, true); fx.shockwave(game.x + 2, game.y, 0, 1); }
+    post.motion(camera, true); // the camera stands still in step mode: hold the motion blur on so its cost is counted
+    const r = quick ? { frame: +window.__lumen.frameMs.toFixed(2), cost: {} } : benchPasses(30);
+    // Then 300 real frames at the display's pace (rAF, vsync): p50 and p90 of the interval, the number a player feels.
+    return new Promise((res) => {
+      const t: number[] = []; let last = performance.now();
+      const f = (n: number) => {
+        t.push(n - last); last = n;
+        if (fight && t.length % 60 === 0) { post.impacts.hit(0.5, 0.5, 1); fx.shockwave(game.x + 2, game.y, 0, 1); }
+        if (t.length < 300) { requestAnimationFrame(f); return; }
+        benchFight = false; t.sort((a, b) => a - b);
+        res({ ...r, p50: +t[150].toFixed(2), p90: +t[270].toFixed(2) });
+      };
+      requestAnimationFrame(f);
+    });
+  };
   if (q.get('bench') === 'fight') benchFightAB(30);
   window.__lumen.ready = true;
   console.info(`Lumen: seed ${seed}, luminance ${luminance}, tier ${tier}, ${fx.liveCount()} particles, ${window.__lumen.frameMs.toFixed(1)} ms/frame`);

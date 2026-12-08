@@ -1,7 +1,7 @@
 // Serves dist/ with `vite preview`, opens it in headless Chromium with WebGL2,
 // saves a 1920x1080 PNG to screenshots/ and prints console errors.
 // Run after `npm run build`.
-// Env: FXSTATS=1 (print live/resting particle counts per type), VIEWPORT=390x844 (default 1920x1080), AUDIO=1 (click, then report AudioContext state and output RMS).
+// Env: DIST=<dir> (serve another build: before/after), FXSTATS=1 (print live/resting particle counts per type), VIEWPORT=390x844 (default 1920x1080), AUDIO=1 (click, then report AudioContext state and output RMS).
 // Usage: [AT=<sim seconds>] node scripts/screenshot.mjs [query] [out.png], e.g. "demo=run-jump&still=1" screenshots/run.png
 // AT waits until the simulation clock (window.__lumen.time) reaches that time before capturing: demo frames are deterministic.
 import { spawn } from 'node:child_process';
@@ -13,7 +13,7 @@ const QUERY = process.argv[2] ?? 'still=1';
 const URL = `http://localhost:${PORT}/?${QUERY}`;
 const OUT = process.argv[3] ?? 'screenshots/lumen.png';
 
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', ...(process.env.DIST ? ['--outDir', process.env.DIST] : [])], {
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 const ready = new Promise((resolve, reject) => {

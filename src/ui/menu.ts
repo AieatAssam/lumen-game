@@ -1,4 +1,5 @@
 import { FireText, FireLabel, styleForLuminance, type FireStyle } from './fireText';
+import { autoTier, runtime, setTierSetting, tierSetting } from '../render/quality';
 import { BINDINGS, keyName, padName, type GameAction, type MenuAction, type Device } from '../game/input';
 import type { Music } from '../audio/music';
 import type { ShrineRow } from '../game/upgrades';
@@ -118,9 +119,21 @@ export class Menu {
           act: () => this.adjustVolume('effects', 0.1),
           adjust: (d) => this.adjustVolume('effects', 0.05 * d),
         },
+        {
+          // Takes effect on the next start (particle buffers and shaders are built for one tier at load).
+          text: () => { const v = tierSetting(), next = v === 'auto' ? autoTier() ?? runtime.tier : v; return `Quality   ${v === 'auto' ? `Auto (${next})` : v}${next !== runtime.tier ? '   next start' : ''}`; },
+          act: () => this.cycleTier(1),
+          adjust: (d) => this.cycleTier(d),
+        },
         back,
       ];
     }
+  }
+
+  private cycleTier(d: number): void {
+    const all = ['auto', 'high', 'medium', 'low'] as const;
+    setTierSetting(all[(all.indexOf(tierSetting()) + d + all.length) % all.length]);
+    this.music.tick(); this.build();
   }
 
   private adjustVolume(which: 'music' | 'effects', d: number): void {

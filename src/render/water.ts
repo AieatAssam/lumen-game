@@ -30,8 +30,11 @@ export const waterUniforms = {
 
 /** Water material. aDepth (per vertex): metres from the surface down to the ground or bed below it; small values foam.
  * swell: Gerstner amplitude scale (streets small, the open drowned districts larger). */
+/** Quality: screen-space reflection on the water (high tier); off, the surface reflects only the environment. Set before the first water material compiles. */
+export const waterQuality = { ssr: true };
 export function waterMaterial(swell: number): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 0.06, metalness: 0 });
+  if (!waterQuality.ssr) m.defines = { ...m.defines, NO_SSR: '' };
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, waterUniforms, { uTime: worldUniforms.uTime, uSwell: { value: swell }, uSodium: worldUniforms.uSodium });
     const WAVES = /* glsl */ `
@@ -90,6 +93,7 @@ export function waterMaterial(swell: number): THREE.MeshStandardMaterial {
           vec3 vp = -vViewPosition;
           vec3 rd = normalize(reflect(normalize(vp), normal));
           ssr = vec4(0.0);
+          #ifndef NO_SSR
           float t = 0.15, hit = 0.0;
           vec2 huv = vec2(0.0);
           for (int i = 0; i < 28; i++) {
@@ -105,6 +109,7 @@ export function waterMaterial(swell: number): THREE.MeshStandardMaterial {
             vec2 edge = smoothstep(vec2(0.0), vec2(0.08), huv) * smoothstep(vec2(1.0), vec2(0.92), huv);
             ssr = vec4(texture2D(tScene, huv).rgb, hit * edge.x * edge.y);
           }
+          #endif
           // Refraction: the bed seen through the surface, bent by the normal, absorbed with depth.
           vec4 sc = uProj * vec4(vp, 1.0);
           vec2 suv = sc.xy / sc.w * 0.5 + 0.5;

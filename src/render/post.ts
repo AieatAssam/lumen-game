@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { QUALITY, type Quality } from './quality';
 import {
-  BloomEffect, BlendFunction, DepthOfFieldEffect, Effect, EffectAttribute, EffectComposer, EffectPass, LUT3DEffect,
+  BloomEffect, BlendFunction, FXAAEffect, DepthOfFieldEffect, Effect, EffectAttribute, EffectComposer, EffectPass, LUT3DEffect,
   LookupTexture, NormalPass, Pass, RenderPass, SSAOEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect,
 } from 'postprocessing';
 import { noiseGLSL } from '../shaders/noise.glsl';
@@ -233,6 +234,31 @@ class ImpactCAEffect extends Effect {
   }
 }
 
+// Camera motion blur (high tier): each pixel's world position reprojected into last frame's view, blurred along the
+// difference over half a frame's shutter, 8 taps, capped. Depth from the composer; the pass is skipped while the
+// camera holds still (most of a side-scroller's frames hold still vertically, few horizontally).
+class MotionBlurEffect extends Effect {
+  constructor() {
+    super('MotionBlurEffect', /* glsl */ `
+      uniform mat4 uInvVP, uPrevVP;
+      void mainImage(const in vec4 inputColor, const in vec2 uv, const in float depth, out vec4 outputColor) {
+        vec4 w = uInvVP * vec4(vec3(uv, depth) * 2.0 - 1.0, 1.0);
+        vec4 p = uPrevVP * vec4(w.xyz / w.w, 1.0);
+        vec2 v = (uv - (p.xy / p.w * 0.5 + 0.5)) * 0.5;
+        float l = length(v);
+        if (l < 2e-4) { outputColor = inputColor; return; }
+        v *= min(1.0, 0.025 / l);
+        vec3 c = vec3(0.0);
+        for (int i = 0; i < 8; i++) c += texture(inputBuffer, uv - v * (float(i) / 7.0 - 0.5)).rgb;
+        outputColor = vec4(c / 8.0, inputColor.a);
+      }`, {
+      blendFunction: BlendFunction.SET,
+      attributes: EffectAttribute.CONVOLUTION | EffectAttribute.DEPTH,
+      uniforms: new Map<string, THREE.Uniform>([['uInvVP', new THREE.Uniform(new THREE.Matrix4())], ['uPrevVP', new THREE.Uniform(new THREE.Matrix4())]]),
+    });
+  }
+}
+
 // Time Dilation: the world drained toward a cold cyan-grey while bright light keeps its colour (the figure, its
 // glow, sparks), the frame's edges darkened, and at onset a thin ring of light sweeping out from the figure. After
 // tone mapping and the grade, so it reads in display colour; a uniform early-out at rest.
@@ -299,17 +325,20 @@ export interface PostChain {
   setSaturation: (s: number) => void;
   /** Time Dilation treatment: strength 0..1, onset ring progress 0..1, figure at screen uv (y up). */
   dilation: (k: number, ring: number, u: number, v: number, aspect: number) => void;
+  /** Call once per frame before rendering: feeds the motion blur this frame's and last frame's camera. */
+  motion: (camera: THREE.Camera, force?: boolean) => void;
   /** Passes by name, for debug toggling (?off=ssao,dof,...). */
-  passes: Record<'normal' | 'ssao' | 'vol' | 'dof' | 'particles' | 'bloom' | 'grade' | 'impact', { enabled: boolean }>;
+  passes: Record<'normal' | 'ssao' | 'vol' | 'dof' | 'particles' | 'motion' | 'bloom' | 'grade' | 'impact' | 'water', { enabled: boolean }>;
 }
 
 export function createPost(
   renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera,
   volumetric: VolumetricPass, particles: Pass, focusDistance: number, exposure: number, lensDirt: number, saturation: number,
-  biome: 'forest' | 'city' | 'caverns' | 'peaks' | 'core' = 'forest', afterRender?: Pass,
+  biome: 'forest' | 'city' | 'caverns' | 'peaks' | 'core' = 'forest', quality: Quality = QUALITY.high, afterRender?: Pass,
 ): PostChain {
+  const AA = new URLSearchParams(location.search).get('aa') ?? 'msaa';
   const gradeLUT = biome === 'city' ? cityLUT : biome === 'caverns' ? cavernsLUT : biome === 'peaks' ? peaksLUT : biome === 'core' ? coreLUT : ashForestLUT;
-  const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: Number(new URLSearchParams(location.search).get('msaa') ?? 2) });
+  const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: AA === 'msaa' ? Number(new URLSearchParams(location.search).get('msaa') ?? 2) : 0 });
   composer.addPass(new RenderPass(scene, camera));
   if (afterRender) composer.addPass(afterRender); // the city's water, drawn over this frame's opaque copy
 
@@ -323,6 +352,7 @@ export function createPost(
   });
   const ssaoPass = new EffectPass(camera, ssao);
   composer.addPass(ssaoPass);
+  normalPass.enabled = ssaoPass.enabled = quality.ssao;
 
   // 2. Volumetric light composite
   composer.addPass(volumetric);
@@ -331,11 +361,26 @@ export function createPost(
   const dof = new DepthOfFieldEffect(camera, { focusDistance, focusRange: 5, bokehScale: 3.5, resolutionScale: 0.5 });
   const dofPass = new EffectPass(camera, dof);
   composer.addPass(dofPass);
+  dofPass.enabled = quality.dof;
 
   // GPU particles: after DoF (they defocus themselves) and fog (they fog themselves), before bloom.
   composer.addPass(particles);
 
-  // 4. Motion blur: not wired yet.
+  // 4. Camera motion blur (high tier).
+  const mb = new MotionBlurEffect();
+  const mbPass = new EffectPass(camera, mb);
+  mbPass.enabled = false;
+  composer.addPass(mbPass);
+  const vp = new THREE.Matrix4(), prevVP = new THREE.Matrix4(), mbInv = mb.uniforms.get('uInvVP')!.value as THREE.Matrix4, mbPrev = mb.uniforms.get('uPrevVP')!.value as THREE.Matrix4;
+  let mbFirst = true;
+  const motion = (cam: THREE.Camera, force = false) => {
+    vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    let moved = 0;
+    for (let i = 0; i < 16; i++) moved = Math.max(moved, Math.abs(vp.elements[i] - prevVP.elements[i]));
+    mbPass.enabled = quality.motionBlur && (force || (!mbFirst && moved > 1e-5)); // forced on the first frames: it compiles behind the load
+    mbPrev.copy(prevVP); mbInv.copy(vp).invert();
+    prevVP.copy(vp); mbFirst = false;
+  };
   // 5. Heat distortion and shockwave refraction, only while an impact ring is alive.
   const ripple = new RippleEffect();
   const ripplePass = new EffectPass(camera, ripple);
@@ -344,6 +389,7 @@ export function createPost(
   // 6. Bloom with lens dirt (+ exposure)
   const bloom = new BloomEffect({ mipmapBlur: true, intensity: 0.9, radius: 0.8, luminanceThreshold: 0.0, luminanceSmoothing: 0.0, levels: 8 });
   bloom.blendMode.opacity.value = 0.06;
+  bloom.luminancePass.enabled = false; // threshold 0 passes everything: the copy is wasted, the blur reads the input directly
   const bloomPass = new EffectPass(camera, bloom, new LensEffect(bloom, exposure, lensDirt));
   composer.addPass(bloomPass);
 
@@ -361,6 +407,18 @@ export function createPost(
     grain,
   );
   composer.addPass(gradePass);
-  const setSaturation = (s: number) => lut.setLUT(gradeLUT(s));
-  return { composer, bloom, grain, impacts: new Impacts(ripple, ripplePass, ca), setSaturation, dilation, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, impact: ripplePass, bloom: bloomPass, grade: gradePass } };
+  if (AA === 'fxaa') composer.addPass(new EffectPass(camera, new FXAAEffect()));
+  // Saturation eases with Luminance. Swapping LUT textures would redefine the effect (a grade pass recompile) and
+  // rebuilding one allocates: instead the grade is baked at load at 12 saturations and the live LUT's data is
+  // interpolated in place between the two nearest, then re-uploaded.
+  const SAT0 = 0.8, SAT1 = 1.35, NS = 12;
+  const bakes = Array.from({ length: NS }, (_, i) => gradeLUT(SAT0 + (SAT1 - SAT0) * i / (NS - 1)).image.data as Float32Array);
+  const live = lut.lut as LookupTexture, liveData = live.image.data as Float32Array;
+  const setSaturation = (s: number) => {
+    const k = Math.min(NS - 1, Math.max(0, (s - SAT0) / (SAT1 - SAT0) * (NS - 1))), i = Math.min(NS - 2, Math.floor(k)), f = k - i;
+    const a = bakes[i], b = bakes[i + 1];
+    for (let j = 0; j < liveData.length; j++) liveData[j] = a[j] + (b[j] - a[j]) * f;
+    live.needsUpdate = true;
+  };
+  return { composer, bloom, grain, impacts: new Impacts(ripple, ripplePass, ca), setSaturation, dilation, motion, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, motion: mbPass, water: afterRender ?? { enabled: false }, impact: ripplePass, bloom: bloomPass, grade: gradePass } };
 }

@@ -54,6 +54,13 @@ float hazeDepth(vec3 o, vec3 d, float t0, float t1) {
   return uHaze * H * exp(-o.y / H) * (exp(-d.y * t0 / H) - exp(-d.y * t1 / H)) / d.y;
 }
 
+// Optical depth of the ground mist at its mean density (0.25 + 1.5 E[n^2] ~ 0.75), scale height 2.5 m above y = -1.
+float mistDepth(vec3 o, vec3 d, float t1) {
+  float H = 2.5, y0 = max(o.y + 1.0, 0.0), k = uGround * 0.75;
+  if (abs(d.y) < 1e-3) return k * exp(-y0 / H) * t1;
+  return k * H * exp(-y0 / H) * (1.0 - exp(-d.y * t1 / H)) / d.y;
+}
+
 float moonShadow(vec3 p) {
   vec4 c = uMoonShadowMatrix * vec4(p, 1.0);
   c.xyz /= c.w;
@@ -76,10 +83,16 @@ void main() {
   // (interleaved gradient noise left a visible checker on dark surfaces).
   vec3 hq = fract(vec3(gl_FragCoord.xyx) * 0.1031); hq += dot(hq, hq.yzx + 33.33);
   float jit = fract((hq.x + hq.y) * hq.z);
+#ifdef ANALYTIC
+  // Low tier: no march. The haze and the ground mist (at its mean noise density) in closed form, the moon unshadowed.
+  float tMax = 0.0;
+#else
   float tMax = min(tEnd, uMarchDist);
+#endif
   vec3 S = vec3(0.0);
   float T = 1.0;
   float tPrev = 0.0;
+#ifndef ANALYTIC
   for (int i = 0; i < STEPS; i++) {
     float f = (float(i) + jit) / float(STEPS);
     float t = tMax * f * f;
@@ -91,11 +104,19 @@ void main() {
     S += T * L * (1.0 - tr); // energy-conserving integration (sigma_s = sigma_t)
     T *= tr;
   }
+#endif
   // Remaining segment: analytic haze, unshadowed moon + ambient.
   if (tEnd > tMax) {
     float tau = hazeDepth(ro, rd, tMax, tEnd);
+#ifdef ANALYTIC
+    tau += mistDepth(ro, rd, tEnd);
+#endif
     float tr = exp(-tau);
+#ifdef ANALYTIC
+    S += T * (moonIn * 0.8 + uAmbient) * (1.0 - tr); // the whole ray: the open air near the camera is mostly unshadowed
+#else
     S += T * (moonIn * 0.35 + uAmbient) * (1.0 - tr); // beyond the shadow map: average canopy occlusion
+#endif
     T *= tr;
   }
   // Player light: a dedicated march over the ray's intersection with the light's radius,
@@ -104,6 +125,14 @@ void main() {
   float b = dot(lp, rd);
   float h2 = dot(lp, lp) - b * b;
   float R = uPlayerRadius;
+#ifdef ANALYTIC
+  if (h2 < R * R) { // closed-form point in-scatter (as the street lamps), unshadowed
+    float hq = max(sqrt(max(h2, 0.0)), 0.8);
+    float ang = atan((tEnd - b) / hq) - atan(-b / hq);
+    float sig = density(uPlayerPos);
+    S += uPlayerColor * sig * ang / hq * 0.0796 * (1.0 - smoothstep(0.0, R, sqrt(max(h2, 0.0))));
+  }
+#else
   if (h2 < R * R) {
     float span = sqrt(R * R - h2);
     float t0 = max(0.0, b - span), t1 = min(tEnd, b + span);
@@ -124,16 +153,21 @@ void main() {
       vec3 av = abs(v);
       float z = max(max(av.x, av.y), av.z);
       float dp = (uPlayerFar * (z - uPlayerNear)) / (z * (uPlayerFar - uPlayerNear));
+#ifdef NO_PLAYER_SHADOW
+      float vis = 1.0;
+#else
       float vis = z < uPlayerNear ? 1.0 : texture(tPlayerShadow, vec4(v, dp));
       // Close to the figure the leak light's shadow (which includes the cloak) decides what escapes.
       if (z < uLeakFar) {
         float dl = (uLeakFar * (z - uLeakNear)) / (z * (uLeakFar - uLeakNear));
         vis *= mix(texture(tLeakShadow, vec4(v, dl)), 1.0, smoothstep(0.6 * uLeakFar, uLeakFar, z));
       }
+#endif
       float sig = density(p);
       S += uPlayerColor * att * vis * sig * dtp * exp(-sig * t) * 0.0796; // isotropic phase 1/4pi
     }
   }
+#endif
   // Street lamps (drowned city): closed-form in-scatter of a point source in a locally uniform medium along the
   // whole ray, weighted toward the downward cone under the lamp head. Unshadowed; cheap enough for four.
   for (int i = 0; i < 4; i++) {
@@ -232,6 +266,9 @@ export class VolumetricPass extends Pass {
     fog: FogParams,
     seedOffset: THREE.Vector3,
     time: { value: number },
+    /** Quality: march at 1/div resolution (2 or 4); 0 = analytic fog only. playerShadow: shafts from the player's light. */
+    private div: 0 | 2 | 4 = 2,
+    playerShadow = true,
   ) {
     super('VolumetricPass');
     this.needsDepthTexture = true;
@@ -246,6 +283,7 @@ export class VolumetricPass extends Pass {
       glslVersion: THREE.GLSL3,
       vertexShader: VERT,
       fragmentShader: MARCH,
+      defines: { ...(div === 0 ? { ANALYTIC: '' } : {}), ...(playerShadow ? {} : { NO_PLAYER_SHADOW: '' }) },
       depthTest: false, depthWrite: false,
       uniforms: {
         ...common,
@@ -325,7 +363,8 @@ export class VolumetricPass extends Pass {
   }
 
   override setSize(width: number, height: number): void {
-    const w = Math.max(1, Math.ceil(width / 2)), h = Math.max(1, Math.ceil(height / 2));
+    const k = this.div || 4; // analytic fog is smooth: a quarter-size buffer is plenty
+    const w = Math.max(1, Math.ceil(width / k)), h = Math.max(1, Math.ceil(height / k));
     this.half.setSize(w, h);
     this.march.uniforms.uRes.value.set(w, h);
     this.comp.uniforms.uHalfRes.value.set(w, h);
