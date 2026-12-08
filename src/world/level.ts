@@ -17,7 +17,7 @@ export function surfaceAt(ground: Ground, x: number, feetY: number): number {
 /** Rock block for a level box. Front face at z = -0.6: behind the cloak (radius 0.46), so the figure stands in front
  * of the rock and lights it. Roofs (overhangs, caves) run deeper so they read as rock masses. */
 export function boxMesh(b: Box, mat: THREE.Material): THREE.Mesh {
-  const depth = b.kind === 'ceiling' || b.kind === 'overhang' ? 6 : 2.6;
+  const depth = b.kind === 'ceiling' || b.kind === 'overhang' ? 11 : 2.6; // juts out of the rock behind
   const geo = new THREE.BoxGeometry(b.hx * 2, b.hy * 2, depth, Math.max(2, Math.ceil(b.hx * 2 * 2)), Math.min(64, Math.ceil(b.hy * 2 * 4)), 4);
   relief(geo, b, depth, 0x51ed ^ Math.round(b.cx * 10));
   const m = new THREE.Mesh(geo, mat);

@@ -329,9 +329,9 @@ export class LevelStream {
       put(`treeFar${Math.floor(rng() * nT)}`, { x, y: g.groundY(x, z), z, s: range(rng, 0.7, 1.2), ry: rng() * 6.28 });
       if (k % 5 === 4) yield;
     }
-    // Cliffs behind: big rocks in the mid distance, one or two a chunk. They cast the moon's shadow over the play
+    // Cliffs behind: big rocks in the mid distance, two or three a chunk. They cast the moon's shadow over the play
     // plane (the low moon shines between them in shafts), which is most of the forest's darkness.
-    const nc = 1 + (rng() < 0.6 ? 1 : 0);
+    const nc = 2 + (rng() < 0.3 ? 1 : 0);
     for (let k = 0; k < nc; k++) {
       const z = range(rng, -90, -260), x = range(rng, d.x0, d.x1), s = range(rng, 18, 45);
       put(`rock${Math.floor(rng() * nR)}`, { x, y: g.groundY(x, z) - s * 0.2, z, s, ry: rng() * 6.28 });
