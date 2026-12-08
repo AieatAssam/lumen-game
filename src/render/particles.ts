@@ -131,7 +131,7 @@ void main() {
     if (r3.w > 0.5) { // ring in the XZ plane: r3.x radius, r3.y radial speed
       float a = 6.2831853 * (float(k) + h1.x) / r0.y;
       vec3 dir = vec3(cos(a), 0.0, sin(a));
-      pos = r1.xyz + dir * r3.x * (0.8 + 0.4 * h1.y) + vec3(0.0, (h1.z - 0.5) * 0.1, 0.0);
+      pos = r1.xyz + dir * r3.x * (0.5 + 1.0 * h1.y) + vec3(0.0, (h1.z - 0.5) * 0.25, 0.0);
       vel = r2.xyz + dir * r3.y * (0.75 + 0.5 * h2.x) + ball(h2) * r2.w;
     } else {
       pos = r1.xyz + (h1 * 2.0 - 1.0) * r3.xyz;
@@ -262,7 +262,7 @@ void main() {
 
   // Fade in (seconds) and out (fraction of life): nothing pops.
   vec2 fd = t == 1 ? vec2(0.12, 0.35) : t == 2 ? vec2(0.0, 0.5) : t == 3 ? vec2(1.2, 0.12) : t == 4 ? vec2(0.8, 0.6)
-          : t == 5 ? vec2(0.25, 0.6) : t == 6 ? vec2(2.0, 0.25) : vec2(0.0, 0.7);
+          : t == 5 ? vec2(0.25, 0.6) : t == 6 ? vec2(2.0, 0.25) : vec2(0.06, 0.7);
   float fade = (fd.x > 0.0 ? smoothstep(0.0, fd.x, age) : 1.0) * (1.0 - smoothstep(1.0 - fd.y, 1.0, f));
 
   vec3 toCam = cameraPosition - pos;
@@ -553,9 +553,10 @@ export class Particles extends Pass {
   shockwave(x: number, y: number, z: number, strength = 1): void {
     wind.impulse(x, y, z, 16 * strength, 11);
     const p = this.ringParams;
-    Object.assign(p, { x, y: y + 0.05, z, vx: 0, vy: 0.4, vz: 0, velSpread: 0.6, temperature: 3600, brightness: 5 * strength, life: 0.55, size: 0.02 });
-    this.push('ring', Math.round(420 * strength), p, 1, 0.25, 10 * strength);
-    Object.assign(p, { vy: 0.8, velSpread: 0.5, brightness: 0.6, life: 2.2, size: 0.25, temperature: 0 });
+    p.x = x; p.y = y + 0.08; p.z = z; p.vx = 0; p.vy = 0.6; p.vz = 0; p.velSpread = 1.2;
+    p.temperature = 3600; p.brightness = 5 * strength; p.life = 0.55; p.size = 0.02;
+    this.push('ring', Math.round(420 * strength), p, 1, 0.35, 10 * strength);
+    p.vy = 0.8; p.velSpread = 0.5; p.brightness = 0.6; p.life = 2.2; p.size = 0.25;
     this.push('smoke', Math.round(36 * strength), p, 1, 0.4, 4.5 * strength);
   }
 
