@@ -4,7 +4,7 @@ import { mulberry32 } from '../rng';
 import { worldUniforms } from './materials';
 import type { Ground } from '../world/terrain';
 import { CHAR_FOOT } from '../game/physics';
-import { levelBoxes, surfaceAt, type Box } from '../world/level';
+import { surfaceAt, type Box } from '../world/level';
 import { Cloth, type Capsule, type ClothBody } from './cloth';
 import { COMBAT } from '../game/combat';
 
@@ -192,7 +192,7 @@ export class Player {
     this.upper = [limb(0.05, ARM_UP), limb(0.05, ARM_UP)];
     this.lower = [limb(0.045, ARM_LO), limb(0.045, ARM_LO)];
 
-    this.boxes = levelBoxes(ground);
+    this.boxes = ground.boxes; // live: the stream keeps it to the loaded chunks
 
     this.light = new THREE.PointLight(0xffffff, 1, 10, 2);
     this.light.castShadow = true;
@@ -403,7 +403,7 @@ export class Player {
   }
 
   /** Height the feet stand on at world x: terrain, or the top of a level box the feet are at or above. */
-  private surface(wx: number, feetY: number): number { return surfaceAt(this.ground, this.boxes, wx, feetY); }
+  private surface(wx: number, feetY: number): number { return surfaceAt(this.ground, wx, feetY); }
 
   private clothBody(p: Pose): ClothBody {
     const k = this.skel;

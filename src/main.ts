@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { ashForestFx, buildAshForest, CAMERA_DISTANCE } from './world/ashForest';
+import { ashForestFx, buildAshForest, CAMERA_DISTANCE, followMoon, streamLevel } from './world/ashForest';
+import { LevelData, START_X, LEVEL_CHUNKS } from './world/levelgen';
 import { Particles, spawnParams, TIER_CAPACITY, type Tier } from './render/particles';
 import { worldUniforms } from './render/materials';
 import { VolumetricPass } from './render/volumetric';
@@ -9,7 +10,7 @@ import { DEMOS, LiveInput, demoInput, type RawInput } from './game/input';
 import { Game } from './game/game';
 import { CHAR_FOOT, initRapier } from './game/physics';
 import { LEVEL } from './world/terrain';
-import { FireText, styleForLuminance } from './ui/fireText';
+import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
 import { Menu, SAVE_FLAG } from './ui/menu';
 import { PromptHUD } from './ui/prompts';
 import { Music } from './audio/music';
@@ -18,7 +19,8 @@ import { Crawlers } from './game/crawler';
 
 // URL: ?seed=<int>&luminance=<0..1>&still=1 (still freezes shader time), ?demo=run-jump|wall|ledge (scripted input,
 // skips the menu), ?tier=high|medium|low (particle capacity), ?fx=sparks|embers|smoke|shockwave|all|stress (scripted effects,
-// skips the menu), ?menu=0 (start playing), ?screen=main|pause|controls|settings (open a menu for capture), ?overlay=1 (F3 debug overlay).
+// skips the menu), ?menu=0 (start playing), ?screen=main|pause|controls|settings (open a menu for capture), ?overlay=1 (F3 debug overlay),
+// ?at=<metres> (start that far along the level from the usual start, on the nearest safe ground; for screenshots).
 const music = new Music();
 const q = new URLSearchParams(location.search);
 const seed = Number.parseInt(q.get('seed') ?? '1', 10) || 1;
@@ -30,11 +32,11 @@ const screenParam = q.get('screen');
 const tier: Tier = (q.get('tier') ?? 'high') in TIER_CAPACITY ? (q.get('tier') ?? 'high') as Tier : 'high';
 const fxMode = q.get('fx');
 
-declare global { interface Window { __lumen: { ready: boolean; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null } } }
+declare global { interface Window { __lumen: { ready: boolean; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null } } }
 // ?step=1: the simulation only advances to window.__lumen.target (set by capture scripts), so frame strips
 // sample exact, consecutive simulation times regardless of how slowly the headless browser renders.
 const stepMode = q.get('step') === '1';
-window.__lumen = { ready: false, frameMs: 0, fxMs: { sim: 0, draw: 0 }, time: 0, target: 0, px: 0.5, py: 0.5, audio: () => ({ state: music.state, rms: music.rms() }), fx: () => fx.debugCounts(), screen: () => menu.screen };
+window.__lumen = { ready: false, programs: 0, draws: 0, frameMs: 0, fxMs: { sim: 0, draw: 0 }, time: 0, target: 0, px: 0.5, py: 0.5, audio: () => ({ state: music.state, rms: music.rms() }), fx: () => fx.debugCounts(), screen: () => menu.screen };
 
 await initRapier();
 
@@ -72,10 +74,14 @@ if (off.has('shadowupdate')) { renderer.shadowMap.autoUpdate = false; renderer.s
 
 // Debug: ?zoom=<n> narrows the lens to inspect the figure up close (camera distance unchanged).
 camera.fov = 18 / Math.max(1, Number(q.get('zoom') ?? 1) || 1);
-const game = new Game(world.ground, world.player, camera, demo ? DEMOS[demo].startX : 0);
-// Crawlers: the test level's own, away from spawn and from the movement demos' paths; demos place their own.
-const LEVEL_CRAWLERS = [33, 42, 127, 146];
-const crawlers = new Crawlers(scene, game.phys, world.ground, fx, demo ? DEMOS[demo].crawlers ?? [] : fxMode ? [] : LEVEL_CRAWLERS);
+const startX = demo ? DEMOS[demo].startX : safeStart(START_X + (Number(q.get('at')) || 0));
+const game = new Game(world.ground, world.player, camera, startX);
+const stream = streamLevel(world, game.phys, startX);
+game.onTeleport = (x) => { stream.update(x); stream.flush(); };
+// Crawlers: every crawler of the level (they wake only inside the streamed window); demos place their own.
+const levelCrawlers: number[] = [];
+for (let i = 0; i < LEVEL_CHUNKS; i++) levelCrawlers.push(...world.level.chunk(i).crawlers);
+const crawlers = new Crawlers(scene, game.phys, world.ground, fx, demo ? DEMOS[demo].crawlers ?? [] : fxMode ? [] : levelCrawlers);
 game.enemies = crawlers;
 scene.add(world.player.flash, world.player.arc);
 // One shared, shadowless light for short effects: the dash streak and a crawler's dying glow. Always in the scene,
@@ -94,15 +100,25 @@ const sample = (t: number): RawInput => {
   if (!r.jump && r.move === 0) gate = false;
   return { move: 0, jump: false, attack: false, dash: false };
 };
-const startX = demo ? DEMOS[demo].startX : 0;
-const ledgeTop = Math.max(world.ground.height(LEVEL.ledgeX0), world.ground.height((LEVEL.ledgeX0 + LEVEL.ledgeX1) / 2), world.ground.height(LEVEL.ledgeX1)) + LEVEL.ledgeH;
+const ledgeBox = world.level.chunk(LevelData.indexAt(LEVEL.ledgeX0 + 1)).boxes.find((b) => b.kind === 'step')!;
+const ledgeTop = ledgeBox.cy + ledgeBox.hy;
+/** Nearest ground at or after x that is not in a pit or inside a block. */
+function safeStart(x: number): number {
+  for (let t = x; t < x + 64; t += 0.25) {
+    const c = world.level.chunk(LevelData.indexAt(t)), h = world.level.height(t);
+    if (c.pits.some((p) => t > p.x0 - 1 && t < p.x1 + 1)) continue;
+    if (c.boxes.some((b) => Math.abs(t - b.cx) < b.hx + 0.6 && b.cy - b.hy < h + 2)) continue;
+    return t;
+  }
+  return x;
+}
 
 // Fire text over the 3D frame, drawn after post-processing. Menus, prompts, title.
 const ft = new FireText();
 const ui = document.createElement('div');
 ui.style.cssText = 'position:fixed;inset:0;pointer-events:none;';
 document.body.appendChild(ui);
-let started = !!demo || !!fxMode;
+let started = !!demo || !!fxMode || q.get('menu') === '0';
 const menu = new Menu(ft, ui, music, {
   newGame: () => { started = true; menu.close(); gate = true; localStorage.setItem(SAVE_FLAG, '1'); },
   resume: () => { menu.close(); gate = true; },
@@ -111,7 +127,7 @@ const menu = new Menu(ft, ui, music, {
 const promptHUD = new PromptHUD(ft);
 const seen = new Set<string>();
 if (screenParam) menu.show(screenParam as 'main');
-else if (demo || fxMode) menu.close();
+else if (started) menu.close();
 else menu.show('main');
 const gestureStart = () => music.start();
 for (const ev of ['pointerdown', 'keydown', 'touchend']) addEventListener(ev, gestureStart, { once: true });
@@ -141,7 +157,7 @@ addEventListener('keydown', (e) => {
 });
 
 // Particles: the forest's embers, smoke, ash and dust; the player's trail of motes; scripted debug effects.
-const forestFx = ashForestFx(fx, world);
+const forestFx = ashForestFx(fx, world, stream);
 const trailTemp = 1500 + 2900 * Math.pow(luminance, 0.9) + 600;
 const trail = fx.emitter('mote', spawnParams({ bx: 0.22, by: 0.45, bz: 0.15, vy: 0.2, velSpread: 0.35, temperature: trailTemp, brightness: 4 + 26 * luminance, life: 1.6 + 1.6 * luminance, size: 0.007 }), 3 + 70 * luminance);
 const fxP = spawnParams();
@@ -180,11 +196,13 @@ fx.onTick = (t) => {
   fxNext = t + (fxMode === 'sparks' ? 1.5 : 3);
 };
 fx.compile();
+renderer.compile(scene, camera); // every mesh kind the stream uses exists now (empty bands included): no compiles mid-play
 if (q.get('nocloak') === '1') world.player.setCloakVisible(false);
 const timer = new THREE.Timer();
 const tmpV = new THREE.Vector3();
 let dashGlow = 0;
 let benchFight = false;
+let endLabel: FireLabel | undefined, endAlpha = 0;
 let frames = 0;
 let cpuMs = 0, drawCalls = 0;
 addEventListener('keydown', (e) => {
@@ -238,7 +256,16 @@ function frame(): void {
     x: game.x, vx: game.move.vx, grounded: game.grounded, y: game.y, device: live.device, seen, ledgeTop,
   }, luminance, window.innerWidth, window.innerHeight, startX, running);
   world.player.updateMatrices();
+  // Level streaming: chunk sets follow the camera; geometry builds in a slice of each frame (all at once in step mode,
+  // so captures are deterministic). Crawlers wake only inside the loaded window; the moon's shadow follows.
+  stream.update(camera.position.x);
+  stream.work(stepMode ? Infinity : undefined);
+  followMoon(world, camera.position.x);
+  [crawlers.lo, crawlers.hi] = stream.activeRange();
   forestFx.update(camera.position.x, camera.position.y);
+  // The boss arena is reserved for Milestone 4c: reaching it ends the level for now.
+  if (running && !endLabel && game.x > world.level.arena.x0 + 4) endLabel = new FireLabel('To be continued', Math.min(46, Math.max(22, window.innerHeight * 0.045)), styleForLuminance(luminance));
+  if (endLabel) { endAlpha = Math.min(1, endAlpha + dt * 0.5); endLabel.alpha = endAlpha; ft.add(endLabel, window.innerWidth / 2, window.innerHeight * 0.3); }
   trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
   trail.active = started;
   const dashing = running && game.dashing;
@@ -253,6 +280,7 @@ function frame(): void {
   if (frames === 1) fx.prewarm(6); // after one rendered frame, so embers collide against real depth
   else if (frames > 1) fx.update(stepMode ? Math.max(0, window.__lumen.target - fx.time) : dt, stepMode ? 1e6 : undefined);
   window.__lumen.time = game.simTime;
+  window.__lumen.programs = renderer.info.programs?.length ?? 0;
   const sp = focusC ? tmpV.set(focusC.mesh.position.x, focusC.mesh.position.y, 0).project(camera) : world.player.group.position.clone().setY(world.player.group.position.y + 0.9).project(camera);
   window.__lumen.px = sp.x * 0.5 + 0.5; window.__lumen.py = 0.5 - sp.y * 0.5;
 
@@ -260,7 +288,7 @@ function frame(): void {
   renderer.info.reset();
   post.composer.render();
   ft.render(renderer);
-  drawCalls = renderer.info.render.calls;
+  drawCalls = window.__lumen.draws = renderer.info.render.calls;
   cpuMs += (performance.now() - t0 - cpuMs) * 0.05;
   if (overlayOn && frames % 6 === 0) {
     overlay.textContent = [
@@ -268,6 +296,7 @@ function frame(): void {
       `draws   ${drawCalls}   seed ${seed}   luminance ${luminance.toFixed(2)}`,
       `fx      ${fx.liveCount().toLocaleString()} / ${fx.capacity.toLocaleString()} particles   tier ${fx.tier}`,
       `input   ${demo ? `demo ${demo}` : 'live'}   tick ${game.tick}`,
+      `level   chunk ${LevelData.indexAt(game.x)}/${LEVEL_CHUNKS} ${world.level.chunk(LevelData.indexAt(game.x)).section}   live ${stream.liveNear} near ${stream.liveMid} mid   jobs ${stream.pending}   checkpoint ${game.checkpoint.toFixed(0)}   programs ${renderer.info.programs?.length}`,
       game.info,
     ].join('\n');
   }

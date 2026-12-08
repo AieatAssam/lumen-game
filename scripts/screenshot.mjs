@@ -46,7 +46,7 @@ try {
   }
   if (process.env.FXSTATS) console.log(`Particles (by type id 0-7): ${JSON.stringify(await page.evaluate(() => window.__lumen.fx()))}`);
   console.log(`Particle passes: ${JSON.stringify(await page.evaluate(() => window.__lumen.fxMs), (k, v) => typeof v === 'number' ? +v.toFixed(2) : v)} ms`);
-  console.log(`Frame time: ${(await page.evaluate(() => window.__lumen.frameMs)).toFixed(1)} ms`);
+  console.log(`Frame time: ${(await page.evaluate(() => window.__lumen.frameMs)).toFixed(1)} ms; draw calls ${await page.evaluate(() => window.__lumen.draws)}`);
   const webgl2 = await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'));
   console.log(`WebGL2 available: ${webgl2}`);
   mkdirSync('screenshots', { recursive: true });

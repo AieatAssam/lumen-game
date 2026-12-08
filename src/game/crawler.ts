@@ -6,7 +6,7 @@ import { LimbRig, segmentGeometry, type LimbSpec } from '../render/limbRig';
 import { proceduralMaterial, type CharUniforms } from '../render/materials';
 import { Spring } from '../render/player';
 import { spawnParams, type Particles } from '../render/particles';
-import { levelBoxes, surfaceAt } from '../world/level';
+import { surfaceAt } from '../world/level';
 import { fbm2, valueNoise2D } from '../rng';
 import type { Ground } from '../world/terrain';
 
@@ -206,10 +206,12 @@ export class Crawlers {
   /** Strongest death glow this tick, for the shared effects light. */
   glowX = 0; glowY = 0; glow = 0;
   private hit: CrawlerHit = { x: 0, y: 0, killed: false };
+  /** Streamed range of patrol centres: only these crawlers think, collide and draw (their chunks' colliders are loaded). */
+  lo = -Infinity; hi = Infinity;
+  private on(c: Crawler): boolean { return c.active && c.home >= this.lo && c.home <= this.hi; }
 
   constructor(scene: THREE.Scene, phys: Physics, ground: Ground, private readonly fx: Particles, xs: number[]) {
-    const boxes = levelBoxes(ground);
-    const surface = (x: number, y: number) => surfaceAt(ground, boxes, x, y - RIDE);
+    const surface = (x: number, y: number) => surfaceAt(ground, x, y - RIDE);
     const geo = bodyGeometry();
     this.kcc = phys.world.createCharacterController(0.02);
     this.kcc.setMaxSlopeClimbAngle(55 * Math.PI / 180);
@@ -228,13 +230,13 @@ export class Crawlers {
   step(dt: number, px: number, py: number, alive: boolean, hurt: (amount: number, fromX: number) => void): void {
     this.glow = 0;
     for (const c of this.list) {
-      if (!c.active) continue;
+      if (!this.on(c)) continue;
       c.step(dt, this.kcc, px, py, alive, hurt, this.fx);
       if (c.glow > this.glow) { this.glow = c.glow; this.glowX = c.x; this.glowY = c.y + 0.3; }
     }
   }
 
-  freeze(): void { for (const c of this.list) if (c.active) c.freeze(); }
+  freeze(): void { for (const c of this.list) if (this.on(c)) c.freeze(); }
 
   /**
    * A strike sweeping play-plane x from xa to xb at height y (swing or dash). Calls onHit for each crawler hit.
@@ -244,7 +246,7 @@ export class Crawlers {
     const lo = Math.min(xa, xb) - 0.55, hi = Math.max(xa, xb) + 0.55;
     let n = 0;
     for (const c of this.list) {
-      if (!c.active || c.x < lo || c.x > hi || Math.abs(c.y + 0.25 - y) > 1.25) continue;
+      if (!this.on(c) || c.x < lo || c.x > hi || Math.abs(c.y + 0.25 - y) > 1.25) continue;
       if (c.strike(dmg, fromDir, id) > 0) {
         n++;
         this.hit.x = c.x; this.hit.y = c.y + 0.3; this.hit.killed = c.s.mode === 'dead';
@@ -256,13 +258,15 @@ export class Crawlers {
 
   render(alpha: number): void {
     this.list.forEach((c, i) => {
-      if (c.active) c.render(alpha, this.legs, i * SEGS);
+      const on = this.on(c);
+      if (c.active) c.mesh.visible = on;
+      if (on) c.render(alpha, this.legs, i * SEGS);
       else for (let k = 0; k < SEGS; k++) this.legs.setMatrixAt(i * SEGS + k, ZERO);
     });
     this.legs.instanceMatrix.needsUpdate = true;
   }
 
   /** Benchmark: show or hide every crawler. */
-  setVisible(v: boolean): void { for (const c of this.list) c.mesh.visible = v && c.active; this.legs.visible = v && this.list.length > 0; }
+  setVisible(v: boolean): void { for (const c of this.list) c.mesh.visible = v && this.on(c); this.legs.visible = v && this.list.length > 0; }
 }
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
