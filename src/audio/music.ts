@@ -30,6 +30,9 @@ export class Music {
   private lum = 0;
   private settings: Settings = loadSettings();
 
+  /** The effects bus for one-shot sounds (sfx.ts), or null before the first user gesture. */
+  effectsBus(): { ctx: AudioContext; out: AudioNode } | null { return this.ctx ? { ctx: this.ctx, out: this.fx } : null; }
+
   /** Call from a user gesture (pointer, key or touch). Idempotent. */
   start(): void {
     if (this.ctx) { void this.ctx.resume(); return; }

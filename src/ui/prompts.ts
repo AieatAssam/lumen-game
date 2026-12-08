@@ -2,6 +2,7 @@ import { FireText, FireLabel, styleForLuminance } from './fireText';
 import { actionKeys } from './menu';
 import type { Device } from '../game/input';
 import { LEVEL } from '../world/terrain';
+import { DASH_UNLOCKED } from '../game/combat';
 
 // Contextual prompts: one line at a time, shown when first relevant, faded once the player does the thing.
 // To teach a new power, add a trigger here: `when` says when it is relevant, `done` latches it off, `text` is the line.
@@ -31,6 +32,9 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'slide', when: (c) => nearWall(c) && !c.seen.has('wallSlide'), done: 'wallSlide', text: () => 'Keep moving into the wall to slide down it' },
   { id: 'walljump', when: (c) => nearWall(c) && c.seen.has('wallSlide') && !c.seen.has('wallJump'), done: 'wallJump', text: (d) => `${actionKeys('jump', d)} while sliding to jump off the wall` },
   { id: 'ledge', when: (c) => nearLedge(c) && c.seen.has('wallJump') && !c.seen.has('ledge'), done: 'ledge', text: () => 'Jump up onto the ledge' },
+  { id: 'attack', when: (c) => c.seen.has('jump'), done: 'attack', text: (d) => `${actionKeys('attack', d)}   strike outward with light` },
+  // Flare Dash is gated behind DASH_UNLOCKED (Milestone 4 flips it after the first boss).
+  { id: 'dash', when: (c) => DASH_UNLOCKED && c.seen.has('attack'), done: 'dash', text: () => 'Shift or C   flare dash through enemies' },
 ];
 
 /** First prompt whose trigger is relevant and not yet done. */

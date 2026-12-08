@@ -122,6 +122,9 @@ export class Player {
   /** Attack swing: seconds left, and a short light that flashes at the strike. */
   private atkT = 0; private atkAge = 1;
   readonly flash: THREE.PointLight;
+  /** Health and hurt dimming, 0..1 of the figure's light, set by Game each tick. */
+  dimK = 1;
+  private lightBase = 1;
   private readonly skel: Skeleton = {
     hip: { x: 0, y: 0 }, shoulder: { x: 0, y: 0 }, headC: { x: 0, y: 0 },
     knee: [{ x: 0, y: 0 }, { x: 0, y: 0 }], foot: [{ x: 0, y: 0 }, { x: 0, y: 0 }], toe: [{ x: 0, y: 0 }, { x: 0, y: 0 }],
@@ -265,10 +268,11 @@ export class Player {
     aL = mix(aL, -2.5, p.wallK); aR = mix(aR, 0.55, p.wallK); eL = mix(eL, 0.2, p.wallK); eR = mix(eR, 0.9, p.wallK);
     // Swing: the right arm pulls back (anticipation), snaps forward at the strike, then the spring carries it through.
     this.atkT = Math.max(0, this.atkT - dt); this.atkAge += dt;
+    this.light.intensity = this.lightBase * this.dimK; this.leak.intensity = this.light.intensity * 0.5;
     if (this.atkT > 0) {
       const ph = 1 - this.atkT / ATTACK_TIME;
-      if (ph < 0.4) { aR = mix(aR, -1.1, sstep(ph, 0, 0.4)); eR = mix(eR, 1.4, sstep(ph, 0, 0.4)); }
-      else { aR = 1.3; eR = 0.2; }
+      if (ph < 0.4) { aR = mix(aR, -1.5, sstep(ph, 0, 0.4)); eR = mix(eR, 1.6, sstep(ph, 0, 0.4)); }
+      else { aR = 1.5; eR = 0.2; }
     }
     p.armL = sp.armL.step(aL, 220, 20, dt); p.armR = sp.armR.step(aR, 220, 20, dt);
     this.flash.position.set(p.rx + this.facing * 0.9, p.ry + 1.2, 0.3);
@@ -401,7 +405,8 @@ export class Player {
     // Ember red at a spark, through gold, to a warm white: never the cold white that greys the world.
     const temp = 1500 + 2900 * Math.pow(lum, 0.9);
     this.light.color.copy(kelvin(temp, this.tmp));
-    this.light.intensity = 4 + 260 * Math.pow(lum, 1.5);
+    this.lightBase = 4 + 260 * Math.pow(lum, 1.5);
+    this.light.intensity = this.lightBase * this.dimK;
     this.light.distance = 6 + 44 * lum;
     this.light.shadow.camera.far = this.light.distance;
     this.leak.color.copy(this.light.color);

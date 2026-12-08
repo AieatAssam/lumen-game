@@ -13,6 +13,7 @@ import { FireText, styleForLuminance } from './ui/fireText';
 import { Menu, SAVE_FLAG } from './ui/menu';
 import { PromptHUD } from './ui/prompts';
 import { Music } from './audio/music';
+import { sfxAttack, sfxPlayerHurt } from './audio/sfx';
 
 // URL: ?seed=<int>&luminance=<0..1>&still=1 (still freezes shader time), ?demo=run-jump|wall|ledge (scripted input,
 // skips the menu), ?tier=high|medium|low (particle capacity), ?fx=sparks|embers|smoke|shockwave|all|stress (scripted effects,
@@ -71,6 +72,8 @@ if (off.has('shadowupdate')) { renderer.shadowMap.autoUpdate = false; renderer.s
 // Debug: ?zoom=<n> narrows the lens to inspect the figure up close (camera distance unchanged).
 camera.fov = 18 / Math.max(1, Number(q.get('zoom') ?? 1) || 1);
 const game = new Game(world.ground, world.player, camera, demo ? DEMOS[demo].startX : 0);
+game.onHurt = () => { const o = music.effectsBus(); if (o) sfxPlayerHurt(o); };
+let hurtDone = false; // ?fx=hurt: one scripted hit after the first second, so the reaction can be captured
 const live = new LiveInput();
 // After leaving a menu, input held from before is ignored until every control is released (no accidental jump).
 let gate = false;
@@ -185,6 +188,7 @@ function frame(): void {
   const alpha = running ? game.advance(dt, sample) : 1;
   if (running) {
     const ev = game.drainEvents();
+    if (ev.attack) { const o = music.effectsBus(); if (o) sfxAttack(o); seen.add('attack'); }
     if (ev.attack) fx.burst('spark', 60, Object.assign(fxP, { x: game.x + game.facing * 1.0, y: game.y + 1.1, z: 0.1, bx: 0.1, by: 0.1, bz: 0.05, vx: 2.5 * game.facing, vy: 1, velSpread: 4, temperature: 3300, brightness: 30, life: 0.6, size: 0.005, resting: false, randomAge: false }));
     if (ev.jump) seen.add('jump');
     if (ev.wallJump) seen.add('wallJump');
@@ -193,6 +197,7 @@ function frame(): void {
     if (Math.abs(game.move.vx) > 1) seen.add('move');
     if (game.grounded && game.x > LEVEL.ledgeX0 && game.x < LEVEL.ledgeX1 && game.y > ledgeTop + CHAR_FOOT - 0.15) seen.add('ledge');
   }
+  if (fxMode === 'hurt' && !hurtDone && running && game.simTime > 1) { hurtDone = true; game.damagePlayer(1, game.x - 1); }
   game.render(alpha);
   if (!started) { // main menu: the figure stays in frame, the camera drifts slowly around it, as in the look test
     camera.position.x += 1.2 * Math.sin(t * 0.03);

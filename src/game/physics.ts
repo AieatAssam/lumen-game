@@ -55,6 +55,9 @@ export class Physics {
   }
 
   /** Moves the character by the desired delta, updates contacts. Returns the actual position. */
+  /** Moves the body instantly (respawn). Contacts are refreshed on the next move. */
+  teleport(x: number, y: number): void { this.body.setTranslation({ x, y }, true); }
+
   move(x: number, y: number, dx: number, dy: number): { x: number; y: number; vx: number; vy: number } {
     this.kcc.computeColliderMovement(this.collider, { x: dx, y: dy });
     const m = this.kcc.computedMovement();

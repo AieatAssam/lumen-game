@@ -4,7 +4,7 @@ import { LEVEL, type Ground } from '../world/terrain';
 import { newMoveState, stepController, TUNING, type Events, type Input, type MoveState } from './controller';
 import { CHAR_FOOT, Physics } from './physics';
 import type { RawInput } from './input';
-import { COMBAT, newCombatState, tickCombat, tryAttack, type CombatState } from './combat';
+import { COMBAT, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, type CombatState } from './combat';
 
 export const DT = 1 / 60;
 const MAX_FRAME = 0.25;
@@ -26,6 +26,12 @@ export class Game {
   private prevJump = false;
   private prevAttack = false;
   readonly combat: CombatState = newCombatState();
+  /** Sideways knock from a hit, decays each tick and adds to the body's motion. */
+  private knock = 0;
+  /** Seconds of hurt dimming left. */
+  private hurtT = 0;
+  /** Called on a hit that lands (sound). */
+  onHurt?: () => void;
   /** Controller events since the last drainEvents(), for prompts. shortHop: jump released while still rising. attack: a swing started. */
   private pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false, attack: false };
   drainEvents(): { jump: boolean; wallJump: boolean; wallSlide: boolean; shortHop: boolean; attack: boolean } {
@@ -36,7 +42,9 @@ export class Game {
   /** Facing for attacks and dashes: the last direction of travel. */
   get facing(): number { return this.player.facing; }
 
+  private readonly startX: number;
   constructor(private readonly ground: Ground, private readonly player: Player, private readonly camera: THREE.PerspectiveCamera, startX: number) {
+    this.startX = startX;
     this.phys = new Physics(ground, startX);
     player.reset(startX);
     this.x = this.prevX = startX;
@@ -71,8 +79,11 @@ export class Game {
     this.pending.wallSlide ||= this.move.wallSliding;
     this.pending.shortHop ||= rising;
     tickCombat(this.combat, DT);
+    const kx = this.knock; this.knock *= Math.exp(-9 * DT); if (Math.abs(this.knock) < 0.05) this.knock = 0;
+    this.hurtT = Math.max(0, this.hurtT - DT);
+    this.player.dimK = (0.35 + 0.65 * this.combat.hp / COMBAT.maxHealth) * (1 - 0.6 * (this.hurtT / 0.35));
     if (input.attack && tryAttack(this.combat)) { this.pending.attack = true; this.player.punch(); }
-    const r = this.phys.move(this.x, this.y, this.move.vx * DT, this.move.vy * DT);
+    const r = this.phys.move(this.x, this.y, (this.move.vx + kx) * DT, this.move.vy * DT);
     // Motion blocked by a wall or a floor/ceiling kills velocity in that axis, so the controller does not build
     // up against them. Climbing a slope also shortens the horizontal step; that must not count as blocked, or
     // the run stalls at a crawl on every hill.
@@ -87,6 +98,27 @@ export class Game {
     });
     this.stepCamera();
     this.tick++;
+  }
+
+  /** A hit on the player: knock away from the source, brief invulnerability, dim the light; respawn at zero health. */
+  damagePlayer(amount: number, fromX: number): void {
+    if (takeDamage(this.combat, amount) === 0) return;
+    this.knock = (this.x >= fromX ? 1 : -1) * COMBAT.hurtKnock;
+    this.move.vy = 4;
+    this.hurtT = 0.35;
+    this.onHurt?.();
+    if (this.combat.hp <= 0) this.respawn();
+  }
+
+  /** Back to the start with full health and a short invulnerability window. */
+  respawn(): void {
+    const x = this.startX, y = this.ground.height(x) + CHAR_FOOT;
+    this.phys.teleport(x, y);
+    this.x = this.prevX = x; this.y = this.prevY = y;
+    this.camX = this.prevCamX = x; this.camY = this.prevCamY = this.ground.height(x) + 1.7;
+    this.move.vx = 0; this.move.vy = 0; this.knock = 0;
+    resetCombat(this.combat);
+    this.combat.invuln = COMBAT.invulnTime;
   }
 
   // Spring follow with look-ahead: the target leads the player along its velocity; the spring overshoots slightly.
