@@ -71,6 +71,7 @@ const progression = saved ?? new Progression(); // motes, upgrades and powers: s
 if (q.get('biome') === 'city') progression.enterCity();
 if (q.get('biome') === 'caverns') { progression.enterCity(); progression.enterCaverns(); }
 if (q.get('biome') === 'peaks') progression.enterPeaks();
+if (q.get('biome') === 'core') progression.enterCore();
 const biome: Biome = progression.biome;
 const music = new Music(biome);
 const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(progression.toJSON())); } catch { /* storage blocked: play on unsaved */ } };
@@ -226,7 +227,7 @@ const echoGeo = new THREE.CapsuleGeometry(0.2, 0.95, 4, 10);
 const echoes = Array.from({ length: 8 }, () => { const m = new THREE.Mesh(echoGeo, echoMat.clone()); m.visible = false; scene.add(m); return m; });
 if (q.get('well')) { progression.powers.add('well'); for (let k = 1; k < Number(q.get('well')); k++) progression.upgrades[k === 1 ? 'wellRadius' : 'wellShield'] = 1; }
 // Gravity Well: its core, debris and light exist only in the caverns (other biomes' light count is unchanged).
-const wellFx = biome === 'caverns' || biome === 'peaks' ? new WellFx(scene, game.phys, fx, world.ground) : null;
+const wellFx = biome === 'caverns' || biome === 'peaks' || biome === 'core' ? new WellFx(scene, game.phys, fx, world.ground) : null;
 game.onWell = (kind, x, y) => {
   const o = music.effectsBus();
   if (kind === 'cast') { wellFx?.cast(x, y, game.well!.r); if (o) sfxWellCast(o, WELL.hold); seen.add('well'); return; }
@@ -304,7 +305,7 @@ const menu = new Menu(ft, ui, music, {
   resume: () => { menu.close(); gate = true; },
   quit: () => location.reload(),
 }, () => live.device);
-const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : biome === 'caverns' ? 'Deep under the city the crystals sleep. Wake them.' : biome === 'peaks' ? 'Above the clouds the beacons are cold. Light them through the storm.' : undefined);
+const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : biome === 'caverns' ? 'Deep under the city the crystals sleep. Wake them.' : biome === 'peaks' ? 'Above the clouds the beacons are cold. Light them through the storm.' : biome === 'core' ? 'Beneath everything, the heart of the world is going out. Outshine it.' : undefined);
 const moteCounter = new MoteCounter(ft);
 // ?motes=N: start with N motes banked (debug and demos: a pickup's effect on Luminance is steepest mid-curve).
 if (q.get('motes')) progression.collect(Math.max(0, Number(q.get('motes')) || 0));
@@ -328,7 +329,7 @@ let interactKey = false, padY = false;
 addEventListener('keydown', (e) => { if (e.code === 'KeyE' && !e.repeat) interactKey = true; });
 world.player.radiusK = applyUpgrades(progression);
 // The city follows the forest: its lessons are already learned, only Arc is still to come.
-const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' ? ['well'] : [])] : []);
+const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' || biome === 'core' ? ['well'] : []), ...(biome === 'core' ? ['arc', 'dilation'] : [])] : []);
 if (screenParam) menu.show(screenParam as 'main');
 else if (started) menu.close();
 else menu.show('main');
@@ -548,8 +549,9 @@ function frame(): void {
   // saved in the city and the page reloads behind the veil (the city is a different world to build).
   // The city's end leads down into the crystal caverns the same way.
   // The caverns' end climbs out into the storm peaks.
-  if (biome !== 'peaks' && bossDeadT > 4 && running && game.x > arena.x1 - 4 && !leaving) {
-    leaving = true; if (biome === 'forest') progression.enterCity(); else if (biome === 'city') progression.enterCaverns(); else progression.enterPeaks(); save();
+  // The peaks' end descends into the core.
+  if (biome !== 'core' && bossDeadT > 4 && running && game.x > arena.x1 - 4 && !leaving) {
+    leaving = true; if (biome === 'forest') progression.enterCity(); else if (biome === 'city') progression.enterCaverns(); else if (biome === 'caverns') progression.enterPeaks(); else progression.enterCore(); save();
     veil.style.transition = 'opacity 1.2s ease-in'; veil.style.opacity = '1';
     setTimeout(() => { location.href = `${location.pathname}?seed=${seed}&menu=0`; }, 1300);
   }

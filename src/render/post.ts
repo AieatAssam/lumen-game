@@ -270,7 +270,7 @@ export interface PostChain {
 export function createPost(
   renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera,
   volumetric: VolumetricPass, particles: Pass, focusDistance: number, exposure: number, lensDirt: number, saturation: number,
-  biome: 'forest' | 'city' | 'caverns' | 'peaks' = 'forest', afterRender?: Pass,
+  biome: 'forest' | 'city' | 'caverns' | 'peaks' | 'core' = 'forest', afterRender?: Pass,
 ): PostChain {
   const gradeLUT = biome === 'city' ? cityLUT : biome === 'caverns' ? cavernsLUT : biome === 'peaks' ? peaksLUT : ashForestLUT;
   const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: Number(new URLSearchParams(location.search).get('msaa') ?? 2) });

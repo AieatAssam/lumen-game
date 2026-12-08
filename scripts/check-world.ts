@@ -145,3 +145,15 @@ console.log('check-world: arena flat, open and walkable on 200 seeds');
   assert.equal(dilationLevel(again.powers, (id) => again.level(id)), 3, 'dilation at full strength after the round trip');
   console.log('check-world: caverns -> peaks transition, save round trip (well, Time Dilation and their upgrades), distinct peak ids');
 }
+// The peaks' end descends into the core with all four earlier powers held; the save round-trips it.
+{
+  const p = new Progression();
+  p.enterPeaks(); p.collect(80); p.upgrades.dilateLong = 1; p.checkpoint = 500;
+  p.enterCore();
+  assert.equal(p.biome, 'core'); assert.ok(['dash', 'arc', 'well', 'dilation'].every((k) => p.powers.has(k)), 'the core holds all four earlier powers');
+  assert.equal(p.checkpoint, undefined, 'the core starts at its own start');
+  p.checkpoint = 222;
+  const back = Progression.fromJSON(JSON.parse(JSON.stringify(p.toJSON())) as ProgressionJSON);
+  assert.equal(back.biome, 'core'); assert.equal(back.checkpoint, 222); assert.equal(back.level('dilateLong'), 1); assert.ok(back.powers.has('dilation'));
+  console.log('check-world: peaks -> core transition, save round trip (dilation and its upgrade)');
+}
