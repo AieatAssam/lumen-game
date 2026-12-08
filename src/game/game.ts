@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Player } from '../render/player';
 import { LEVEL, type Ground } from '../world/terrain';
-import { newMoveState, stepController, TUNING, type Events, type Input, type MoveState } from './controller';
+import { GUST, gustAt, newMoveState, stepController, TUNING, type Events, type Input, type MoveState } from './controller';
 import { CHAR_FOOT, moveBody, Physics } from './physics';
 import type { RawInput } from './input';
 import { COMBAT, dashMotion, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
@@ -111,6 +111,8 @@ export class Game {
     this.camFeetY = ground.height(startX);
   }
 
+  /** The gust over the body now (storm peaks): strength 0..1, its warning, and the zone's start (NaN: none). */
+  readonly gust = { k: 0, warn: false, zone: NaN };
   get simTime(): number { return this.tick * DT; }
   get grounded(): boolean { return this.move.grounded; }
 
@@ -170,7 +172,12 @@ export class Game {
       if (!n)
         this.player.flashAt(this.x + f * 1.0, this.y + 0.5, 25); // a miss still lights the arc
     }
-    const r = moveBody(this.phys, this.x, this.y, this.move, kx, DT);
+    // Storm-peak gusts: in a zone, while it blows, the air carries an airborne body back (feet grip on the ground).
+    const gz = this.ground.level.gustZone(this.x);
+    if (gz === gz) { const g = gustAt(this.simTime, gz); this.gust.k = g.k; this.gust.warn = g.warn; } else { this.gust.k = 0; this.gust.warn = false; }
+    this.gust.zone = gz;
+    const drift = this.move.grounded || dashing ? 0 : -GUST.drift * this.gust.k;
+    const r = moveBody(this.phys, this.x, this.y, this.move, kx + drift, DT);
     this.x = r.x; this.y = r.y;
     // Falling into a pit kills; reaching a rest spot on foot makes it the checkpoint.
     if (this.y - CHAR_FOOT < this.ground.killY(this.x)) { this.die(); this.tick++; return; }

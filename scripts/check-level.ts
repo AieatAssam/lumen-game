@@ -12,7 +12,7 @@
 // The level passes if the arena is reachable from the start and every reachable node can still reach the arena
 // without dying (no pocket, no dead end). Fails print the seed and the position.
 import assert from 'node:assert/strict';
-import { CHAR_FOOT, CHAR_RADIUS, newMoveState, stepController, TUNING, type MoveState } from '../src/game/controller.ts';
+import { CHAR_FOOT, CHAR_RADIUS, GUST, newMoveState, stepController, TUNING, type MoveState } from '../src/game/controller.ts';
 import { COMBAT, CRAWLER, dashMotion } from '../src/game/combat.ts';
 import { ENVELOPE, SIM_DT } from '../src/world/envelope.ts';
 import { baseHeight, CHUNK, generateChunk, LEVEL_CHUNKS, LEVEL_X0, LevelData, LIMITS, type ChunkData, SAMPLES, START_X, STEP, type Box } from '../src/world/levelgen.ts';
@@ -26,16 +26,21 @@ const STEP_UP = 0.28;            // largest rise the body walks up between sampl
 interface Surface { x0: number; x1: number; y: (x: number) => number; box: number }
 interface Policy { v0: number; move: number; hold: number }
 
-function verify(lv: LevelData, dash = lv.biome !== 'forest'): { ok: true; nodes: number; flights: number } | { ok: false; why: string } {
+// gust: the storm peaks' gust zones blowing at full strength for the whole search (the worst case: every flight
+// launched or passing through a zone drifts back at GUST.drift; feet on the ground grip, a dash cuts through).
+function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false): { ok: true; nodes: number; flights: number } | { ok: false; why: string } {
   const seed = lv.seed;
   const N = LEVEL_CHUNKS * SAMPLES + 1;
   const H = new Float64Array(N), KILL = new Float64Array(N);
   const boxes: Box[] = [];
+  const zones: [number, number][] = [];
+  const driftAt = (x: number) => zones.some(([a, b]) => x >= a && x <= b) ? -GUST.drift : 0;
   for (let i = 0; i < LEVEL_CHUNKS; i++) {
     const c = lv.chunk(i);
     if (i > 0) assert.equal(c.heights[0], lv.chunk(i - 1).heights[SAMPLES], `seed ${seed}: seam at chunk ${i} does not meet`);
     for (let k = 0; k <= SAMPLES; k++) { H[i * SAMPLES + k] = c.heights[k]; KILL[i * SAMPLES + k] = lv.killY(c.x0 + k * STEP); }
     boxes.push(...c.boxes);
+    if (gust) zones.push(...c.gusts);
   }
   const X1 = LEVEL_X0 + (N - 1) * STEP;
   const hAt = (x: number) => { const f = Math.min(N - 1.001, Math.max(0, (x - LEVEL_X0) / STEP)), k = Math.floor(f); return H[k] + (H[k + 1] - H[k]) * (f - k); };
@@ -130,10 +135,11 @@ function verify(lv: LevelData, dash = lv.biome !== 'forest'): { ok: true; nodes:
     for (let t = 0; t < 240; t++) {
       const p = pol(t);
       stepController(s, { move: p.move, jumpPressed: p.press, jumpHeld: p.held }, { grounded: false, wall }, SIM_DT, TUNING);
-      if (dashAt >= 0 && t >= dashAt && t < dashAt + dashTicks) dashMotion(s, dashDir, (t - dashAt) * SIM_DT, SIM_DT, TUNING.maxSpeed); // Flare Dash (the city): one air dash
+      const dashingNow = dashAt >= 0 && t >= dashAt && t < dashAt + dashTicks;
+      if (dashingNow) dashMotion(s, dashDir, (t - dashAt) * SIM_DT, SIM_DT, TUNING.maxSpeed); // Flare Dash (the city): one air dash
       wall = 0;
       // Horizontal: blocks stop the body and give a wall contact; a terrain face only stops it.
-      let nx = x + s.vx * SIM_DT;
+      let nx = x + (s.vx + (dashingNow ? 0 : driftAt(x))) * SIM_DT;
       const hb = overlap(nx - BW, nx + BW, y - FOOT + 0.03, y + FOOT - 0.03);
       if (hb >= 0) {
         const b = boxes[hb], side = s.vx > 0 ? 1 : -1;
@@ -267,19 +273,20 @@ assert.ok(LIMITS.gapMax < ENVELOPE.flatReach - 2 * BW, 'gaps beyond jump reach')
 assert.ok(LIMITS.stepMax < ENVELOPE.heldApex, 'steps beyond jump height');
 assert.ok(ENVELOPE.chimneyGain(LIMITS.chimneyMin) > 1 && ENVELOPE.chimneyGain(LIMITS.chimneyMax) > 1, 'shaft widths outside the wall-jump envelope');
 assert.ok(LIMITS.dashGapMin > ENVELOPE.flatReach && LIMITS.dashGapMax < ENVELOPE.flatReach + ENVELOPE.dashReach - 2 * BW, 'city dash channels outside the jump-plus-dash envelope');
+assert.ok(LIMITS.gustGapMax < ENVELOPE.gustReach - 2 * BW && LIMITS.gustGapMax >= LIMITS.gapMin + 0.25, 'gust-zone gaps outside the headwind envelope');
 assert.ok(!ENVELOPE.singleWallClimb, 'envelope changed: a single wall can now be climbed (generator assumes shafts)');
 
 // 3. The verifier catches what it must: a level with one chunk replaced by an impossible obstacle fails.
 class Edited extends LevelData {
   edit?: (c: ChunkData) => void;
-  constructor(seed: number, edit: (c: ChunkData) => void, biome: 'forest' | 'caverns' = 'forest') { super(seed, biome); this.edit = edit; }
+  constructor(seed: number, edit: (c: ChunkData) => void, biome: 'forest' | 'caverns' | 'peaks' = 'forest') { super(seed, biome); this.edit = edit; }
   override chunk(i: number): ChunkData {
     const c = super.chunk(i);
     if (i === 20 && this.edit && !(c as { edited?: boolean }).edited) { this.edit(c); (c as { edited?: boolean }).edited = true; }
     return c;
   }
 }
-const plain = (c: ChunkData, biome: 'forest' | 'caverns' = 'forest') => { const b = baseHeight(1, biome); c.heights.forEach((_, k) => { c.heights[k] = b(c.x0 + k * STEP); }); c.boxes.length = 0; c.pits.length = 0; c.features.length = 0; c.crawlers.length = 0; };
+const plain = (c: ChunkData, biome: 'forest' | 'caverns' | 'peaks' = 'forest', seed = 1) => { const b = baseHeight(seed, biome); c.heights.forEach((_, k) => { c.heights[k] = b(c.x0 + k * STEP); }); c.boxes.length = 0; c.pits.length = 0; c.features.length = 0; c.crawlers.length = 0; c.gusts.length = 0; };
 const pitIn = (c: ChunkData, u0: number, w: number, floorBelow: number) => {
   const floor = c.heights[Math.round(u0 / STEP)] - floorBelow;
   for (let k = Math.round(u0 / STEP) + 1; k < Math.round((u0 + w) / STEP); k++) c.heights[k] = floor;
@@ -366,4 +373,39 @@ assert.ok(minutes > 8 && minutes < 12, `estimated traversal ${minutes.toFixed(1)
   }
   console.log(`check-level: caverns ${SEEDS} seeds completable and escapable with Flare Dash (${cn} nodes, ${((performance.now() - t1) / 1000).toFixed(1)} s); dash required on ${needDash} of the first ${Math.min(40, SEEDS)}; highest climb ${rise.toFixed(1)} m; sections ${JSON.stringify(secs)}`);
   assert.ok(needDash > 0, 'the caverns never require Flare Dash');
+}
+
+// 7. The storm peaks: completable and escapable over the same seeds with Flare Dash, both calm and with every gust
+// zone blowing at full strength throughout (a gust can never make a required jump impossible). Mutants: a gap in a
+// gust zone sized for a calm jump but not a gusting one, and a chasm wider than jump plus dash, must fail.
+{
+  const flatPit = (c: ChunkData, u0: number, w: number) => { const f = pitIn(c, u0, w, 14); c.pits.push({ x0: c.x0 + u0, x1: c.x0 + u0 + w, floor: f, ember: false }); };
+  const calmOnly = Math.round((ENVELOPE.flatReach + ENVELOPE.gustReach) / 2 / STEP) * STEP; // between the gusting and the calm reach
+  assert.ok(calmOnly > ENVELOPE.gustReach + 0.1, 'the gust envelope is no tighter than calm');
+  // On a seed that needs no dash (Flare Dash cuts through a gust, so the mutant is judged without it).
+  let ms = 1; while (ms < 400 && !verify(new LevelData(ms, 'peaks'), false).ok) ms++;
+  const gustMutant = (c: ChunkData) => { plain(c, 'peaks', ms); const L = c.heights[48]; for (let k = 0; k <= SAMPLES; k++) { const u = k * STEP, w = u < 6 ? Math.max(0, (u - 1) / 5) : u > 26 ? Math.max(0, (31 - u) / 5) : 1; c.heights[k] += (L - c.heights[k]) * w; } flatPit(c, 12, calmOnly); c.gusts.push([c.x0 + 6, c.x0 + 24]); };
+  { const r0 = verify(new Edited(ms, gustMutant, 'peaks'), false); assert.ok(r0.ok, `mutant precondition: the calm-sized gap is crossable calm (${(r0 as { why?: string }).why})`); }
+  const rg = verify(new Edited(ms, gustMutant, 'peaks'), false, true); // without the dash, which cuts through a gust
+  assert.ok(!rg.ok, 'verifier passed a gust zone whose gap only a calm jump crosses');
+  console.log(`check-level: rejects a gust-zone gap only a calm jump crosses: ${(rg as { why: string }).why}`);
+  const rc = verify(new Edited(1, (c) => { plain(c, 'peaks'); flatPit(c, 10, ENVELOPE.flatReach + ENVELOPE.dashReach + 0.5); }, 'peaks'));
+  assert.ok(!rc.ok, 'verifier passed a peak chasm wider than jump plus dash');
+  console.log(`check-level: rejects a peak chasm wider than jump plus dash: ${(rc as { why: string }).why}`);
+  const t1 = performance.now();
+  let needDash = 0, cn = 0, zones = 0, gaps = 0;
+  const secs: Record<string, number> = {};
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const lv = new LevelData(seed, 'peaks');
+    for (const g of [false, true]) {
+      const r = verify(lv, true, g);
+      if (!r.ok) { console.error(`check-level: peaks seed ${seed}${g ? ' (gusting)' : ''}: ${r.why}`); process.exit(1); }
+      cn += r.nodes;
+    }
+    for (let i = 0; i < LEVEL_CHUNKS; i++) { const c = lv.chunk(i); secs[c.section] = (secs[c.section] ?? 0) + 1; zones += c.gusts.length; gaps += c.pits.filter((p) => c.gusts.some(([a, b]) => p.x0 >= a && p.x1 <= b)).length; }
+    if (seed <= 40 && !verify(new LevelData(seed, 'peaks'), false).ok) needDash++;
+  }
+  console.log(`check-level: peaks ${SEEDS} seeds completable and escapable with Flare Dash, calm and gusting (${cn} nodes, ${((performance.now() - t1) / 1000).toFixed(1)} s); ${zones} gust zones over ${gaps} lethal gaps; dash required on ${needDash} of the first ${Math.min(40, SEEDS)}; gust reach ${ENVELOPE.gustReach.toFixed(2)} m, gust gaps ≤ ${LIMITS.gustGapMax} m; sections ${JSON.stringify(secs)}`);
+  assert.ok(needDash > 0, 'the peaks never require Flare Dash');
+  assert.ok(gaps > SEEDS, 'too few lethal gaps under gusts');
 }

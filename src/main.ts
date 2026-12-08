@@ -216,7 +216,7 @@ game.onWell = (kind, x, y) => {
 if (q.get('arc')) { progression.powers.add('arc'); for (let k = 1; k < Number(q.get('arc')); k++) progression.upgrades[k === 1 ? 'arcChain' : 'arcFork'] = 1; }
 applyArc();
 game.onHurt = () => { const o = music.effectsBus(); if (o) sfxPlayerHurt(o); };
-let hurtDone = false; // ?fx=hurt: one scripted hit after the first second, so the reaction can be captured
+let hurtDone = false, gustFelt = false; // ?fx=hurt: one scripted hit after the first second, so the reaction can be captured
 const live = new LiveInput();
 // After leaving a menu, input held from before is ignored until every control is released (no accidental jump).
 let gate = false;
@@ -335,7 +335,7 @@ addEventListener('keydown', (e) => {
 });
 
 // Particles: the forest's embers, smoke, ash and dust; the player's trail of motes; scripted debug effects.
-const forestFx = biome === 'city' ? cityFx(fx, world as City, stream, progression.relit) : biome === 'caverns' ? cavernFx(fx, world as Caverns, stream, progression.relit) : biome === 'peaks' ? peaksFx(fx, world as Peaks, stream) : ashForestFx(fx, world as AshForest, stream);
+const forestFx = biome === 'city' ? cityFx(fx, world as City, stream, progression.relit) : biome === 'caverns' ? cavernFx(fx, world as Caverns, stream, progression.relit) : biome === 'peaks' ? peaksFx(fx, world as Peaks, stream, () => game.simTime) : ashForestFx(fx, world as AshForest, stream);
 const trailTemp = 1500 + 2900 * Math.pow(luminance, 0.9) + 600;
 const trail = fx.emitter('mote', spawnParams({ bx: 0.22, by: 0.45, bz: 0.15, vy: 0.2, velSpread: 0.35, temperature: trailTemp, brightness: 4 + 26 * luminance, life: 1.6 + 1.6 * luminance, size: 0.007 }), 3 + 70 * luminance);
 const fxP = spawnParams();
@@ -467,6 +467,7 @@ function frame(): void {
     if (ev.wallSlide) seen.add('wallSlide');
     if (ev.shortHop) seen.add('shortHop');
     if (Math.abs(game.move.vx) > 1) seen.add('move');
+    if (game.gust.k > 0.5) gustFelt = true; else if (gustFelt && game.gust.zone !== game.gust.zone) seen.add('gust'); // through a zone that gusted on it
     if (game.grounded && game.x > LEVEL.ledgeX0 && game.x < LEVEL.ledgeX1 && game.y > ledgeTop + CHAR_FOOT - 0.15) seen.add('ledge');
   }
   if (fxMode === 'hurt' && !hurtDone && running && game.simTime > 1) { hurtDone = true; game.damagePlayer(1, game.x - 1); }
@@ -491,6 +492,7 @@ function frame(): void {
     dashUnlocked: game.dashUnlocked && (biome !== 'forest' || bossDeadT > 4),
     arcUnlocked: game.arcLevel > 0,
     wellUnlocked: game.wellLevel > 0,
+    gustNear: biome === 'peaks' && 'gust' in forestFx && (forestFx as { gust: number }).gust > 0,
   }, luminance, window.innerWidth, window.innerHeight, startX, running);
   moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
   world.player.updateMatrices();

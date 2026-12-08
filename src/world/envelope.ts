@@ -2,7 +2,7 @@
 // flight: no numbers are copied from the controller. The level generator keeps every obstacle inside this
 // envelope with a margin; scripts/check-level.ts then proves each generated level passable with the same controller.
 // Pure and erasable TypeScript, so Node runs it under type stripping.
-import { CHAR_RADIUS, newMoveState, stepController, TUNING, type Input } from '../game/controller.ts';
+import { CHAR_RADIUS, GUST, newMoveState, stepController, TUNING, type Input } from '../game/controller.ts';
 import { COMBAT } from '../game/combat.ts';
 
 export const SIM_DT = 1 / 60;
@@ -62,6 +62,8 @@ export interface Envelope {
   chimneyMin: number; chimneyMax: number;
   /** Whether a single wall can be climbed by kicking off it and steering back (it cannot with these constants). */
   singleWallClimb: boolean;
+  /** Farthest centre travel landing level when the whole flight is made in a full headwind gust (storm peaks). */
+  gustReach: number;
   /** Flare Dash: horizontal distance of one dash. A separate ability set: the ash forest may never require it. */
   dashReach: number;
 }
@@ -89,6 +91,7 @@ function compute(): Envelope {
     heldApex: maxOf(held.dy), tapApex: maxOf(tap.dy),
     runSpeed: run, runUp: (run * run) / (2 * TUNING.accelGround),
     flatReach: reachAt(held, 0),
+    gustReach: reachAt({ dx: held.dx.map((x, i) => x - GUST.drift * (i + 1) * SIM_DT), dy: held.dy }, 0),
     reach: (dy: number) => reachAt(held, dy),
     chimneyGain, chimneyMin, chimneyMax, singleWallClimb, dashReach,
   };

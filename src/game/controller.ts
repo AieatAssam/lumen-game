@@ -34,6 +34,21 @@ export const TUNING = {
   wallCoyoteTime: 0.1,
 };
 
+/** Storm-peak gusts: they blow against the way through the level (toward -x) in a fixed cycle per zone: calm, a
+ * telegraphed warning, then the gust. While it blows, an airborne body drifts with the air at up to `drift` m/s; feet
+ * on the ground grip (a player standing still is never pushed off a ledge). Gaps inside gust zones are sized for a
+ * jump made in a full gust (envelope.ts gustReach), and check-level proves every peaks level both calm and in gusts. */
+export const GUST = { drift: 1.0, period: 7.5, warn: 1.6, blow: 2.2, rise: 0.3 };
+/** Gust strength 0..1 at time t for the zone starting at x0, and whether its warning is showing. */
+export function gustAt(t: number, x0: number): { k: number; warn: boolean } {
+  const ph = (t + ((x0 * 0.618) % GUST.period + GUST.period)) % GUST.period;
+  const calm = GUST.period - GUST.warn - GUST.blow;
+  if (ph < calm) return { k: 0, warn: false };
+  if (ph < calm + GUST.warn) return { k: 0, warn: true };
+  const u = ph - calm - GUST.warn;
+  return { k: Math.min(1, u / GUST.rise, (GUST.blow - u) / GUST.rise), warn: false };
+}
+
 export function newMoveState(): MoveState {
   return { vx: 0, vy: 0, grounded: false, wall: 0, wallSliding: false, coyote: 0, buffer: 0, jumping: false, wallLock: 0, lockSide: 0, wallCoyote: 0, coyoteSide: 0 };
 }

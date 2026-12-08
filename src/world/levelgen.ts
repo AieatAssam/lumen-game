@@ -44,6 +44,8 @@ export const LIMITS = {
   /** The city's dash channels: wider than any jump, inside a jump plus Flare Dash with margin. */
   dashGapMin: Math.ceil((ENVELOPE.flatReach + 0.3) / STEP) * STEP,
   dashGapMax: Math.floor((ENVELOPE.flatReach + ENVELOPE.dashReach * 0.55) / STEP) * STEP,
+  /** Gaps inside a storm-peak gust zone: sized for a jump made in a full headwind. */
+  gustGapMax: Math.floor((ENVELOPE.gustReach - 0.35) * 0.78 / STEP) * STEP,
 };
 
 /** Axis-aligned block on the play plane: centre (cx, cy), half extents (hx, hy). */
@@ -56,7 +58,8 @@ export interface Landmark { id: string; kind: LandmarkKind; x: number; y: number
 export interface Pit { x0: number; x1: number; floor: number; ember: boolean; water?: number; shallow?: boolean }
 export type Section = 'tutorial' | 'rolling' | 'gap' | 'steps' | 'shaft' | 'cave' | 'encounter' | 'rest' | 'arena'
   | 'street' | 'rooftops' | 'flooded' | 'collapsed' | 'interior'
-  | 'ledges' | 'bridge' | 'chasm' | 'tunnel' | 'hollow';
+  | 'ledges' | 'bridge' | 'chasm' | 'tunnel' | 'hollow'
+  | 'ridge' | 'climb' | 'exposed';
 
 export interface ChunkData {
   index: number; x0: number; x1: number; section: Section; difficulty: number;
@@ -76,6 +79,8 @@ export interface ChunkData {
   landmarks: Landmark[];
   /** Mote positions (x) on open ground: two per chunk, from their own random salt. */
   motes: number[];
+  /** Gust zones (storm peaks): x spans where the gale gusts in its cycle (controller.ts GUST). */
+  gusts: [number, number][];
 }
 
 export interface Arena { x0: number; x1: number; floor: number }
@@ -115,7 +120,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
   const rng = chunkRng(seed, index, 1);
   const heights = new Float32Array(SAMPLES + 1);
   for (let k = 0; k <= SAMPLES; k++) heights[k] = base(x0 + k * STEP);
-  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], flyers: [], shards: [], rest: null, landmarks: [], motes: [] };
+  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], flyers: [], shards: [], rest: null, landmarks: [], motes: [], gusts: [] };
   const at = (u: number) => heights[Math.round(u / STEP)];
   const maxIn = (u0: number, u1: number) => { let m = -Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.max(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
   const minIn = (u0: number, u1: number) => { let m = Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.min(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
@@ -219,7 +224,129 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
   }
 
   if (biome === 'city') { citySections(); placeMotes(); return c; }
-  if (biome === 'caverns' || biome === 'peaks') { cavernSections(); placeMotes(); return c; }
+  if (biome === 'caverns') { cavernSections(); placeMotes(); return c; }
+  if (biome === 'peaks') { peakSections(); placeMotes(); return c; }
+  // The storm peaks: a crest with steps up and down it, cliff climbs (stairs of ledges to a high shoulder, or a
+  // wall-jump chimney), rope bridges over lethal chasms, chasms only Flare Dash crosses, exposed stretches where the
+  // gale gusts (their gaps sized for a jump made in a full gust), and swarms on the open ridge. A pit is always lethal
+  // with respawn; nothing is a trap.
+  function peakSections(): void {
+    let section: Section;
+    if (g % 6 === 3) section = 'rest';
+    else {
+      const w: [Section, number][] = [['ridge', 1.0], ['climb', 0.7 + 0.6 * d], ['bridge', 0.9 + 0.3 * d], ['chasm', 0.6 + 0.5 * d], ['exposed', 0.9 + 0.5 * d], ['encounter', 0.9 + 0.5 * d]];
+      let t = rng() * w.reduce((a, [, v]) => a + v, 0);
+      section = w[w.length - 1][0];
+      for (const [k, v] of w) { if ((t -= v) < 0) { section = k; break; } }
+    }
+    c.section = section;
+    const A = PAD, B = CHUNK - PAD;
+    const beacon = (u: number) => landmark('beacon', u, -range(rng, 1.6, 2.4));
+    const gust = (u0: number, u1: number) => c.gusts.push([x0 + u0, x0 + u1]);
+    switch (section) {
+      case 'ridge': {
+        // Along the crest: a few steps up, a shoulder, a few down; a lethal notch in the crest now and then.
+        flatten(A, B, 3.5);
+        let u = snap(range(rng, A + 1, A + 3)), prev = maxIn(u - 2, u);
+        const u0 = u, up = 1 + (rng() < 0.5 ? 1 : 0);
+        for (let i = 0; i < up + 2; i++) {
+          const down = i >= up;
+          const wd = snap(range(rng, 2.5, 4));
+          const rise = down ? -range(rng, 0.6, LIMITS.stepMax) : range(rng, 0.6, LIMITS.stepMax);
+          const top = Math.max(prev + rise, maxIn(u, u + wd) + 0.4);
+          if (top - prev > LIMITS.stepMax || u + wd > B - 8) break;
+          c.boxes.push(box(x0 + u, x0 + u + wd, minIn(u, u + wd) - 2, top, 'step'));
+          prev = top; u += wd;
+        }
+        feature(u0, u);
+        if (u < B - 7 && rng() < 0.5 + 0.3 * d) { const gw = snap(range(rng, LIMITS.gapMin, LIMITS.gapMax)), ug = snap(range(rng, u + 2, B - 3 - gw)); flatten(ug - 2, ug + gw + 2, 1.5); pit(ug, gw); }
+        if (rng() < 0.5) beacon(range(rng, A, u0));
+        break;
+      }
+      case 'climb': {
+        if (rng() < 0.5) {
+          // Up a stair of ledges to a high shoulder of the ridge, then down.
+          flatten(A, B, 3.5);
+          let u = snap(range(rng, A + 1, A + 3)), prev = maxIn(u - 2, u);
+          const u0 = u, up = 3;
+          for (let i = 0; i < up + 2; i++) {
+            const down = i >= up;
+            const wd = snap(i === up - 1 ? range(rng, 3, 5) : range(rng, 2, 3));
+            const rise = down ? -range(rng, 1.0, LIMITS.stepMax) : range(rng, 0.9, LIMITS.stepMax);
+            const top = Math.max(prev + rise, maxIn(u, u + wd) + 0.5);
+            if (top - prev > LIMITS.stepMax || u + wd > B - 1) break;
+            c.boxes.push(box(x0 + u, x0 + u + wd, minIn(u, u + wd) - 2, top, 'step'));
+            prev = top; u += wd;
+          }
+          feature(u0, u);
+          if (rng() < 0.4) beacon(range(rng, A, u0));
+        } else {
+          // A chimney up a cliff face: under the overhang, kick up between it and the face, over and down.
+          const w = snap(range(rng, LIMITS.chimneyMin, LIMITS.chimneyMax));
+          const H = range(rng, LIMITS.wallMin, LIMITS.wallMin + (LIMITS.wallMax - LIMITS.wallMin) * (0.4 + 0.6 * d));
+          const ov = snap(range(rng, 3, 5.5)), bw = snap(range(rng, 3, 5));
+          const wf = snap(Math.min(B - bw, A + 1 + ov + w + range(rng, 0, 3)));
+          const top = maxIn(wf - w - 1, wf + bw) + H;
+          c.boxes.push(box(x0 + wf, x0 + wf + bw, minIn(wf, wf + bw) - 2, top, 'wall'));
+          const o1 = wf - w, o0 = o1 - ov;
+          c.boxes.push(box(x0 + o0, x0 + o1, maxIn(o0 - 0.5, wf) + LIMITS.headroom, top + 0.8, 'overhang'));
+          feature(o0, wf + bw);
+        }
+        break;
+      }
+      case 'bridge': {
+        // A rope bridge over a lethal chasm, a jump onto it from each rim; out in the open the gale gusts across it.
+        const gusty = rng() < 0.4 + 0.4 * d, gm = gusty ? LIMITS.gustGapMax : LIMITS.gapMax;
+        const g1 = snap(range(rng, LIMITS.gapMin, gm)), bl = snap(range(rng, 4, 8)), g2 = snap(range(rng, LIMITS.gapMin, gm));
+        const u0 = snap(range(rng, A + 3, B - 3 - g1 - bl - g2));
+        flatten(u0 - 3, u0 + g1 + bl + g2 + 3, 2);
+        const rim = at(u0);
+        pit(u0, g1 + bl + g2);
+        c.boxes.push(box(x0 + u0 + g1, x0 + u0 + g1 + bl, rim - 0.35, rim + range(rng, -0.2, 0.3), 'bridge'));
+        if (gusty) gust(u0 - 4, u0 + g1 + bl + g2 + 4);
+        if (rng() < 0.5) beacon(u0 - 2);
+        break;
+      }
+      case 'chasm': {
+        // A chasm in the ridge: one only Flare Dash crosses, or a long jump. Never in a gust zone.
+        const dash = index >= CITY_INTRO + 2 && rng() < 0.45 + 0.3 * d;
+        const gap = dash ? snap(range(rng, LIMITS.dashGapMin, LIMITS.dashGapMax)) : snap(LIMITS.gapMin + (LIMITS.gapMax - LIMITS.gapMin) * Math.min(1, (0.4 + 0.6 * d) * range(rng, 0.7, 1)));
+        const u = snap(range(rng, A + 6, B - 6 - gap));
+        flatten(u - 5, u + gap + 5, 2);
+        pit(u, gap);
+        if (rng() < 0.6) beacon(range(rng, A, u - 2));
+        break;
+      }
+      case 'exposed': {
+        // An exposed ledge along the crest: two or three lethal gaps, the gale gusting across the whole stretch.
+        flatten(A, B, 2.5);
+        let u = snap(range(rng, A + 3, A + 5));
+        const u0 = u, n = 2 + (rng() < 0.3 + 0.5 * d ? 1 : 0);
+        for (let i = 0; i < n; i++) {
+          const gw = snap(range(rng, LIMITS.gapMin, LIMITS.gustGapMax));
+          if (u + gw + 3 > B - 2) break;
+          pit(u, gw);
+          u = snap(u + gw + range(rng, 3, 5));
+        }
+        gust(u0 - 3, Math.min(B, u + 1));
+        break;
+      }
+      case 'encounter': {
+        flatten(A + 2, B - 2, 3);
+        crawlers(5 + Math.floor(d * 6 * rng() + 2 * d), A + 2, B - 2);
+        for (let n = rng() < 0.4 + 0.4 * d ? 2 : 1; n > 0; n--) c.flyers.push(x0 + range(rng, A + 4, B - 4));
+        if (rng() < 0.5) beacon(range(rng, A, B));
+        break;
+      }
+      case 'rest': {
+        const u = snap(range(rng, 12, 20));
+        flatten(u - 5, u + 5, 3);
+        c.rest = x0 + u;
+        beacon(u + 1.8);
+        break;
+      }
+    }
+  }
   // The crystal caverns: vertical as well as horizontal. Ledges climbing to a high shelf and dropping back, wall-jump
   // shafts, crystal bridges over lethal chasms, chasms only Flare Dash crosses, low tunnels, and hollows in the floor
   // shallow enough to climb out of (a pit is either lethal, with respawn, or climbable: never a trap).
@@ -559,6 +686,11 @@ export class LevelData {
       return p.water !== undefined ? p.water - WATER_KILL : p.floor + PIT_DEPTH - PIT_KILL;
     }
     return this.height(x) - 30;
+  }
+  /** Start of the gust zone over x (storm peaks), or NaN outside every zone. */
+  gustZone(x: number): number {
+    for (const z of this.chunk(LevelData.indexAt(x)).gusts) if (x >= z[0] && x <= z[1]) return z[0];
+    return NaN;
   }
   /** Checkpoints in order. */
   restSpots(): number[] {

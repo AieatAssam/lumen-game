@@ -17,6 +17,7 @@ import { createPeaksSky, Lightning } from '../render/storm';
 import { wind } from '../render/wind';
 import { farGroundGeometry, makeGround } from './terrain';
 import { LevelData, LEVEL_X0, LEVEL_X1 } from './levelgen';
+import { gustAt } from '../game/controller';
 import { chunkBlocksGeometry } from './level';
 import type { Dressing, LevelStream } from './stream';
 import { CAMERA_DISTANCE, ridgeGeometry, rockGeometry, type World } from './ashForest';
@@ -136,7 +137,7 @@ function flagMaterial(): THREE.MeshStandardMaterial {
             ph += instanceMatrix[3].x * 0.7;
           #endif
           float g = uGale * (0.75 + 0.25 * sin(uTime * 1.7 + position.x * 0.4));
-          transformed.x += free * 0.2 * g;
+          transformed.x -= free * 0.2 * g; // the gale comes from +x
           transformed.y += free * (0.12 * g - 0.04) + free * 0.03 * sin(ph * 1.3) * g;
           transformed.z += free * 0.09 * sin(ph) * g + free * 0.04 * sin(ph * 2.1 + 1.0) * g;
         }`);
@@ -182,7 +183,7 @@ export function buildPeaks(seed: number): Peaks {
   worldUniforms.uSeedOffset.value.set(range(rng, 0, 100), range(rng, 0, 100), range(rng, 0, 100));
   worldUniforms.uWetness.value = 0.25;
   worldUniforms.uRelitColor.value.set(1.0, 0.55, 0.25);
-  wind.setBase(1, -0.04, 6.5, 0.85);
+  wind.setBase(-1, -0.04, 6.5, 0.85); // off the peaks, against the way through
   const scene = new THREE.Scene();
   const level = new LevelData(seed, 'peaks');
   const ground = makeGround(level);
@@ -329,13 +330,16 @@ export function buildPeaks(seed: number): Peaks {
 /** Peak particles: driven snow (a camera-following volume, a few flakes in front of the lens), spindrift streaming
  * off the ridge's lips and the tops of blocks near the camera, cloud wisps tearing past below the path. Each frame
  * it also feeds the flash to the clouds and the key light, and the gale to the cloak and the flags. */
-export function peaksFx(fx: Particles, world: Peaks, stream: LevelStream): { update(camX: number, camY: number): void } {
+export function peaksFx(fx: Particles, world: Peaks, stream: LevelStream, clock: () => number): { update(camX: number, camY: number): void; gust: number } {
   const amount = fx.capacity >= 150_000 ? 1 : fx.capacity >= 50_000 ? 0.6 : 0.3;
-  const snow = fx.emitter('snow', spawnParams({ bx: 18, by: 5, z: -5, bz: 12, vx: 6, velSpread: 0.8, brightness: 1, life: 9, size: 0.012 }), (5200 * amount) / 9);
-  const snowFg = fx.emitter('snow', spawnParams({ bx: 8, by: 3, z: 12, bz: 6, vx: 6, velSpread: 0.8, brightness: 1, life: 6, size: 0.012 }), (260 * amount) / 6);
+  const snow = fx.emitter('snow', spawnParams({ bx: 18, by: 5, z: -5, bz: 12, vx: -6, velSpread: 0.8, brightness: 1, life: 9, size: 0.012 }), (5200 * amount) / 9);
+  const snowFg = fx.emitter('snow', spawnParams({ bx: 8, by: 3, z: 12, bz: 6, vx: -6, velSpread: 0.8, brightness: 1, life: 6, size: 0.012 }), (260 * amount) / 6);
   const emitters: [Emitter, number][] = [[snow, 2.5], [snowFg, 0.8]];
-  const drift = [0, 1, 2].map(() => fx.emitter('snow', spawnParams({ bx: 0.6, by: 0.1, bz: 1.2, vx: 7, vy: 1.4, velSpread: 1.2, brightness: 0.7, life: 1.6, size: 0.008 }), 90 * amount, 3));
-  const wisps = fx.emitter('smoke', spawnParams({ bx: 30, by: 4, z: -22, bz: 10, vx: 4, velSpread: 0.4, brightness: 1, life: 12, size: 3.5 }), 4 * amount);
+  const drift = [0, 1, 2].map(() => fx.emitter('snow', spawnParams({ bx: 0.6, by: 0.1, bz: 1.2, vx: -7, vy: 1.4, velSpread: 1.2, brightness: 0.7, life: 1.6, size: 0.008 }), 90 * amount, 3));
+  const wisps = fx.emitter('smoke', spawnParams({ bx: 30, by: 4, z: -22, bz: 10, vx: -4, velSpread: 0.4, brightness: 1, life: 12, size: 3.5 }), 4 * amount);
+  // Gust zones: a sheet of snow streaming low across the zone while its warning shows, a full blizzard when it blows.
+  const streams = [0, 1].map(() => fx.emitter('snow', spawnParams({ bx: 6, by: 1.4, z: 0, bz: 2.5, vx: -14, vy: 0.4, velSpread: 1.5, brightness: 0.9, life: 1.2, size: 0.01 }), 0, 4));
+  const out = { update: (camX: number, camY: number) => place(camX, camY), gust: 0 };
   const key = world.moon.intensity, keyC = world.moon.color.clone(), hemiI = world.hemi.intensity, white = new THREE.Color(0.85, 0.9, 1);
   const tmp = new THREE.Vector3();
   const place = (camX: number, camY: number) => {
@@ -346,12 +350,23 @@ export function peaksFx(fx: Particles, world: Peaks, stream: LevelStream): { upd
     for (const b of world.ground.boxes) {
       if (n >= drift.length) break;
       if (Math.abs(b.cx - camX) > 14 || b.kind === 'bridge') continue;
-      Object.assign(drift[n].p, { x: b.cx + b.hx * 0.6, y: b.cy + b.hy + 0.1, z: -0.2 }); drift[n++].active = true;
+      Object.assign(drift[n].p, { x: b.cx - b.hx * 0.6, y: b.cy + b.hy + 0.1, z: -0.2 }); drift[n++].active = true;
     }
     for (; n < drift.length; n++) {
       const x = camX - 10 + n * 9;
       Object.assign(drift[n].p, { x, y: world.ground.groundY(x, -6) + 0.3, z: -6 }); drift[n].active = true;
     }
+    // Gusts near the camera: their streams, and the gale itself rising with the strongest.
+    let gk = 0, si = 0;
+    for (let i = LevelData.indexAt(camX - 24); i <= LevelData.indexAt(camX + 24); i++) for (const [a, b] of world.level.chunk(i).gusts) {
+      if (b < camX - 24 || a > camX + 24) continue;
+      const g = gustAt(clock(), a), k = g.warn ? 0.35 : g.k;
+      gk = Math.max(gk, k);
+      if (si < streams.length) { const e = streams[si++]; e.active = k > 0; e.rate = 260 * k; Object.assign(e.p, { x: (a + b) / 2 + 3, bx: (b - a) / 2 + 3, y: world.ground.height((a + b) / 2) + 1.2 }); }
+    }
+    for (; si < streams.length; si++) streams[si].active = false;
+    out.gust = gk;
+    wind.setBase(-1, -0.04, 6.5 + 9 * gk, 0.85 - 0.5 * gk);
     // Lightning: key light, sky, clouds; the gale on the cloak and flags.
     const f = world.lightning.flash;
     world.moon.intensity = key + f * 4;
@@ -361,11 +376,11 @@ export function peaksFx(fx: Particles, world: Peaks, stream: LevelStream): { upd
     (world.clouds.uniforms.uKey.value as THREE.Color).copy(world.moon.color).multiplyScalar(world.moon.intensity);
     wind.sample(camX, camY, 0, tmp);
     world.player.cloth.wind = tmp.x * 1.6;
-    galeUniform.value = Math.min(1.6, Math.abs(tmp.x) / 6.5);
+    galeUniform.value = Math.min(2.2, Math.abs(tmp.x) / 6.5);
   };
   place(world.camera.position.x, world.camera.position.y);
   for (const [e] of emitters) fx.burst(e.type, Math.round(e.rate * e.p.life), { ...e.p, randomAge: true });
   fx.burst('smoke', Math.round(wisps.rate * wisps.p.life), { ...wisps.p, randomAge: true });
   void stream;
-  return { update: place };
+  return out;
 }
