@@ -11,9 +11,15 @@ export const OPENING = 'Carry the light forward. Relight the dead world.';
 
 export interface PromptCtx {
   x: number; vx: number; grounded: boolean; y: number; device: Device;
-  /** Events seen so far in this run, latched by the game loop: 'move' 'jump' 'shortHop' 'wallSlide' 'wallJump' 'ledge'. */
+  /** Events seen so far in this run, latched by the game loop: 'move' 'jump' 'shortHop' 'wallSlide' 'wallJump' 'ledge' 'mote' 'shrine' 'upgrade'. */
   seen: ReadonlySet<string>;
   ledgeTop: number;
+  /** A level mote is within reach of the prompt range. */
+  nearMote: boolean;
+  /** A shrine is close enough to be worth a prompt. */
+  nearShrine: boolean;
+  /** Some upgrade can be bought with the motes held. */
+  affordable: boolean;
 }
 export interface PromptTrigger {
   id: string;
@@ -35,6 +41,9 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'attack', when: (c) => c.seen.has('jump'), done: 'attack', text: (d) => `${actionKeys('attack', d)}   strike outward with light` },
   // Flare Dash is gated behind DASH_UNLOCKED (Milestone 4 flips it after the first boss).
   { id: 'dash', when: (c) => DASH_UNLOCKED && c.seen.has('attack'), done: 'dash', text: (d) => `${actionKeys('dash', d)}   flare dash through enemies` },
+  { id: 'mote', when: (c) => c.nearMote && !c.seen.has('mote'), done: 'mote', text: () => 'Gather the light: walk into the motes' },
+  { id: 'shrine', when: (c) => c.nearShrine && c.seen.has('mote') && !c.seen.has('shrine'), done: 'shrine', text: (d) => `${actionKeys('interact', d)}   kindle the shrine` },
+  { id: 'upgrade', when: (c) => c.affordable && c.seen.has('shrine') && !c.seen.has('upgrade'), done: 'upgrade', text: () => 'Motes can buy light: spend them at a shrine' },
 ];
 
 /** First prompt whose trigger is relevant and not yet done. */

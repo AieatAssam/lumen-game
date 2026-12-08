@@ -18,6 +18,7 @@ import { sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt } fro
 import { Progression } from './game/progression';
 import { Motes } from './render/motes';
 import { applyUpgrades, shrineRows } from './game/upgrades';
+import { UPGRADES } from './game/progression';
 import { buildShrine } from './render/shrine';
 import { COMBAT } from './game/combat';
 import { Crawlers } from './game/crawler';
@@ -144,6 +145,7 @@ const menu = new Menu(ft, ui, music, {
     motes: () => progression.motes,
     buy: (id) => {
       if (!progression.buy(id)) return;
+      seen.add('upgrade');
       world.player.radiusK = applyUpgrades(progression);
       world.player.setLuminance(luminance);
       if (id === 'energy') game.combat.hp = Math.min(COMBAT.maxHealth, game.combat.hp + 1);
@@ -338,6 +340,9 @@ function frame(): void {
   }
   promptHUD.update(dt, {
     x: game.x, vx: game.move.vx, grounded: game.grounded, y: game.y, device: live.device, seen, ledgeTop,
+    nearMote: levelMotes.some((m) => !progression.taken.has(m.id) && Math.abs(m.x - game.x) < 12),
+    nearShrine: shrines.some((sh) => Math.abs(sh.x - game.x) < 6),
+    affordable: UPGRADES.some((u) => progression.canBuy(u.id)),
   }, luminance, window.innerWidth, window.innerHeight, startX, running);
   world.player.updateMatrices();
   // Level streaming: chunk sets follow the camera; geometry builds in a slice of each frame (all at once in step mode,
@@ -365,7 +370,7 @@ function frame(): void {
   let near = false;
   for (const sh of shrines) {
     sh.g.visible = Math.abs(sh.x - game.x) < 90;
-    if (running && wantInteract && !near && Math.abs(sh.x - game.x) < 1.8) { near = true; menu.show('shrine'); }
+    if (running && wantInteract && !near && Math.abs(sh.x - game.x) < 1.8) { near = true; seen.add('shrine'); menu.show('shrine'); }
   }
   trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
   if (running) {
@@ -373,6 +378,7 @@ function frame(): void {
     motes.despawnFar(game.x, 60);
     motes.update(dt, t, game.x, game.y, (id) => {
       progression.collect(1);
+      seen.add('mote');
       if (id) progression.taken.add(id);
       const o = music.effectsBus(); if (o) sfxMote(o);
       world.player.flashAt(game.x, game.y + 0.4, 12);
