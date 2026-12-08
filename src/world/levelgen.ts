@@ -46,7 +46,21 @@ export const LIMITS = {
   dashGapMax: Math.floor((ENVELOPE.flatReach + ENVELOPE.dashReach * 0.55) / STEP) * STEP,
   /** Gaps inside a storm-peak gust zone: sized for a jump made in a full headwind. */
   gustGapMax: Math.floor((ENVELOPE.gustReach - 0.35) * 0.78 / STEP) * STEP,
+  /** The core's gravity zones: a heavy zone's gaps and steps sized for its cut-short jump; a light zone's step-ups and
+   * lava channels out of reach of a normal jump (and of Flare Dash, which gains no height) and inside the light one. */
+  heavyGapMax: Math.max(1.0, Math.floor((ENVELOPE.heavyReach - 0.35) * 0.78 / STEP) * STEP),
+  heavyStepMax: Math.floor(ENVELOPE.heavyApex * 0.6 / 0.05) * 0.05,
+  lightStepMin: Math.ceil((ENVELOPE.heldApex + 0.4) / 0.05) * 0.05,
+  lightStepMax: Math.floor(ENVELOPE.lightApex * 0.7 / 0.05) * 0.05,
+  lightGapMin: Math.ceil((ENVELOPE.flatReach + 0.4) / STEP) * STEP,
+  lightGapMax: Math.floor((ENVELOPE.lightReach - 0.35) * 0.78 / STEP) * STEP,
+  /** A lift's travel, and the gap from a rim to it: inside a jump from either end of its travel. */
+  liftRise: 1.2, liftGap: 1.25,
 };
+/** A rising and sinking platform (the core): top between y0 and y1, eased, on the world clock. */
+export interface Lift { cx: number; hx: number; y0: number; y1: number; period: number; phase: number }
+export const LIFT_THICK = 0.5;
+export function liftTop(l: Lift, t: number): number { return l.y0 + (l.y1 - l.y0) * (0.5 - 0.5 * Math.cos(2 * Math.PI * (t / l.period + l.phase))); }
 
 /** Axis-aligned block on the play plane: centre (cx, cy), half extents (hx, hy). */
 export type BoxKind = 'wall' | 'step' | 'overhang' | 'ceiling' | 'end' | 'bridge';
@@ -59,7 +73,8 @@ export interface Pit { x0: number; x1: number; floor: number; ember: boolean; wa
 export type Section = 'tutorial' | 'rolling' | 'gap' | 'steps' | 'shaft' | 'cave' | 'encounter' | 'rest' | 'arena'
   | 'street' | 'rooftops' | 'flooded' | 'collapsed' | 'interior'
   | 'ledges' | 'bridge' | 'chasm' | 'tunnel' | 'hollow'
-  | 'ridge' | 'climb' | 'exposed';
+  | 'ridge' | 'climb' | 'exposed'
+  | 'flow' | 'channel' | 'heavy' | 'light';
 
 export interface ChunkData {
   index: number; x0: number; x1: number; section: Section; difficulty: number;
@@ -85,6 +100,9 @@ export interface ChunkData {
   motes: number[];
   /** Gust zones (storm peaks): x spans where the gale gusts in its cycle (controller.ts GUST). */
   gusts: [number, number][];
+  /** The core: rising and sinking platforms over lava channels, and gravity zones (x span, factor: <1 light, >1 heavy). */
+  lifts: Lift[];
+  gravity: [number, number, number][];
 }
 
 export interface Arena { x0: number; x1: number; floor: number }
@@ -125,7 +143,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
   const rng = chunkRng(seed, index, 1);
   const heights = new Float32Array(SAMPLES + 1);
   for (let k = 0; k <= SAMPLES; k++) heights[k] = base(x0 + k * STEP);
-  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], flyers: [], shards: [], striders: [], swarm: [], swarmFlyers: [], rest: null, landmarks: [], motes: [], gusts: [] };
+  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], flyers: [], shards: [], striders: [], swarm: [], swarmFlyers: [], rest: null, landmarks: [], motes: [], gusts: [], lifts: [], gravity: [] };
   const at = (u: number) => heights[Math.round(u / STEP)];
   const maxIn = (u0: number, u1: number) => { let m = -Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.max(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
   const minIn = (u0: number, u1: number) => { let m = Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.min(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
@@ -231,6 +249,133 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
   if (biome === 'city') { citySections(); placeMotes(); return c; }
   if (biome === 'caverns') { cavernSections(); placeMotes(); return c; }
   if (biome === 'peaks') { peakSections(); placeMotes(); return c; }
+  if (biome === 'core') { coreSections(); placeMotes(); return c; }
+  // The core: a basalt causeway over the molten sea. Lava notches and channels are lethal (with respawn); channels too
+  // wide to jump are crossed on rising and sinking lifts, passable at every height of their travel; gravity zones,
+  // telegraphed, either lighten the body (a step-up or a channel only a light jump clears) or weigh it down (small
+  // steps and gaps sized for the heavy jump); dash chasms and chimneys as before. The second half is a power fantasy:
+  // wide flat arenas with swarms of thirty and more that die to one blow.
+  function coreSections(): void {
+    let section: Section;
+    const late = d >= 0.5;
+    if (g % 6 === 3) section = 'rest';
+    else {
+      const w: [Section, number][] = late
+        ? [['encounter', 2.6], ['flow', 0.6], ['channel', 0.7], ['heavy', 0.5], ['light', 0.6], ['chasm', 0.4]]
+        : [['flow', 1.0], ['channel', 1.0], ['heavy', 0.8], ['light', 0.8], ['chasm', 0.5], ['climb', 0.5], ['encounter', 0.7]];
+      let t = rng() * w.reduce((a, [, v]) => a + v, 0);
+      section = w[w.length - 1][0];
+      for (const [k, v] of w) { if ((t -= v) < 0) { section = k; break; } }
+    }
+    c.section = section;
+    const A = PAD, B = CHUNK - PAD;
+    const hearth = (u: number) => landmark('hearth', u, -range(rng, 1.6, 2.4));
+    // A lava pit: lethal at its surface, just under the rims.
+    const lava = (u: number, w: number) => { pit(u, w, true); c.pits[c.pits.length - 1].water = Math.min(at(u - 0.25), at(u + w + 0.25)) - 0.8; };
+    switch (section) {
+      case 'flow': {
+        // Along the causeway: steps up and down, and a lava notch or two.
+        flatten(A, B, 3.5);
+        let u = snap(range(rng, A + 1, A + 3)), prev = maxIn(u - 2, u);
+        const u0 = u;
+        for (let i = 0; i < 3; i++) {
+          const wd = snap(range(rng, 2.5, 4)), rise = i === 2 ? -range(rng, 0.6, LIMITS.stepMax) : range(rng, 0.5, LIMITS.stepMax);
+          const top = Math.max(prev + rise, maxIn(u, u + wd) + 0.4);
+          if (top - prev > LIMITS.stepMax || u + wd > B - 9) break;
+          c.boxes.push(box(x0 + u, x0 + u + wd, minIn(u, u + wd) - 2, top, 'step'));
+          prev = top; u += wd;
+        }
+        feature(u0, u);
+        for (let k = 0; k < 2 && u < B - 7; k++) { const gw = snap(range(rng, LIMITS.gapMin, LIMITS.gapMax)), ug = snap(range(rng, u + 2, Math.min(B - 3 - gw, u + 6))); flatten(ug - 2, ug + gw + 2, 1.5); lava(ug, gw); u = ug + gw + 2; }
+        if (rng() < 0.5) hearth(range(rng, A, u0));
+        break;
+      }
+      case 'channel': {
+        // A molten channel too wide to jump, crossed on one or two lifts that rise and sink out of step.
+        const n = rng() < 0.4 + 0.4 * d ? 2 : 1, lw = snap(range(rng, 1.75, 2.5)), gap = LIMITS.liftGap;
+        const span = gap + n * (lw + gap);
+        const u0 = snap(range(rng, A + 3, B - 3 - span));
+        flatten(u0 - 3, u0 + span + 3, 2);
+        const rim = at(u0);
+        lava(u0, span);
+        for (let i = 0; i < n; i++) {
+          const cx = x0 + u0 + gap + i * (lw + gap) + lw / 2;
+          c.lifts.push({ cx, hx: lw / 2, y0: rim - 0.55, y1: rim - 0.55 + LIMITS.liftRise, period: range(rng, 3.6, 5.2), phase: i * 0.5 + rng() * 0.2 });
+        }
+        if (rng() < 0.6) hearth(u0 - 2);
+        break;
+      }
+      case 'heavy': {
+        // A heavy stretch: the pull doubles down; low steps and short notches sized for the cut-short jump.
+        flatten(A, B, 2.5);
+        const z0 = A + 1, z1 = B - 1;
+        let u = snap(z0 + 4), prev = at(u);
+        const top = Math.min(prev + LIMITS.heavyStepMax, maxIn(u, u + 3) + LIMITS.heavyStepMax);
+        if (top - prev > 0.3) { c.boxes.push(box(x0 + u, x0 + u + 3, minIn(u, u + 3) - 2, top, 'step')); feature(u, u + 3); }
+        u += 6;
+        for (let k = 0; k < 3 && u + LIMITS.heavyGapMax + 3 < z1 - 3; k++) { const gw = LIMITS.heavyGapMax; flatten(u - 2, u + gw + 2, 1.2); lava(u, gw); u = snap(u + gw + range(rng, 3, 5)); }
+        c.gravity.push([x0 + z0, x0 + z1, 1.45]);
+        break;
+      }
+      case 'light': {
+        // A light stretch: a step-up no normal jump reaches, and a channel no normal jump (nor the dash) clears.
+        flatten(A, B, 2.5);
+        const z0 = A + 1, z1 = B - 1;
+        let u = snap(z0 + 4);
+        const base0 = at(u), hi = base0 + range(rng, LIMITS.lightStepMin, LIMITS.lightStepMax), wd = snap(range(rng, 7, 9));
+        c.boxes.push(box(x0 + u, x0 + u + wd, minIn(u, u + wd) - 2, hi, 'step'));
+        feature(u, u + wd);
+        u += wd;
+        // Down the far side by two short steps, then a wide channel.
+        const s1 = hi - (hi - at(u + 2)) / 2;
+        c.boxes.push(box(x0 + u, x0 + u + 2, minIn(u, u + 2) - 2, s1, 'step')); feature(u, u + 2);
+        u = snap(u + 4);
+        const gw = snap(range(rng, LIMITS.lightGapMin, LIMITS.lightGapMax));
+        if (u + gw + 3 < z1) { flatten(u - 2.5, u + gw + 2.5, 1.2); lava(u, gw); }
+        c.gravity.push([x0 + z0, x0 + z1, 0.55]);
+        break;
+      }
+      case 'chasm': {
+        const dash = rng() < 0.5 + 0.3 * d;
+        const gap = dash ? snap(range(rng, LIMITS.dashGapMin, LIMITS.dashGapMax)) : snap(LIMITS.gapMin + (LIMITS.gapMax - LIMITS.gapMin) * range(rng, 0.5, 1));
+        const u = snap(range(rng, A + 6, B - 6 - gap));
+        flatten(u - 5, u + gap + 5, 2);
+        lava(u, gap);
+        if (rng() < 0.6) hearth(range(rng, A, u - 2));
+        break;
+      }
+      case 'climb': {
+        const w = snap(range(rng, LIMITS.chimneyMin, LIMITS.chimneyMax));
+        const H = range(rng, LIMITS.wallMin, LIMITS.wallMin + (LIMITS.wallMax - LIMITS.wallMin) * (0.4 + 0.6 * d));
+        const ov = snap(range(rng, 3, 5.5)), bw = snap(range(rng, 3, 5));
+        const wf = snap(Math.min(B - bw, A + 1 + ov + w + range(rng, 0, 3)));
+        const top = maxIn(wf - w - 1, wf + bw) + H;
+        c.boxes.push(box(x0 + wf, x0 + wf + bw, minIn(wf, wf + bw) - 2, top, 'wall'));
+        const o1 = wf - w, o0 = o1 - ov;
+        c.boxes.push(box(x0 + o0, x0 + o1, maxIn(o0 - 0.5, wf) + LIMITS.headroom, top + 0.8, 'overhang'));
+        feature(o0, wf + bw);
+        break;
+      }
+      case 'encounter': {
+        // Early on a pack; in the second half a wide flat arena and a swarm of thirty and more, crawlers and flyers,
+        // that die to one blow: the power fantasy.
+        flatten(late ? 1 : A + 2, late ? CHUNK - 1 : B - 2, late ? 1 : 3);
+        crawlers(1 + Math.floor(d * 2 * rng()), A + 2, B - 2);
+        const n = late ? 30 + Math.floor(rng() * 12) : 20 + Math.floor(rng() * 6), sa = A + 4, sb = B - 2;
+        for (let i = 0; i < n; i++) c.swarm.push(x0 + sa + ((sb - sa) * (i + 0.2 + 0.6 * rng())) / n);
+        for (let k = (late ? 8 : 4) + Math.floor(rng() * 4); k > 0; k--) c.swarmFlyers.push(x0 + range(rng, A + 4, B - 2));
+        if (rng() < 0.5) hearth(range(rng, A, B));
+        break;
+      }
+      case 'rest': {
+        const u = snap(range(rng, 12, 20));
+        flatten(u - 5, u + 5, 3);
+        c.rest = x0 + u;
+        hearth(u + 1.8);
+        break;
+      }
+    }
+  }
   // The storm peaks: a crest with steps up and down it, cliff climbs (stairs of ledges to a high shoulder, or a
   // wall-jump chimney), rope bridges over lethal chasms, chasms only Flare Dash crosses, exposed stretches where the
   // gale gusts (their gaps sized for a jump made in a full gust), and swarms on the open ridge. A pit is always lethal
@@ -701,6 +846,11 @@ export class LevelData {
   gustZone(x: number): number {
     for (const z of this.chunk(LevelData.indexAt(x)).gusts) if (x >= z[0] && x <= z[1]) return z[0];
     return NaN;
+  }
+  /** Gravity factor over x (the core's zones), 1 outside every zone. */
+  gravityAt(x: number): number {
+    for (const z of this.chunk(LevelData.indexAt(x)).gravity) if (x >= z[0] && x <= z[1]) return z[2];
+    return 1;
   }
   /** Checkpoints in order. */
   restSpots(): number[] {

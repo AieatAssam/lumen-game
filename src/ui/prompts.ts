@@ -28,6 +28,10 @@ export interface PromptCtx {
   dashUnlocked: boolean;
   /** A storm-peak gust zone is near and its gust is coming or blowing. */
   gustNear?: boolean;
+  /** The core: a gravity zone ahead, light or heavy (motes rise in a light one, cinders fall in a heavy one). */
+  gravNear?: 'light' | 'heavy' | null;
+  /** The core: a lift is close. */
+  liftNear?: boolean;
 }
 export interface PromptTrigger {
   id: string;
@@ -53,6 +57,9 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'dilation', when: (c) => !!c.dilationUnlocked, done: 'dilation', text: (d) => `Time Dilation is yours:   ${actionKeys('time', d)}   the storm slows; you do not` },
   { id: 'well', when: (c) => !!c.wellUnlocked, done: 'well', text: (d) => `Gravity Well is yours:   ${actionKeys('well', d)}   pull them in, then Arc them all` },
   { id: 'gust', when: (c) => !!c.gustNear, done: 'gust', text: (d) => `The gale gusts off the peaks: jump in the lull, or ${actionKeys('dash', d)} straight through` },
+  { id: 'light', when: (c) => c.gravNear === 'light', done: 'light', text: () => 'Where the motes rise the core pulls lightly: jump, and you will soar' },
+  { id: 'heavy', when: (c) => c.gravNear === 'heavy', done: 'heavy', text: () => 'Where the cinders fall the core pulls hard: short hops only' },
+  { id: 'lift', when: (c) => !!c.liftNear, done: 'lift', text: () => 'The basalt rafts rise and sink: ride them over the molten channel' },
   { id: 'mote', when: (c) => c.nearMote && !c.seen.has('mote'), done: 'mote', text: () => 'Gather the light: walk into the motes' },
   { id: 'shrine', when: (c) => c.nearShrine && c.seen.has('mote') && !c.seen.has('shrine'), done: 'shrine', text: (d) => `${actionKeys('interact', d)}   kindle the shrine` },
   { id: 'upgrade', when: (c) => c.affordable && c.seen.has('shrine') && !c.seen.has('upgrade'), done: 'upgrade', text: () => 'Motes can buy light: spend them at a shrine' },

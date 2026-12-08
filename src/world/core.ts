@@ -15,7 +15,7 @@ import { Player } from '../render/player';
 import { spawnParams, type Emitter, type Particles } from '../render/particles';
 import { wind } from '../render/wind';
 import { farGroundGeometry, LAVA_Y, makeGround, riverY } from './terrain';
-import { LevelData, LEVEL_X0, LEVEL_X1 } from './levelgen';
+import { LevelData, LEVEL_CHUNKS, LEVEL_X0, LEVEL_X1, LIFT_THICK } from './levelgen';
 import { chunkBlocksGeometry } from './level';
 import type { Dressing, LevelStream } from './stream';
 import { CAMERA_DISTANCE, rockGeometry, type World } from './ashForest';
@@ -31,6 +31,8 @@ export interface Core extends World {
   rings: THREE.Mesh[];
   /** Molten materials whose brightness the level can drive. */
   lava: THREE.ShaderMaterial;
+  /** The lifts: one instance each, placed every frame from the game's lift tops. */
+  liftMesh: THREE.InstancedMesh;
   /** The dying star's material (uLum: it burns brighter as the world relights). */
   star: THREE.ShaderMaterial;
 }
@@ -170,7 +172,7 @@ function ringMaterial(): THREE.ShaderMaterial {
         float band = smoothstep(0.55, 0.62, r) * smoothstep(1.0, 0.7, r);
         float dust = fbm(vec3(cos(a - uTime * 0.25) * 2.0, sin(a - uTime * 0.25) * 2.0, r * 6.0), 3) * 0.5 + 0.5;
         float hot = exp(-(r - 0.62) * 14.0);
-        gl_FragColor = vec4(vec3(1.0, 0.72, 0.38) * band * dust * (0.15 + 1.6 * hot) * 1.2, 1.0);
+        gl_FragColor = vec4(vec3(1.0, 0.72, 0.38) * band * dust * (0.1 + 0.9 * hot) * 0.35, 1.0);
       }`,
   });
 }
@@ -280,6 +282,18 @@ export function buildCore(seed: number): Core {
   const sea = new THREE.Mesh(seaG, lava);
   sea.position.set(mid, LAVA_Y, 16 - 900); sea.frustumCulled = false;
   scene.add(sea);
+  { // lava filling every channel and notch of the level, just under the rims: one merged mesh
+    const pos: number[] = [], idx: number[] = [];
+    for (let i = 0; i < LEVEL_CHUNKS; i++) for (const p of level.chunk(i).pits) if (p.water !== undefined) {
+      const o = pos.length / 3;
+      pos.push(p.x0 - 0.2, p.water, 2.6, p.x1 + 0.2, p.water, 2.6, p.x0 - 0.2, p.water, -2.2, p.x1 + 0.2, p.water, -2.2);
+      idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
+    }
+    if (pos.length) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+      const m = new THREE.Mesh(g, lava); m.frustumCulled = false; scene.add(m);
+    }
+  }
   { // the molten river in front of the strip, following the ground
     const n = Math.ceil(LEVEL_X1 - LEVEL_X0 + 80), pos: number[] = [], idx: number[] = [];
     for (let i = 0; i <= n; i++) { const x = LEVEL_X0 - 40 + i, y = riverY(level, x); pos.push(x, y, 3.0, x, y, 22); if (i) idx.push(2 * i - 2, 2 * i - 1, 2 * i, 2 * i - 1, 2 * i + 1, 2 * i); }
@@ -360,29 +374,51 @@ export function buildCore(seed: number): Core {
     },
   };
 
+  const nLifts = Array.from({ length: LEVEL_CHUNKS }, (_, i) => level.chunk(i).lifts.length).reduce((a, b) => a + b, 0);
+  const liftGeo = new THREE.BoxGeometry(1, LIFT_THICK, 1.8, 4, 1, 2); liftGeo.deleteAttribute('uv'); liftGeo.translate(0, -LIFT_THICK / 2, -0.2);
+  const liftMesh = new THREE.InstancedMesh(liftGeo, basaltBlock, Math.max(1, nLifts));
+  liftMesh.castShadow = liftMesh.receiveShadow = true; liftMesh.frustumCulled = false; liftMesh.count = nLifts;
+  scene.add(liftMesh);
+
   const player = new Player(seed, ground);
   player.updateMatrices();
   scene.add(player.group);
-  return { scene, camera, moon, player, ground, level, dressing, stone: basaltBlock, hemi, anomalies, debris, rings, lava, star: star.material };
+  return { scene, camera, moon, player, ground, level, dressing, stone: basaltBlock, hemi, anomalies, debris, rings, lava, star: star.material, liftMesh };
 }
 
 /** Core particles: embers rising off the sea behind and in front of the strip, ash in the updraft, sparks off the
  * nearest falls' feet. Each frame it turns the debris of the nearest anomalies in their orbits and places the rings;
  * lens() reports the nearest anomalies for the post lensing. */
-export function coreFx(fx: Particles, world: Core, stream: LevelStream, clock: () => number): { update(camX: number, camY: number): void; nearest: Anomaly[] } {
+export function coreFx(fx: Particles, world: Core, stream: LevelStream, clock: () => number): { update(camX: number, camY: number): void; nearest: Anomaly[]; grav: 'light' | 'heavy' | null } {
   const amount = fx.capacity >= 150_000 ? 1 : fx.capacity >= 50_000 ? 0.6 : 0.3;
   const embersBack = fx.emitter('ember', spawnParams({ bx: 24, by: 0.4, z: -16, bz: 9, vy: 1.4, velSpread: 0.6, temperature: 1900, brightness: 22, life: 7, size: 0.012 }), 220 * amount);
   const embersFront = fx.emitter('ember', spawnParams({ bx: 9, by: 0.4, z: 9, bz: 4, vy: 1.8, velSpread: 0.6, temperature: 2100, brightness: 18, life: 6, size: 0.012 }), 40 * amount);
   const ash = fx.emitter('ash', spawnParams({ bx: 18, by: 5, z: -4, bz: 10, vy: 0.35, velSpread: 0.25, brightness: 1, life: 12, size: 0.008 }), (2400 * amount) / 12);
   const motes = fx.emitter('mote', spawnParams({ bx: 16, by: 4, z: -3, bz: 8, vy: 0.2, velSpread: 0.2, temperature: 3600, brightness: 6, life: 7, size: 0.006 }), 30 * amount);
   const emitters: [Emitter, number][] = [[ash, 2], [motes, 1.5]];
-  const out = { update: (camX: number, camY: number) => place(camX, camY), nearest: [] as Anomaly[] };
+  // Gravity zones near the camera, telegraphed: in a light one motes drift up out of the ground; in a heavy one
+  // cinders streak down.
+  const rise = [0, 1].map(() => fx.emitter('mote', spawnParams({ by: 0.2, z: 0, bz: 2.2, vy: 1.1, velSpread: 0.25, temperature: 5200, brightness: 9, life: 3.5, size: 0.007 }), 0, 3));
+  const fall = [0, 1].map(() => fx.emitter('spark', spawnParams({ by: 0.2, z: 0, bz: 2.2, vy: -7, velSpread: 0.3, temperature: 1500, brightness: 10, life: 0.7, size: 0.005 }), 0, 4));
+  const out = { update: (camX: number, camY: number) => place(camX, camY), nearest: [] as Anomaly[], grav: null as 'light' | 'heavy' | null };
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), s = new THREE.Vector3(), tmp = new THREE.Vector3();
   const drng = mulberry32(7);
   const orbit = Array.from({ length: DEBRIS }, () => ({ r: range(drng, 0.75, 1.35), ph: drng() * 6.28, w: range(drng, 0.6, 1.4), inc: range(drng, -0.35, 0.35), size: range(drng, 0.18, 0.7) }));
   const place = (camX: number, camY: number) => {
     for (const [em, dy] of emitters) { em.p.x = camX; em.p.y = camY + dy; }
     embersBack.p.x = camX; embersBack.p.y = LAVA_Y + 0.3;
+    let li = 0, hi = 0; out.grav = null;
+    for (let i = LevelData.indexAt(camX - 20); i <= LevelData.indexAt(camX + 20); i++) for (const [a, b, k] of world.level.chunk(i).gravity) {
+      if (b < camX - 20 || a > camX + 20) continue;
+      const e = k < 1 ? rise[li++] : fall[hi++];
+      if (!e) continue;
+      const mx = (a + b) / 2, y = world.ground.height(mx);
+      Object.assign(e.p, { x: mx, bx: (b - a) / 2, y: k < 1 ? y + 0.3 : y + 4.5 });
+      e.rate = k < 1 ? 90 : 160; e.active = true;
+      if (Math.abs(mx - camX) < (b - a) / 2 + 8) out.grav = k < 1 ? 'light' : 'heavy';
+    }
+    for (; li < rise.length; li++) rise[li].active = false;
+    for (; hi < fall.length; hi++) fall[hi].active = false;
     embersFront.p.x = camX; embersFront.p.y = LAVA_Y + 0.3;
     // Nearest anomalies: debris in slow orbits (inclined, each piece tumbling), an accretion ring each.
     const t = clock();

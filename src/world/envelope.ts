@@ -2,7 +2,7 @@
 // flight: no numbers are copied from the controller. The level generator keeps every obstacle inside this
 // envelope with a margin; scripts/check-level.ts then proves each generated level passable with the same controller.
 // Pure and erasable TypeScript, so Node runs it under type stripping.
-import { CHAR_RADIUS, GUST, newMoveState, stepController, TUNING, type Input } from '../game/controller.ts';
+import { CHAR_RADIUS, GUST, newMoveState, stepController, TUNING, TUNING_HEAVY, TUNING_LIGHT, type Input } from '../game/controller.ts';
 import { COMBAT } from '../game/combat.ts';
 
 export const SIM_DT = 1 / 60;
@@ -11,14 +11,14 @@ export const SIM_DT = 1 / 60;
 export interface Arc { dx: number[]; dy: number[] }
 
 /** A ground jump at run-up speed v0, jump held for `hold` ticks, `move` held throughout. Ends 6 m below takeoff. */
-export function jumpArc(v0: number, hold: number, move: number): Arc {
+export function jumpArc(v0: number, hold: number, move: number, tuning = TUNING): Arc {
   const s = newMoveState();
   s.vx = v0;
   const arc: Arc = { dx: [], dy: [] };
   let x = 0, y = 0;
   for (let t = 0; t < 400 && y > -6; t++) {
     const inp: Input = { move, jumpPressed: t === 0, jumpHeld: t < hold };
-    stepController(s, inp, { grounded: t === 0, wall: 0 }, SIM_DT, TUNING);
+    stepController(s, inp, { grounded: t === 0, wall: 0 }, SIM_DT, tuning);
     x += s.vx * SIM_DT; y += s.vy * SIM_DT;
     arc.dx.push(x); arc.dy.push(y);
   }
@@ -64,6 +64,8 @@ export interface Envelope {
   singleWallClimb: boolean;
   /** Farthest centre travel landing level when the whole flight is made in a full headwind gust (storm peaks). */
   gustReach: number;
+  /** The core's gravity zones: held-jump apex and level reach in a light and in a heavy zone. */
+  lightApex: number; lightReach: number; heavyApex: number; heavyReach: number;
   /** Flare Dash: horizontal distance of one dash. A separate ability set: the ash forest may never require it. */
   dashReach: number;
 }
@@ -94,6 +96,7 @@ function compute(): Envelope {
     gustReach: reachAt({ dx: held.dx.map((x, i) => x - GUST.drift * (i + 1) * SIM_DT), dy: held.dy }, 0),
     reach: (dy: number) => reachAt(held, dy),
     chimneyGain, chimneyMin, chimneyMax, singleWallClimb, dashReach,
+    ...(() => { const l = jumpArc(run, 1e9, 1, TUNING_LIGHT), h = jumpArc(run, 1e9, 1, TUNING_HEAVY); return { lightApex: maxOf(l.dy), lightReach: reachAt(l, 0), heavyApex: maxOf(h.dy), heavyReach: reachAt(h, 0) }; })(),
   };
 }
 

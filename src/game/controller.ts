@@ -49,6 +49,14 @@ export function gustAt(t: number, x0: number): { k: number; warn: boolean } {
   return { k: Math.min(1, u / GUST.rise, (GUST.blow - u) / GUST.rise), warn: false };
 }
 
+/** The core's gravity zones: the controller's tuning with gravity scaled (jump speeds unchanged), so a light zone
+ * carries a jump higher and farther and a heavy one cuts it short. Precomputed: no allocation per tick. */
+export const GRAVITY = { light: 0.55, heavy: 1.45 };
+export const TUNING_LIGHT = { ...TUNING, gravity: TUNING.gravity * GRAVITY.light };
+export const TUNING_HEAVY = { ...TUNING, gravity: TUNING.gravity * GRAVITY.heavy };
+/** Tuning for a zone's gravity factor (1: none). */
+export function tuningFor(k: number): typeof TUNING { return k < 1 ? TUNING_LIGHT : k > 1 ? TUNING_HEAVY : TUNING; }
+
 export function newMoveState(): MoveState {
   return { vx: 0, vy: 0, grounded: false, wall: 0, wallSliding: false, coyote: 0, buffer: 0, jumping: false, wallLock: 0, lockSide: 0, wallCoyote: 0, coyoteSide: 0 };
 }

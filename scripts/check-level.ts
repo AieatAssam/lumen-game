@@ -12,10 +12,10 @@
 // The level passes if the arena is reachable from the start and every reachable node can still reach the arena
 // without dying (no pocket, no dead end). Fails print the seed and the position.
 import assert from 'node:assert/strict';
-import { CHAR_FOOT, CHAR_RADIUS, GUST, newMoveState, stepController, TUNING, type MoveState } from '../src/game/controller.ts';
+import { CHAR_FOOT, CHAR_RADIUS, GUST, newMoveState, stepController, TUNING, tuningFor, type MoveState } from '../src/game/controller.ts';
 import { COMBAT, CRAWLER, dashMotion } from '../src/game/combat.ts';
 import { ENVELOPE, SIM_DT } from '../src/world/envelope.ts';
-import { baseHeight, CHUNK, generateChunk, LEVEL_CHUNKS, LEVEL_X0, LevelData, LIMITS, type ChunkData, SAMPLES, START_X, STEP, type Box } from '../src/world/levelgen.ts';
+import { baseHeight, CHUNK, generateChunk, LEVEL_CHUNKS, LEVEL_X0, LevelData, LIFT_THICK, LIMITS, type ChunkData, SAMPLES, START_X, STEP, type Box } from '../src/world/levelgen.ts';
 
 const SEEDS = Number(process.env.SEEDS ?? 200);
 const BW = CHAR_RADIUS + 0.02;  // body half width, widened
@@ -28,7 +28,9 @@ interface Policy { v0: number; move: number; hold: number }
 
 // gust: the storm peaks' gust zones blowing at full strength for the whole search (the worst case: every flight
 // launched or passing through a zone drifts back at GUST.drift; feet on the ground grip, a dash cuts through).
-function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false): { ok: true; nodes: number; flights: number } | { ok: false; why: string } {
+// lift: the core's lifts frozen at that share of their travel (0 low, 1 high); the core is proved at 0, 0.5 and 1, so
+// no crossing depends on catching a lift at the right moment. Gravity zones always apply (they do not cycle).
+function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false, lift = 0): { ok: true; nodes: number; flights: number } | { ok: false; why: string } {
   const seed = lv.seed;
   const N = LEVEL_CHUNKS * SAMPLES + 1;
   const H = new Float64Array(N), KILL = new Float64Array(N);
@@ -40,8 +42,12 @@ function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false): { ok
     if (i > 0) assert.equal(c.heights[0], lv.chunk(i - 1).heights[SAMPLES], `seed ${seed}: seam at chunk ${i} does not meet`);
     for (let k = 0; k <= SAMPLES; k++) { H[i * SAMPLES + k] = c.heights[k]; KILL[i * SAMPLES + k] = lv.killY(c.x0 + k * STEP); }
     boxes.push(...c.boxes);
+    for (const l of c.lifts) { const top = l.y0 + (l.y1 - l.y0) * lift; boxes.push({ cx: l.cx, cy: top - LIFT_THICK / 2, hx: l.hx, hy: LIFT_THICK / 2, kind: 'step' }); }
     if (gust) zones.push(...c.gusts);
   }
+  const grav: [number, number, number][] = [];
+  for (let i = 0; i < LEVEL_CHUNKS; i++) grav.push(...lv.chunk(i).gravity);
+  const tuningAt = (x: number) => { for (const [a, b, k] of grav) if (x >= a && x <= b) return tuningFor(k); return TUNING; };
   const X1 = LEVEL_X0 + (N - 1) * STEP;
   const hAt = (x: number) => { const f = Math.min(N - 1.001, Math.max(0, (x - LEVEL_X0) / STEP)), k = Math.floor(f); return H[k] + (H[k + 1] - H[k]) * (f - k); };
   const killAt = (x: number) => KILL[Math.min(N - 1, Math.max(0, Math.round((x - LEVEL_X0) / STEP)))];
@@ -134,7 +140,7 @@ function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false): { ok
     const dashTicks = Math.round(COMBAT.dashTime / SIM_DT);
     for (let t = 0; t < 240; t++) {
       const p = pol(t);
-      stepController(s, { move: p.move, jumpPressed: p.press, jumpHeld: p.held }, { grounded: false, wall }, SIM_DT, TUNING);
+      stepController(s, { move: p.move, jumpPressed: p.press, jumpHeld: p.held }, { grounded: false, wall }, SIM_DT, tuningAt(x));
       const dashingNow = dashAt >= 0 && t >= dashAt && t < dashAt + dashTicks;
       if (dashingNow) dashMotion(s, dashDir, (t - dashAt) * SIM_DT, SIM_DT, TUNING.maxSpeed); // Flare Dash (the city): one air dash
       wall = 0;
@@ -279,14 +285,14 @@ assert.ok(!ENVELOPE.singleWallClimb, 'envelope changed: a single wall can now be
 // 3. The verifier catches what it must: a level with one chunk replaced by an impossible obstacle fails.
 class Edited extends LevelData {
   edit?: (c: ChunkData) => void;
-  constructor(seed: number, edit: (c: ChunkData) => void, biome: 'forest' | 'caverns' | 'peaks' = 'forest') { super(seed, biome); this.edit = edit; }
+  constructor(seed: number, edit: (c: ChunkData) => void, biome: 'forest' | 'caverns' | 'peaks' | 'core' = 'forest') { super(seed, biome); this.edit = edit; }
   override chunk(i: number): ChunkData {
     const c = super.chunk(i);
     if (i === 20 && this.edit && !(c as { edited?: boolean }).edited) { this.edit(c); (c as { edited?: boolean }).edited = true; }
     return c;
   }
 }
-const plain = (c: ChunkData, biome: 'forest' | 'caverns' | 'peaks' = 'forest', seed = 1) => { const b = baseHeight(seed, biome); c.heights.forEach((_, k) => { c.heights[k] = b(c.x0 + k * STEP); }); c.boxes.length = 0; c.pits.length = 0; c.features.length = 0; c.crawlers.length = 0; c.gusts.length = 0; };
+const plain = (c: ChunkData, biome: 'forest' | 'caverns' | 'peaks' | 'core' = 'forest', seed = 1) => { const b = baseHeight(seed, biome); c.heights.forEach((_, k) => { c.heights[k] = b(c.x0 + k * STEP); }); c.boxes.length = 0; c.pits.length = 0; c.features.length = 0; c.crawlers.length = 0; c.gusts.length = 0; c.lifts.length = 0; c.gravity.length = 0; };
 const pitIn = (c: ChunkData, u0: number, w: number, floorBelow: number) => {
   const floor = c.heights[Math.round(u0 / STEP)] - floorBelow;
   for (let k = Math.round(u0 / STEP) + 1; k < Math.round((u0 + w) / STEP); k++) c.heights[k] = floor;
@@ -408,4 +414,51 @@ assert.ok(minutes > 8 && minutes < 12, `estimated traversal ${minutes.toFixed(1)
   console.log(`check-level: peaks ${SEEDS} seeds completable and escapable with Flare Dash, calm and gusting (${cn} nodes, ${((performance.now() - t1) / 1000).toFixed(1)} s); ${zones} gust zones over ${gaps} lethal gaps; dash required on ${needDash} of the first ${Math.min(40, SEEDS)}; gust reach ${ENVELOPE.gustReach.toFixed(2)} m, gust gaps ≤ ${LIMITS.gustGapMax} m; sections ${JSON.stringify(secs)}`);
   assert.ok(needDash > 0, 'the peaks never require Flare Dash');
   assert.ok(gaps > SEEDS, 'too few lethal gaps under gusts');
+}
+
+// The core: completable and escapable on 200 seeds with the lifts frozen low, half way and high, and the gravity
+// zones in force. Mutants: a light zone's step-up and channel without the light zone, a normal-sized gap inside a
+// heavy zone, and a lift too far from the rim, must fail.
+{
+  assert.ok(LIMITS.heavyGapMax < ENVELOPE.heavyReach - 2 * BW && LIMITS.heavyStepMax < ENVELOPE.heavyApex, 'heavy-zone obstacles outside the heavy envelope');
+  assert.ok(LIMITS.lightStepMin > ENVELOPE.heldApex && LIMITS.lightStepMax < ENVELOPE.lightApex, 'light-zone steps not between the normal and the light apex');
+  assert.ok(LIMITS.lightGapMin > ENVELOPE.flatReach && LIMITS.lightGapMax < ENVELOPE.lightReach - 2 * BW, 'light-zone channels not between the normal and the light reach');
+  // A seed that has a light section, then that level with every gravity zone removed.
+  let ls = 1; const hasLight = (s: number) => { const lv = new LevelData(s, 'core'); for (let i = 0; i < LEVEL_CHUNKS; i++) if (lv.chunk(i).section === 'light') return true; return false; };
+  while (!hasLight(ls)) ls++;
+  class NoGrav extends LevelData { override chunk(i: number): ChunkData { const c = super.chunk(i); c.gravity.length = 0; return c; } }
+  const rl = verify(new NoGrav(ls, 'core'));
+  assert.ok(!rl.ok, 'verifier passed a light-zone step-up and channel with the light zone taken away');
+  console.log(`check-level: rejects a core level whose light zones are taken away: ${(rl as { why: string }).why}`);
+  // Judged without the dash (it streaks flat through any pull) on a core level made plain everywhere but the mutant.
+  class PlainCore extends LevelData {
+    ed: (c: ChunkData) => void;
+    constructor(ed: (c: ChunkData) => void) { super(1, 'core'); this.ed = ed; }
+    override chunk(i: number): ChunkData { const c = super.chunk(i); if (!(c as { edited?: boolean }).edited && i > 0 && i < LEVEL_CHUNKS - 2) { (c as { edited?: boolean }).edited = true; plain(c, 'core'); c.swarm.length = 0; if (i === 20) this.ed(c); } return c; }
+  }
+  const heavyMutant = (zone: boolean) => (c: ChunkData) => { plain(c, 'core'); const w = Math.ceil((ENVELOPE.heavyReach + 0.4) / STEP) * STEP, f = pitIn(c, 12, w, 14); c.pits.push({ x0: c.x0 + 12, x1: c.x0 + 12 + w, floor: f, ember: false }); if (zone) c.gravity.push([c.x0 + 5, c.x0 + 27, 1.45]); };
+  { const r0 = verify(new PlainCore(heavyMutant(false)), false); assert.ok(r0.ok, `mutant precondition: a gap past the heavy reach is crossable without the heavy zone (${(r0 as { why?: string }).why})`); }
+  const rh = verify(new PlainCore(heavyMutant(true)), false);
+  assert.ok(!rh.ok, 'verifier passed a gap past the heavy reach inside a heavy zone');
+  console.log(`check-level: rejects a gap past the heavy reach inside a heavy zone: ${(rh as { why: string }).why}`);
+  const liftMutant = (c: ChunkData) => { plain(c, 'core'); const rim = c.heights[48], w = 2.6 + 2 + ENVELOPE.flatReach + 0.6, f = pitIn(c, 12, w, 14); c.pits.push({ x0: c.x0 + 12, x1: c.x0 + 12 + w, floor: f, ember: false, water: rim - 0.8 }); c.lifts.push({ cx: c.x0 + 12 + 1.25 + 1, hx: 1, y0: rim - 0.55, y1: rim + 0.65, period: 4, phase: 0 }); };
+  { const ok = (u: (c: ChunkData) => void) => [0, 0.5, 1].every((p) => verify(new PlainCore(u), false, false, p).ok); assert.ok(ok((c) => { liftMutant(c); c.lifts.length = 0; c.pits.length = 0; plain(c, 'core'); }), 'mutant precondition: the plain level passes'); }
+  const rf = [0, 0.5, 1].map((p) => verify(new PlainCore(liftMutant), false, false, p));
+  assert.ok(rf.some((r) => !r.ok), 'verifier passed a lift whose far side is out of reach');
+  console.log(`check-level: rejects a lift whose far gap is out of reach: ${(rf.find((r) => !r.ok) as { why: string }).why}`);
+  const t1 = performance.now();
+  let cn = 0, lifts = 0, light = 0, heavy = 0, swarm = 0;
+  const secs: Record<string, number> = {};
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const lv = new LevelData(seed, 'core');
+    for (const p of [0, 0.5, 1]) {
+      const r = verify(lv, true, false, p);
+      if (!r.ok) { console.error(`check-level: core seed ${seed} (lifts at ${p}): ${r.why}`); process.exit(1); }
+      cn += r.nodes;
+    }
+    for (let i = 0; i < LEVEL_CHUNKS; i++) { const c = lv.chunk(i); secs[c.section] = (secs[c.section] ?? 0) + 1; lifts += c.lifts.length; for (const z of c.gravity) z[2] < 1 ? light++ : heavy++; if (i >= LEVEL_CHUNKS / 2) swarm = Math.max(swarm, c.swarm.length + c.swarmFlyers.length); }
+  }
+  console.log(`check-level: core ${SEEDS} seeds completable and escapable with the lifts low, half way and high (${cn} nodes, ${((performance.now() - t1) / 1000).toFixed(1)} s); ${lifts} lifts, ${light} light and ${heavy} heavy zones; largest late swarm ${swarm}; light apex ${ENVELOPE.lightApex.toFixed(2)} m reach ${ENVELOPE.lightReach.toFixed(2)} m, heavy apex ${ENVELOPE.heavyApex.toFixed(2)} m reach ${ENVELOPE.heavyReach.toFixed(2)} m; sections ${JSON.stringify(secs)}`);
+  assert.ok(lifts > SEEDS && light > SEEDS / 2 && heavy > SEEDS / 2, 'too few lifts or gravity zones');
+  assert.ok(swarm >= 30, 'the late core has no swarm of thirty');
 }

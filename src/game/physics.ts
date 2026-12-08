@@ -53,6 +53,13 @@ export class Physics {
     return this.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy).setTranslation(cx, cy));
   }
 
+  /** A kinematic slab (the core's lifts): move it with setNextKinematicTranslation every tick. */
+  addLift(cx: number, cy: number, hx: number, hy: number): RAPIER.RigidBody {
+    const b = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(cx, cy));
+    this.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy), b);
+    return b;
+  }
+
   remove(c: RAPIER.Collider): void { this.world.removeCollider(c, false); }
 
   /** Moves the character by the desired delta, updates contacts. Returns the actual position. */

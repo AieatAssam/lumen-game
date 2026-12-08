@@ -423,7 +423,7 @@ fx.compile();
 if (q.get('nocloak') === '1') world.player.setCloakVisible(false);
 window.__lumen.state = () => ({ x: +game.x.toFixed(2), hp: game.combat.hp, motes: progression.motes, total: progression.total, lum: +luminance.toFixed(3), relit: progression.relit.size, boss: boss.s.mode, bossHp: boss.s.hp, bossX: +boss.s.x.toFixed(1), bossMesh: boss.mesh.position.toArray().map((v) => +v.toFixed(1)), bossVis: boss.mesh.visible, phase: boss.s.phase, dash: game.dashUnlocked, flash: biome === 'peaks' ? +(world as Peaks).lightning.flash.toFixed(3) : 0, key: +world.moon.intensity.toFixed(2), py: +game.y.toFixed(2), live: motes.debug() });
 const timer = new THREE.Timer();
-const tmpV = new THREE.Vector3();
+const tmpV = new THREE.Vector3(), tmpM4 = new THREE.Matrix4();
 let dashGlow = 0;
 let benchFight = false;
 let endLabel: FireLabel | undefined, endAlpha = 0, leaving = false;
@@ -498,6 +498,9 @@ function frame(): void {
     if (ev.wallJump) seen.add('wallJump');
     if (ev.wallSlide) seen.add('wallSlide');
     if (ev.shortHop) seen.add('shortHop');
+    if (game.gravityK < 1 && !game.grounded && game.move.vy < 0) seen.add('light'); // soared in a light zone
+    if (game.gravityK > 1 && ev.jump) seen.add('heavy');
+    if (game.grounded && game.lifts.some((L) => Math.abs(L.l.cx - game.x) < L.l.hx && Math.abs(game.y - 0.62 - L.top) < 0.15)) seen.add('lift');
     if (Math.abs(game.move.vx) > 1) seen.add('move');
     if (game.gust.k > 0.5) gustFelt = true; else if (gustFelt && game.gust.zone !== game.gust.zone) seen.add('gust'); // through a zone that gusted on it
     if (game.grounded && game.x > LEVEL.ledgeX0 && game.x < LEVEL.ledgeX1 && game.y > ledgeTop + CHAR_FOOT - 0.15) seen.add('ledge');
@@ -526,6 +529,8 @@ function frame(): void {
     wellUnlocked: game.wellLevel > 0,
     dilationUnlocked: game.dilateLevel > 0 && biome === 'peaks' && bossDeadT > 4,
     gustNear: biome === 'peaks' && 'gust' in forestFx && (forestFx as { gust: number }).gust > 0,
+    gravNear: biome === 'core' ? (forestFx as ReturnType<typeof coreFx>).grav : null,
+    liftNear: game.lifts.some((L) => Math.abs(L.l.cx - game.x) < 7),
   }, luminance, window.innerWidth, window.innerHeight, startX, running);
   moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
   world.player.updateMatrices();
@@ -542,6 +547,11 @@ function frame(): void {
   [flyers.lo, flyers.hi] = [crawlers.lo, crawlers.hi];
   if (biome === 'peaks') { const lt = (world as Peaks).lightning; if (q.get('strike')) lt.forceAt = Number(q.get('strike')); lt.onStrike ??= (dist, bolt) => music.thunder(dist, bolt, game.worldScale); lt.update(worldT); music.setGust(game.gust.k); fogAmbient!.copy(fogAmbient0!).addScalar(lt.flash * 0.006); }
   forestFx.update(camera.position.x, camera.position.y);
+  if (biome === 'core') { // the lifts where the simulation has them (interpolated)
+    const lm = (world as Core).liftMesh, m4 = tmpM4;
+    game.lifts.forEach((L, i) => { m4.makeScale(L.l.hx * 2, 1, 1).setPosition(L.l.cx, L.prevTop + (L.top - L.prevTop) * alpha, 0); lm.setMatrixAt(i, m4); });
+    lm.instanceMatrix.needsUpdate = true;
+  }
   if (biome === 'core') { // heat haze over everything; the light bends round the nearest anomalies
     post.impacts.haze(0.7, worldT);
     const near = (forestFx as ReturnType<typeof coreFx>).nearest;

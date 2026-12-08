@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { Player } from '../render/player';
 import { LEVEL, type Ground } from '../world/terrain';
-import { GUST, gustAt, newMoveState, stepController, TUNING, type Events, type Input, type MoveState } from './controller';
+import { GUST, gustAt, newMoveState, stepController, TUNING, tuningFor, type Events, type Input, type MoveState } from './controller';
+import { LEVEL_CHUNKS, LIFT_THICK, liftTop, type Lift } from '../world/levelgen';
 import { CHAR_FOOT, moveBody, Physics } from './physics';
 import type { RawInput } from './input';
 import { COMBAT, dashMotion, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
@@ -115,6 +116,7 @@ export class Game {
     this.checkpoint = startX;
     // Rest spots, and the boss arena's own checkpoint just inside its entrance.
     this.rests = [...ground.level.restSpots(), ground.level.arena.x0 + 2].sort((a, b) => a - b);
+    for (let i = 0; i < LEVEL_CHUNKS; i++) for (const l of ground.level.chunk(i).lifts) { const top = liftTop(l, 0); this.lifts.push({ l, top, prevTop: top, body: this.phys.addLift(l.cx, top - LIFT_THICK / 2, l.hx, LIFT_THICK / 2) }); }
     player.reset(startX);
     this.x = this.prevX = startX;
     this.y = this.prevY = ground.height(startX) + CHAR_FOOT;
@@ -123,6 +125,10 @@ export class Game {
     this.camFeetY = ground.height(startX);
   }
 
+  /** The core's lifts: their tops now and last tick (rendering interpolates), and their kinematic bodies. */
+  readonly lifts: { l: Lift; top: number; prevTop: number; body: ReturnType<Physics['addLift']> }[] = [];
+  /** Gravity factor over the body now (the core's zones; 1 elsewhere). */
+  gravityK = 1;
   /** The gust over the body now (storm peaks): strength 0..1, its warning, and the zone's start (NaN: none). */
   readonly gust = { k: 0, warn: false, zone: NaN };
   get simTime(): number { return this.tick * DT; }
@@ -164,7 +170,7 @@ export class Game {
     if (dashing) {
       dashMotion(this.move, this.dashDir, COMBAT.dashTime - this.combat.dashT, DT, TUNING.maxSpeed);
       ev = NO_EVENTS;
-    } else ev = stepController(this.move, input, this.phys.contacts, DT, TUNING);
+    } else ev = stepController(this.move, input, this.phys.contacts, DT, tuningFor(this.gravityK = this.ground.level.gravityAt(this.x)));
     this.pending.jump ||= ev.jump;
     this.pending.wallJump ||= ev.wallJump;
     this.pending.wallSlide ||= this.move.wallSliding;
@@ -189,6 +195,13 @@ export class Game {
     if (gz === gz) { const g = gustAt(this.worldTime, gz); this.gust.k = g.k; this.gust.warn = g.warn; } else { this.gust.k = 0; this.gust.warn = false; }
     this.gust.zone = gz;
     const drift = this.move.grounded || dashing ? 0 : -GUST.drift * this.gust.k;
+    // Lifts rise and sink on the world clock; a body standing on one rides it.
+    for (const L of this.lifts) {
+      L.prevTop = L.top; L.top = liftTop(L.l, this.worldTime);
+      const feet = this.y - CHAR_FOOT;
+      if (this.move.grounded && Math.abs(this.x - L.l.cx) < L.l.hx + 0.15 && Math.abs(feet - L.prevTop) < 0.12) { this.y += L.top - L.prevTop; this.phys.teleport(this.x, this.y); }
+      L.body.setNextKinematicTranslation({ x: L.l.cx, y: L.top - LIFT_THICK / 2 });
+    }
     const r = moveBody(this.phys, this.x, this.y, this.move, kx + drift, DT);
     this.x = r.x; this.y = r.y;
     // Falling into a pit kills; reaching a rest spot on foot makes it the checkpoint.
