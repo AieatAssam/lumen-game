@@ -54,9 +54,12 @@ export class Game {
     this.prevX = this.x; this.prevY = this.y; this.prevCamX = this.camX; this.prevCamY = this.camY;
     const ev = stepController(this.move, input, this.phys.contacts, DT, TUNING);
     const r = this.phys.move(this.x, this.y, this.move.vx * DT, this.move.vy * DT);
-    // Blocked motion kills velocity in that axis, so the controller does not build up against walls.
-    if (Math.abs(r.vx - this.move.vx * DT) > 1e-5) this.move.vx = r.vx / DT;
-    if (Math.abs(r.vy - this.move.vy * DT) > 1e-5) this.move.vy = r.vy / DT;
+    // Motion blocked by a wall or a floor/ceiling kills velocity in that axis, so the controller does not build
+    // up against them. Climbing a slope also shortens the horizontal step; that must not count as blocked, or
+    // the run stalls at a crawl on every hill.
+    const reqX = this.move.vx * DT, reqY = this.move.vy * DT;
+    if (this.phys.contacts.wall !== 0 && Math.abs(r.vx) < Math.abs(reqX) - 1e-5) this.move.vx = r.vx / DT;
+    if (reqY !== 0 && r.vy * Math.sign(reqY) < Math.abs(reqY) - 1e-5) this.move.vy = Math.sign(reqY) > 0 ? Math.max(0, r.vy / DT) : Math.min(0, r.vy / DT);
     this.x = r.x; this.y = r.y;
     this.player.tick(DT, {
       x: this.x, y: this.y, vx: this.move.vx, vy: this.move.vy, grounded: this.move.grounded,
