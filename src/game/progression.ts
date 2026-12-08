@@ -1,0 +1,89 @@
+// Progression state: motes (spendable and total), Luminance, upgrades, powers, relit objects. Plain data, JSON round-trip.
+// Erasable TypeScript only, so scripts/check-progression.ts runs under Node's type stripping.
+
+/** Total motes that bring Luminance to 1. */
+export const LUM_MOTES = 240;
+
+/** Luminance 0..1 from total motes collected. Slow at first, then steady: a power curve with exponent 1.6. */
+export function luminanceFor(totalMotes: number): number {
+  const x = Math.min(1, Math.max(0, totalMotes / LUM_MOTES));
+  return Math.pow(x, 1.6);
+}
+
+export interface UpgradeDef {
+  id: string;
+  name: string;
+  /** Mote cost of each level, in order; the length is the maximum level. */
+  costs: number[];
+  /** Power that must be unlocked before this can be bought. */
+  power?: string;
+  /** Upgrade id that must be at level 1 first. */
+  requires?: string;
+}
+
+/** The shrine's upgrade tree. Effects are applied in upgrades.ts. */
+export const UPGRADES: UpgradeDef[] = [
+  { id: 'damage', name: 'Ember strike', costs: [3, 6, 10] },
+  { id: 'radius', name: 'Light radius', costs: [2, 4, 8] },
+  { id: 'energy', name: 'Energy', costs: [3, 6, 10] },
+  { id: 'cooldown', name: 'Quick recovery', costs: [3, 6, 10] },
+  { id: 'dashLong', name: 'Flare Dash: longer', costs: [6], power: 'dash' },
+  { id: 'dashChain', name: 'Flare Dash: chain of 3', costs: [12], power: 'dash', requires: 'dashLong' },
+];
+
+export interface ProgressionJSON {
+  v: 1;
+  motes: number;
+  total: number;
+  upgrades: Record<string, number>;
+  powers: string[];
+  relit: string[];
+}
+
+export class Progression {
+  /** Motes to spend at a shrine. */
+  motes = 0;
+  /** Every mote ever collected: this sets Luminance and never drops. */
+  total = 0;
+  upgrades: Record<string, number> = {};
+  powers = new Set<string>(['dash']);
+  relit = new Set<string>();
+
+  get luminance(): number { return luminanceFor(this.total); }
+
+  /** Gathers motes: both the spendable count and the total rise. */
+  collect(n = 1): void { this.motes += n; this.total += n; }
+
+  level(id: string): number { return this.upgrades[id] ?? 0; }
+
+  /** Buyable now: the next level exists, its power and prerequisite are met, and the motes cover it. */
+  canBuy(id: string): boolean {
+    const def = UPGRADES.find((u) => u.id === id);
+    if (!def || this.level(id) >= def.costs.length) return false;
+    if (def.power && !this.powers.has(def.power)) return false;
+    if (def.requires && this.level(def.requires) < 1) return false;
+    return this.motes >= def.costs[this.level(id)];
+  }
+
+  /** Buys the next level if possible. Returns true when it bought. */
+  buy(id: string): boolean {
+    if (!this.canBuy(id)) return false;
+    const def = UPGRADES.find((u) => u.id === id)!;
+    this.motes -= def.costs[this.level(id)];
+    this.upgrades[id] = this.level(id) + 1;
+    return true;
+  }
+
+  toJSON(): ProgressionJSON {
+    return { v: 1, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit] };
+  }
+
+  static fromJSON(j: ProgressionJSON): Progression {
+    if (j.v !== 1) throw new Error(`progression save version ${j.v}`);
+    const p = new Progression();
+    p.motes = j.motes; p.total = j.total;
+    p.upgrades = { ...j.upgrades };
+    p.powers = new Set(j.powers); p.relit = new Set(j.relit);
+    return p;
+  }
+}
