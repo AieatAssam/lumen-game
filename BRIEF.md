@@ -173,6 +173,16 @@ Build in this order. Each milestone ends deployed and playable, and is checked b
 5. **Remaining biomes and powers.** One biome, boss and power at a time, in the order listed.
 6. **Polish.** Quality tiers, touch controls, save, New Game Plus, performance pass.
 
+## Additions from the user (7 Dec 2026, after seeing Milestone 2)
+
+These carry the same weight as the rest of the brief.
+
+- **Levels must always be completable.** Procedural generation may never produce a section the player cannot pass with the abilities they have at that point: every gap, wall, ledge and cave must be within the player's actual jump, wall-jump and dash envelope (derived from the controller's constants, not guessed), and nothing may block the path or trap the player. Enforce it in the generator and prove it with an automated check that walks many seeds per biome and fails on any impassable or inescapable spot.
+- **Animation quality.** The run must read as a natural, weighty gait at a believable speed (not a fast shuffle): cadence and stride length tied to ground speed so feet do not slide. The cloak must move like heavy cloth: no jitter, no popping, no stiff planks. Review animation in motion (frame sequences), not single stills.
+- **The game explains itself.** A main menu (new game, continue, settings, controls), a pause menu, a controls screen for keyboard, gamepad and touch, and short contextual prompts in the first level that teach each action and each newly unlocked power when it is first needed. A new player must never have to guess what to do.
+- **Atmospheric music.** A synthesised, generative ambient score from the first screen on (menu included), per biome, adding voices as Luminance rises. No audio files.
+- **Fire and light typography.** All text (menu, HUD, prompts, overlays other than the debug overlay) is rendered as fire or light, generated in code: no font files or web-font downloads, so build the letterforms from a system font stack or procedural glyphs and render them with shader or filter effects. The style evolves with progression: faint ember script at low Luminance, living flame, then white-gold radiance, with an electric, lightning-like treatment in the storm biome and late game. Text must stay legible.
+
 ## Acceptance criteria
 
 - No asset files in the repo beyond code and shaders.
