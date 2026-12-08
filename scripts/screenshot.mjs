@@ -1,7 +1,7 @@
 // Serves dist/ with `vite preview`, opens it in headless Chromium with WebGL2,
 // saves a 1920x1080 PNG to screenshots/ and prints console errors.
 // Run after `npm run build`.
-// Env: VIEWPORT=390x844 (default 1920x1080), AUDIO=1 (click, then report AudioContext state and output RMS).
+// Env: FXSTATS=1 (print live/resting particle counts per type), VIEWPORT=390x844 (default 1920x1080), AUDIO=1 (click, then report AudioContext state and output RMS).
 // Usage: [AT=<sim seconds>] node scripts/screenshot.mjs [query] [out.png], e.g. "demo=run-jump&still=1" screenshots/run.png
 // AT waits until the simulation clock (window.__lumen.time) reaches that time before capturing: demo frames are deterministic.
 import { spawn } from 'node:child_process';
@@ -44,6 +44,8 @@ try {
     await page.waitForTimeout(2500);
     console.log(`Audio: ${JSON.stringify(await page.evaluate(() => window.__lumen.audio()))}`);
   }
+  if (process.env.FXSTATS) console.log(`Particles (by type id 0-7): ${JSON.stringify(await page.evaluate(() => window.__lumen.fx()))}`);
+  console.log(`Particle passes: ${JSON.stringify(await page.evaluate(() => window.__lumen.fxMs), (k, v) => typeof v === 'number' ? +v.toFixed(2) : v)} ms`);
   console.log(`Frame time: ${(await page.evaluate(() => window.__lumen.frameMs)).toFixed(1)} ms`);
   const webgl2 = await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'));
   console.log(`WebGL2 available: ${webgl2}`);
