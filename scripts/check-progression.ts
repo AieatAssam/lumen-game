@@ -75,3 +75,12 @@ import { applyUpgrades, shrineRows } from '../src/game/upgrades.ts';
   // Restore the base values for anything else that runs in this process.
   applyUpgrades(new Progression());
 }
+
+// Arc survives the save: the Undertow's death adds it, JSON keeps it, with its evolutions.
+{
+  const { Progression: P } = await import('../src/game/progression.ts');
+  const p = new P(); p.enterCity(); p.powers.add('arc'); p.collect(40); assert.ok(p.buy('arcChain') && p.buy('arcFork'));
+  const r = P.fromJSON(JSON.parse(JSON.stringify(p.toJSON())));
+  assert.ok(r.powers.has('arc') && r.powers.has('dash') && r.level('arcFork') === 1 && r.biome === 'city', 'Arc and its forks survive the save');
+  console.log('check-progression: Arc and its evolutions survive the save round trip');
+}
