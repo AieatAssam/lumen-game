@@ -24,6 +24,8 @@ export interface PromptCtx {
   /** Gravity Well is unlocked (the Geode is dead). */
   wellUnlocked?: boolean;
   dilationUnlocked?: boolean;
+  /** Nova is unlocked (the core's midpoint). */
+  novaUnlocked?: boolean;
   /** Flare Dash is unlocked (the ash forest's boss is dead). */
   dashUnlocked: boolean;
   /** A storm-peak gust zone is near and its gust is coming or blowing. */
@@ -56,6 +58,7 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'arc', when: (c) => !!c.arcUnlocked, done: 'arc', text: (d) => `Arc is yours:   ${actionKeys('arc', d)}   lightning leaps from foe to foe` },
   { id: 'dilation', when: (c) => !!c.dilationUnlocked, done: 'dilation', text: (d) => `Time Dilation is yours:   ${actionKeys('time', d)}   the storm slows; you do not` },
   { id: 'well', when: (c) => !!c.wellUnlocked, done: 'well', text: (d) => `Gravity Well is yours:   ${actionKeys('well', d)}   pull them in, then Arc them all` },
+  { id: 'nova', when: (c) => !!c.novaUnlocked, done: 'nova', text: (d) => `Nova is yours:   hold ${actionKeys('nova', d)}   to gather the core's light, let go to burst` },
   { id: 'gust', when: (c) => !!c.gustNear, done: 'gust', text: (d) => `The gale gusts off the peaks: jump in the lull, or ${actionKeys('dash', d)} straight through` },
   { id: 'light', when: (c) => c.gravNear === 'light', done: 'light', text: () => 'Where the motes rise the core pulls lightly: jump, and you will soar' },
   { id: 'heavy', when: (c) => c.gravNear === 'heavy', done: 'heavy', text: () => 'Where the cinders fall the core pulls hard: short hops only' },

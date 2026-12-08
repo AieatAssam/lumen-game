@@ -13,7 +13,7 @@ import type { BossActor } from './bossActor';
 import type { UndertowActor } from './undertowActor';
 import type { GeodeActor } from './geodeActor';
 import type { TempestActor } from './tempestActor';
-import { ARC, arcChain, arcThroughWell, DILATION, echoesStrike, newDilation, tickDilation, shieldTurns, WELL, wellPull, wellRadius } from './combat';
+import { NOVA, novaReach, tickNova, ARC, arcChain, arcThroughWell, DILATION, echoesStrike, newDilation, tickDilation, shieldTurns, WELL, wellPull, wellRadius } from './combat';
 
 /** An impact for the frame loop to dress (sparks, ripple, sound). kind: 'hit' on an enemy, 'kill', 'hurt' on the player. */
 export interface Impact { x: number; y: number; strength: number; kind: 'hit' | 'kill' | 'hurt' }
@@ -66,6 +66,13 @@ export class Game {
   get dilateLevel(): number { return this.dilation.level; }
   set dilateLevel(v: number) { this.dilation.level = v; }
   get echoes(): { x: number; y: number; t: number; id: number }[] { return this.dilation.echoes; }
+  /** Nova: level (0 locked), cooldown, charge held so far (-1: not charging), the burning field it leaves (level 3). */
+  readonly nova = { level: 0, cd: 0, t: -1 };
+  get novaLevel(): number { return this.nova.level; }
+  set novaLevel(v: number) { this.nova.level = v; }
+  get novaT(): number { return this.nova.t; }
+  burn: { x: number; y: number; t: number; next: number } | null = null;
+  onNova?: (kind: 'charge' | 'burst' | 'cancel', x: number, y: number) => void;
   /** Time Dilation events for the frame loop to dress. */
   onDilate?: (kind: 'start' | 'end') => void;
   /** Gravity Well events for the frame loop to dress: opened, detonated (x, y). */
@@ -140,7 +147,7 @@ export class Game {
     while (this.acc >= DT) {
       this.acc -= DT;
       const raw = sample(this.simTime); // per tick, so scripted demos are independent of frame timing
-      this.step({ move: raw.move, jumpPressed: raw.jump && !this.prevJump, jumpHeld: raw.jump, attack: raw.attack && !this.prevAttack, dash: raw.dash && !this.prevDash, arc: !!raw.arc && !this.prevArc, well: !!raw.well && !this.prevWell, time: !!raw.time && !this.prevTime });
+      this.step({ move: raw.move, jumpPressed: raw.jump && !this.prevJump, jumpHeld: raw.jump, attack: raw.attack && !this.prevAttack, dash: raw.dash && !this.prevDash, arc: !!raw.arc && !this.prevArc, well: !!raw.well && !this.prevWell, time: !!raw.time && !this.prevTime, nova: !!raw.nova });
       this.prevJump = raw.jump; this.prevAttack = raw.attack; this.prevDash = raw.dash; this.prevArc = !!raw.arc; this.prevWell = !!raw.well; this.prevTime = !!raw.time;
     }
     return this.acc / DT;
@@ -148,7 +155,7 @@ export class Game {
 
   /** One fixed tick. Public so checks and demos can drive the simulation deterministically. */
   private prevArc = false; private prevWell = false; private prevTime = false;
-  step(input: Input & { dash?: boolean; arc?: boolean; well?: boolean; time?: boolean }): void {
+  step(input: Input & { dash?: boolean; arc?: boolean; well?: boolean; time?: boolean; nova?: boolean }): void {
     this.prevX = this.x; this.prevY = this.y; this.prevCamX = this.camX; this.prevCamY = this.camY;
     this.trauma = Math.max(0, this.trauma - 1.5 * DT);
     if (this.hitStop > 0) { // hit-stop: everything holds this pose; the clock still runs so demos stay in sync
@@ -170,7 +177,7 @@ export class Game {
     if (dashing) {
       dashMotion(this.move, this.dashDir, COMBAT.dashTime - this.combat.dashT, DT, TUNING.maxSpeed);
       ev = NO_EVENTS;
-    } else ev = stepController(this.move, input, this.phys.contacts, DT, tuningFor(this.gravityK = this.ground.level.gravityAt(this.x)));
+    } else ev = stepController(this.move, this.novaT >= 0 ? { ...input, move: input.move * NOVA.slow } : input, this.phys.contacts, DT, tuningFor(this.gravityK = this.ground.level.gravityAt(this.x)));
     this.pending.jump ||= ev.jump;
     this.pending.wallJump ||= ev.wallJump;
     this.pending.wallSlide ||= this.move.wallSliding;
@@ -220,7 +227,9 @@ export class Game {
       this.onWell?.('cast', this.well.x, this.well.y);
     }
     this.stepDilation(input.time === true);
+    this.stepNova(input.nova === true);
     const wdt = DT * this.worldScale;
+    if (this.burn) this.stepBurn(wdt);
     if (this.well) this.stepWell(wdt);
     this.enemies?.step(wdt, this.x, this.y, this.combat.hp > 0, this.hurtFn, this.move.grounded);
     this.flyers?.step(wdt, this.x, this.y, this.combat.hp > 0, this.hurtFn);
@@ -248,6 +257,32 @@ export class Game {
       this.enemies?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage, f, e.id, this.onEnemyHit, true);
       this.flyers?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage, f, e.id, this.onEnemyHit);
     }
+  }
+
+  /** Nova: held, it gathers (movement slowed); let go at full charge, it bursts on everything in reach. */
+  private stepNova(held: boolean): void {
+    const ev = tickNova(this.nova, held, DT, this.combat.hp > 0);
+    if (ev && ev !== 'burst') this.onNova?.(ev, this.x, this.y);
+    if (ev !== 'burst') return;
+    const T: ArcTarget[] = [];
+    this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
+    const id = ++this.strikeId;
+    for (const i of novaReach(T, this.x, this.y)) T[i].hit(NOVA.damage, Math.sign(T[i].x - this.x) || this.facing, id);
+    if (this.novaLevel >= 3) this.burn = { x: this.x, y: this.y, t: 0, next: 0 };
+    this.hitStop = Math.max(this.hitStop, 0.08); this.trauma = 1;
+    this.onNova?.('burst', this.x, this.y);
+  }
+
+  /** The burning field: ticks on whatever stands in it until it gutters out. */
+  private stepBurn(wdt: number): void {
+    const b = this.burn!;
+    b.t += wdt;
+    if (b.t >= NOVA.burnTime) { this.burn = null; return; }
+    if (b.t < b.next) return;
+    b.next += NOVA.burnTick;
+    const id = ++this.strikeId, r = NOVA.burnR;
+    this.enemies?.strike(b.x - r, b.x + r, b.y, NOVA.burnDamage, this.facing, id, this.onEnemyHit, true);
+    this.flyers?.strike(b.x - r, b.x + r, b.y, NOVA.burnDamage, this.facing, id, this.onEnemyHit);
   }
 
   /** Arc: chain lightning from the figure through the nearest live targets (crawlers, flyers, an open boss core). */

@@ -1,8 +1,8 @@
 // Keyboard and gamepad. Bindings live in one table: the controls screen reads it, so it cannot drift from the code.
 // Touch arrives in Milestone 6.
-export interface RawInput { move: number; jump: boolean; attack: boolean; dash: boolean; arc?: boolean; well?: boolean; time?: boolean }
+export interface RawInput { move: number; jump: boolean; attack: boolean; dash: boolean; arc?: boolean; well?: boolean; time?: boolean; nova?: boolean }
 
-export type GameAction = 'left' | 'right' | 'jump' | 'attack' | 'dash' | 'arc' | 'well' | 'time' | 'interact' | 'pause';
+export type GameAction = 'left' | 'right' | 'jump' | 'attack' | 'dash' | 'arc' | 'well' | 'time' | 'nova' | 'interact' | 'pause';
 export type MenuAction = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back';
 export type Device = 'keyboard' | 'gamepad';
 
@@ -16,6 +16,7 @@ export const BINDINGS: Record<GameAction, { keys: string[]; pad: number[]; name:
   arc: { keys: ['KeyQ', 'KeyV', 'KeyI'], pad: [1, 4], name: 'Arc (chain lightning to the nearest enemies)' },
   well: { keys: ['KeyF', 'KeyB', 'KeyO'], pad: [6], name: 'Gravity Well (pulls enemies in, then detonates; held foes pass Arc between them)' },
   time: { keys: ['KeyT', 'KeyG', 'KeyU'], pad: [11, 12], name: 'Time Dilation (the world slows; you do not; upgraded, your afterimages strike)' },
+  nova: { keys: ['KeyR', 'KeyN'], pad: [10, 13], name: 'Nova (hold to gather light, release to burst across the screen)' },
   interact: { keys: ['KeyE'], pad: [3], name: 'Interact (at a shrine)' },
   pause: { keys: ['Escape'], pad: [9], name: 'Pause' },
 };
@@ -31,7 +32,7 @@ export function keyName(code: string): string {
   return named[code] ?? code.replace(/^Key/, '').replace(/^Digit/, '');
 }
 
-const PAD_NAMES: Record<number, string> = { 0: 'A', 1: 'B', 2: 'X', 3: 'Y', 4: 'LB', 5: 'RB', 6: 'LT', 7: 'RT', 9: 'Start', 11: 'RS (right stick click)', 12: 'D-pad up', 13: 'D-pad down', 14: 'D-pad left', 15: 'D-pad right' };
+const PAD_NAMES: Record<number, string> = { 0: 'A', 1: 'B', 2: 'X', 3: 'Y', 4: 'LB', 5: 'RB', 6: 'LT', 7: 'RT', 9: 'Start', 10: 'LS (left stick click)', 11: 'RS (right stick click)', 12: 'D-pad up', 13: 'D-pad down', 14: 'D-pad left', 15: 'D-pad right' };
 export function padName(i: number): string { return PAD_NAMES[i] ?? `button ${i}`; }
 
 export class LiveInput {
@@ -57,7 +58,7 @@ export class LiveInput {
       const ax = pad.axes[0] ?? 0;
       if (Math.abs(ax) > 0.25) move = Math.abs(ax) > Math.abs(move) ? Math.sign(ax) * Math.min(1, Math.abs(ax)) : move;
     }
-    return { move, jump: held('jump'), attack: held('attack'), dash: held('dash'), arc: held('arc'), well: held('well'), time: held('time') };
+    return { move, jump: held('jump'), attack: held('attack'), dash: held('dash'), arc: held('arc'), well: held('well'), time: held('time'), nova: held('nova') };
   }
 
   /** Gamepad presses that happened since the last call, as menu actions. Also records the device in use. */

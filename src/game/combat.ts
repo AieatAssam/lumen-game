@@ -326,3 +326,26 @@ export function shieldTurns(s: { shield: number; shieldT: number }): boolean {
   s.shield--;
   return true;
 }
+
+/** Nova (the core): hold to gather light, release at full charge to burst over the whole screen. Level 2 charges
+ * faster; level 3 leaves a burning field where it went off. The charge runs on the figure's time, the field on the world's. */
+export const NOVA = { charge: [1.4, 0.8], cooldown: 6, radius: 13, damage: 6, burnTime: 3, burnTick: 0.3, burnR: 4.5, burnDamage: 1, slow: 0.5 };
+export const novaLevel = (powers: Set<string>, lv: (id: string) => number): number => (powers.has('nova') ? 1 + lv('novaFast') + lv('novaBurn') : 0);
+export const novaCharge = (level: number): number => NOVA.charge[level >= 2 ? 1 : 0];
+/** Indices of the targets a burst at (x, y) reaches. */
+export function novaReach(T: { x: number; y: number }[], x: number, y: number, r = NOVA.radius): number[] {
+  const out: number[] = [];
+  T.forEach((t, i) => { if (Math.hypot(t.x - x, t.y - y) <= r) out.push(i); });
+  return out;
+}
+/** One tick of the Nova: held gathers (t from 0), a release at full charge bursts and starts the cooldown, short of it cancels. */
+export function tickNova(s: { level: number; cd: number; t: number }, held: boolean, dt: number, alive: boolean): 'charge' | 'burst' | 'cancel' | null {
+  s.cd = Math.max(0, s.cd - dt);
+  if (s.t < 0) { if (held && s.level > 0 && s.cd === 0 && alive) { s.t = 0; return 'charge'; } return null; }
+  if (held && alive) { s.t += dt; return null; }
+  const full = s.t >= novaCharge(s.level);
+  s.t = -1;
+  if (!full) return 'cancel';
+  s.cd = NOVA.cooldown;
+  return 'burst';
+}

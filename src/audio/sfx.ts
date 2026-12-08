@@ -128,3 +128,26 @@ export function sfxDilate(o: Bus, start: boolean, t = o.ctx.currentTime): void {
   src.connect(bp); bp.connect(env(o, t, 0.2, d)); src.start(t); src.stop(t + d);
   if (start) { const k = o.ctx.createOscillator(); k.type = 'sine'; k.frequency.setValueAtTime(60, t + 0.05); k.frequency.exponentialRampToValueAtTime(32, t + 0.4); k.connect(env(o, t + 0.05, 0.5, 0.4)); k.start(t + 0.05); k.stop(t + 0.5); }
 }
+
+/** Nova: the gather, a rising shimmer over the charge time (returns a stop for a release short of full); the burst, a
+ * sub-bass drop under a white noise blast and a bright major chord ringing out. */
+export function sfxNovaCharge(o: Bus, dur: number, t = o.ctx.currentTime): () => void {
+  const osc = o.ctx.createOscillator(); osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(110, t); osc.frequency.exponentialRampToValueAtTime(880, t + dur);
+  const lp = o.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(300, t); lp.frequency.exponentialRampToValueAtTime(5000, t + dur);
+  const g = o.ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.12, t + dur);
+  osc.connect(lp); lp.connect(g); g.connect(o.out); osc.start(t); osc.stop(t + dur + 4);
+  return () => { const n = o.ctx.currentTime; g.gain.cancelScheduledValues(n); g.gain.setValueAtTime(g.gain.value, n); g.gain.linearRampToValueAtTime(0, n + 0.08); osc.stop(n + 0.1); };
+}
+export function sfxNova(o: Bus, t = o.ctx.currentTime): void {
+  const sub = o.ctx.createOscillator(); sub.type = 'sine';
+  sub.frequency.setValueAtTime(70, t); sub.frequency.exponentialRampToValueAtTime(22, t + 1.6);
+  sub.connect(env(o, t, 0.9, 1.6)); sub.start(t); sub.stop(t + 1.7);
+  const src = o.ctx.createBufferSource(); src.buffer = noise(o.ctx, 1.2);
+  const lp = o.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(12000, t); lp.frequency.exponentialRampToValueAtTime(200, t + 1.2);
+  src.connect(lp); lp.connect(env(o, t, 0.5, 1.2)); src.start(t); src.stop(t + 1.2);
+  for (const [i, f] of [440, 554.4, 659.3, 880, 1108.7, 1318.5].entries()) {
+    const c = o.ctx.createOscillator(); c.type = 'triangle'; c.frequency.value = f;
+    c.connect(env(o, t + i * 0.02, 0.07, 2.5)); c.start(t + i * 0.02); c.stop(t + 2.6);
+  }
+}

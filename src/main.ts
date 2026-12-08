@@ -20,7 +20,7 @@ import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
 import { Menu } from './ui/menu';
 import { PromptHUD } from './ui/prompts';
 import { Music } from './audio/music';
-import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt, sfxWellBoom, sfxWellCast, sfxDilate } from './audio/sfx';
+import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt, sfxWellBoom, sfxWellCast, sfxDilate, sfxNova, sfxNovaCharge } from './audio/sfx';
 import { WellFx } from './render/well';
 import { Progression, SAVE_KEY, type ProgressionJSON } from './game/progression';
 import { Motes } from './render/motes';
@@ -41,7 +41,7 @@ import { tempestAgent, type TempestState } from './game/tempest';
 import { undertowAgent, type UndertowState } from './game/undertow';
 import type { BossState } from './game/boss';
 import { ArcBolts } from './render/arc';
-import { arcLevel, DILATION, dilationLevel, WELL, wellLevel } from './game/combat';
+import { arcLevel, DILATION, dilationLevel, novaCharge, novaLevel, WELL, wellLevel } from './game/combat';
 import { bossAgent } from './game/bossAgent';
 import { RelightFx, firePoint } from './render/relight';
 
@@ -215,7 +215,7 @@ scene.add(fxLight);
 const arcBolts = biome !== 'forest' ? new ArcBolts(scene) : null;
 function applyArc(): void {
   const lv = (id: string) => progression.level(id);
-  game.arcLevel = arcLevel(progression.powers, lv); game.wellLevel = wellLevel(progression.powers, lv); game.dilateLevel = dilationLevel(progression.powers, lv);
+  game.arcLevel = arcLevel(progression.powers, lv); game.wellLevel = wellLevel(progression.powers, lv); game.dilateLevel = dilationLevel(progression.powers, lv); game.novaLevel = novaLevel(progression.powers, lv);
 }
 if (q.get('dilate')) { progression.powers.add('dilation'); for (let k = 1; k < Number(q.get('dilate')); k++) progression.upgrades[k === 1 ? 'dilateLong' : 'dilateEcho'] = 1; }
 // Time Dilation: the onset sound, and the afterimages (a pool of glowing figures left along the path).
@@ -238,6 +238,39 @@ game.onWell = (kind, x, y) => {
   world.player.flashAt(x, y, 80);
   if (o) sfxWellBoom(o);
 };
+if (q.get('nova')) { progression.powers.add('nova'); for (let k = 1; k < Number(q.get('nova')); k++) progression.upgrades[k === 1 ? 'novaFast' : 'novaBurn'] = 1; }
+// Nova: an orb of the core's light waits at the first rest spot past the level's midpoint; touching it gives Nova.
+const novaX = biome === 'core' ? world.level.restSpots().find((x) => x > arena.x0 / 2) ?? arena.x0 - 20 : NaN;
+const novaOrb = new THREE.Mesh(new THREE.SphereGeometry(0.35, 20, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 4.2, 2), toneMapped: false }));
+novaOrb.visible = novaX === novaX && !progression.powers.has('nova');
+if (novaOrb.visible) { novaOrb.position.set(novaX, world.level.height(novaX) + 1.4, 0); scene.add(novaOrb); }
+// One light for the gather and the burst (core only, so other biomes' light count is unchanged).
+const novaLight = biome === 'core' ? new THREE.PointLight(0xffe0a0, 0, 30, 2) : null;
+if (novaLight) scene.add(novaLight);
+let novaFlash = 0, novaStop: (() => void) | null = null;
+const novaP = spawnParams();
+game.onNova = (kind, x, y) => {
+  const o = music.effectsBus();
+  novaStop?.(); novaStop = null;
+  if (kind === 'charge') { if (o) novaStop = sfxNovaCharge(o, novaCharge(game.novaLevel)); return; }
+  if (kind === 'cancel') return;
+  seen.add('nova'); novaFlash = 1;
+  if (o) sfxNova(o);
+  const v = tmpV.set(x, y, 0).project(camera); post.impacts.hit(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, 3);
+  fx.windImpulse(x, y, 0, 14, 40);
+  fx.shockwave(x, y - 0.6, 0, 2);
+  Object.assign(novaP, { x, y, z: 0, bx: 0.1, by: 0.1, bz: 0.1, vx: 0, vy: 0, vz: 0, velSpread: 18, temperature: 6000, brightness: 50, life: 1.1, size: 0.008 });
+  fx.burst('spark', 900, novaP);
+  Object.assign(novaP, { velSpread: 7, temperature: 5200, brightness: 30, life: 2.5, size: 0.012 });
+  fx.burst('mote', 300, novaP);
+  // A live Gravity Well drinks the light: motes fall inward onto its core.
+  const w = game.well;
+  if (w) for (let a = 0; a < 12; a++) {
+    const c = Math.cos(a * Math.PI / 6), sn = Math.sin(a * Math.PI / 6);
+    Object.assign(novaP, { x: w.x + c * 4, y: w.y + sn * 4, bx: 0.3, by: 0.3, vx: -c * 6, vy: -sn * 6, velSpread: 0.5, life: 0.65, temperature: 6000, brightness: 40 });
+    fx.burst('mote', 30, novaP);
+  }
+};
 if (q.get('arc')) { progression.powers.add('arc'); for (let k = 1; k < Number(q.get('arc')); k++) progression.upgrades[k === 1 ? 'arcChain' : 'arcFork'] = 1; }
 applyArc();
 game.onHurt = () => { const o = music.effectsBus(); if (o) sfxPlayerHurt(o); };
@@ -246,6 +279,7 @@ const live = new LiveInput();
 // After leaving a menu, input held from before is ignored until every control is released (no accidental jump).
 let gate = false;
 const sample = (t: number): RawInput => {
+  if (fxMode === 'nova') return { move: 0, jump: false, attack: false, dash: false, nova: t > 0.5 && t < 2.1 }; // ?fx=nova&nova=1: one scripted burst
   if (demo === 'boss') return { ...bossAgent(boss.s as BossState, game.x, game.facing, arena, Math.round(t * 60)), dash: false };
   if (q.get('agent') === 'undertow' && biome === 'city') return undertowAgent(boss.s as UndertowState, game.x, game.facing, arena, Math.round(t * 60));
   if (q.get('agent') === 'tempest' && biome === 'peaks') return tempestAgent(boss.s as TempestState, game.x, game.facing, arena, Math.round(t * 60), game.arcCd === 0, game.wellCd === 0 && !game.well, WELL.cast);
@@ -527,6 +561,7 @@ function frame(): void {
     dashUnlocked: game.dashUnlocked && (biome !== 'forest' || bossDeadT > 4),
     arcUnlocked: game.arcLevel > 0,
     wellUnlocked: game.wellLevel > 0,
+    novaUnlocked: game.novaLevel > 0 && biome === 'core',
     dilationUnlocked: game.dilateLevel > 0 && biome === 'peaks' && bossDeadT > 4,
     gustNear: biome === 'peaks' && 'gust' in forestFx && (forestFx as { gust: number }).gust > 0,
     gravNear: biome === 'core' ? (forestFx as ReturnType<typeof coreFx>).grav : null,
@@ -630,6 +665,22 @@ function frame(): void {
   arcBolts?.update(running ? dt : 0);
   if (boss.glow > 0.02) { fxLight.position.set(boss.glowX, boss.glowY, 0.8); fxLight.intensity = 70 * boss.glow; fxLight.distance = 18; } else fxLight.distance = 7;
   boss.cull(camera.position.x);
+  if (novaLight) {
+    const ch = game.novaT >= 0 ? Math.min(1, game.novaT / novaCharge(game.novaLevel)) : 0;
+    novaFlash *= Math.exp(-(running ? dt : 0) * 3 * game.worldScale); // the burst's glow fades on world time: Dilation holds it
+    novaLight.position.set(game.x, game.y + 0.4, 1);
+    novaLight.intensity = 60 * ch * ch + 900 * novaFlash;
+    novaLight.distance = 6 + 24 * Math.max(ch, novaFlash);
+    if (ch > 0 && running) { Object.assign(novaP, { x: game.x, y: game.y + 0.3, z: 0, bx: 2.5, by: 2, bz: 0.5, vx: 0, vy: 0, vz: 0, velSpread: 0.3, temperature: 5500, brightness: 25 * ch, life: 0.35, size: 0.006 }); fx.burst('mote', 4, novaP); }
+  }
+  if (game.burn && running) { const b = game.burn; Object.assign(novaP, { x: b.x, y: b.y - 0.5, z: 0, bx: 4.5, by: 0.2, bz: 0.6, vx: 0, vy: 2.2, vz: 0, velSpread: 0.6, temperature: 3800, brightness: 20, life: 0.6, size: 0.009 }); fx.burst('ember', 6, novaP); }
+  if (novaOrb.visible) {
+    novaOrb.scale.setScalar(1 + 0.15 * Math.sin(worldT * 4));
+    if (Math.hypot(game.x - novaX, game.y - novaOrb.position.y) < 1.6) {
+      novaOrb.visible = false; progression.powers.add('nova'); applyArc(); save();
+      fx.shockwave(novaX, novaOrb.position.y - 1.2, 0, 1); world.player.flashAt(novaX, novaOrb.position.y, 80);
+    }
+  }
   if (wellFx) {
     const pp = world.player.group.position, ls = wellFx.render(alpha, game.well, running ? dt : 0, game.shieldT > 0 ? game.shield : 0, pp.x, pp.y);
     if (ls > 0 && game.well) {

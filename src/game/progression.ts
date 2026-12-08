@@ -35,6 +35,8 @@ export const UPGRADES: UpgradeDef[] = [
   { id: 'wellShield', name: 'Gravity Well: debris shield', costs: [18], power: 'well', requires: 'wellRadius' },
   { id: 'dilateLong', name: 'Time Dilation: longer', costs: [14], power: 'dilation' },
   { id: 'dilateEcho', name: 'Time Dilation: striking afterimages', costs: [20], power: 'dilation', requires: 'dilateLong' },
+  { id: 'novaFast', name: 'Nova: faster charge', costs: [16], power: 'nova' },
+  { id: 'novaBurn', name: 'Nova: burning field', costs: [24], power: 'nova', requires: 'novaFast' },
 ];
 
 export interface ProgressionJSON {

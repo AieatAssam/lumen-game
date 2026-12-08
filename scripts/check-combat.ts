@@ -208,6 +208,31 @@ console.log('combat: ok');
   console.log(`check-combat: Gravity Well pulls within ${W.wellRadius(1)} m (${W.wellRadius(2)} m upgraded); Arc through a well reaches ${held.length} of 3 (alone ${alone.length}); shield turns ${turned} hits`);
 }
 
+// Nova: locked until the core gives it; hold to charge, a release short of full cancels, at full it bursts on what is
+// in reach and starts the cooldown; the upgrade charges faster.
+{
+  const N = await import('../src/game/combat.ts');
+  assert.equal(N.novaLevel(new Set(['dilation']), () => 1), 0, 'Nova locked until the core gives it');
+  assert.ok(N.novaCharge(2) < N.novaCharge(1), 'the first upgrade charges faster');
+  const run = (level: number, ticks: number) => {
+    const s = { level, cd: 0, t: -1 }, ev: string[] = [];
+    for (let i = 0; i <= ticks + 1; i++) { const e = N.tickNova(s, i <= ticks, 1 / 60, true); if (e) ev.push(e); }
+    return { ev, s };
+  };
+  const full1 = Math.ceil(N.novaCharge(1) * 60), full2 = Math.ceil(N.novaCharge(2) * 60);
+  assert.deepEqual(run(0, full1).ev, [], 'locked: nothing');
+  assert.deepEqual(run(1, full1 - 4).ev, ['charge', 'cancel'], 'released early: cancelled');
+  const b = run(1, full1 + 1);
+  assert.deepEqual(b.ev, ['charge', 'burst'], 'held to full: a burst');
+  assert.ok(b.s.cd > 0 && N.tickNova(b.s, true, 1 / 60, true) === null, 'cooldown after a burst');
+  assert.deepEqual(run(2, full2 + 1).ev, ['charge', 'burst'], 'upgraded: bursts on the shorter charge');
+  assert.deepEqual(run(1, full2 + 1).ev, ['charge', 'cancel'], 'not upgraded: that charge is too short');
+  const T = [{ x: 3, y: 0 }, { x: N.NOVA.radius - 0.5, y: 1 }, { x: -N.NOVA.radius - 1, y: 0 }];
+  assert.deepEqual(N.novaReach(T, 0, 0), [0, 1], 'the burst reaches everything within its radius, nothing beyond');
+  assert.equal(N.novaLevel(new Set(['nova']), (id) => (id === 'novaFast' || id === 'novaBurn' ? 1 : 0)), 3, 'both upgrades: level 3, the burning field');
+  console.log(`check-combat: Nova charges ${N.novaCharge(1)} s (${N.novaCharge(2)} s upgraded), bursts ${N.NOVA.radius} m for ${N.NOVA.damage}, cooldown ${N.NOVA.cooldown} s`);
+}
+
 // Time Dilation: per-entity time. The figure runs on its own DT whatever the scale (same inputs, same trajectory, tick
 // for tick); the world (here a crawler and the Well) steps DT × scale; the whole is deterministic; the upgrades
 // lengthen it and make the afterimages strike; the Well's hold is on world time, so what it gathers is unchanged.
