@@ -107,6 +107,14 @@ export const CRAWLER = {
 // Shardback (the crystal caverns): a heavier crawler under a crystal carapace. Its front is guarded: a swing from
 // the side it faces glances off (the dash and Arc pierce it); it telegraphs longer and charges harder.
 export const SHARD = { ...CRAWLER, hp: 5, sight: 9.5, approachSpeed: 2.0, lungeRange: 3.6, telegraph: 0.9, lunge: 0.42, lungeSpeed: 12, recover: 1.1 };
+// Stormstrider (the storm peaks): a stilt-legged crawler with a lightning rod on its back. It charges the rod (the
+// telegraph), pounces from far off in a high leap, and its landing discharges a shock along the ground: jump it.
+export const STRIDER = { ...CRAWLER, hp: 3, sight: 11, approachSpeed: 2.8, lungeRange: 5.5, telegraph: 0.8, lunge: 0.55, lungeSpeed: 9.5, recover: 1.1, shock: 2.4, leap: 6.6 }; // leap: airtime 2·leap/24 matches the lunge;
+// Swarm (the storm peaks): small crawlers in packs of twenty and more, quick to close but dying to any blow.
+export const SWARM = { ...CRAWLER, hp: 1, sight: 10, approachSpeed: 3.1, lungeRange: 2.4, telegraph: 0.5, lunge: 0.28, recover: 0.7 };
+export type CrawlerKind = 'crawler' | 'shard' | 'strider' | 'swarm';
+const KINDS = { crawler: CRAWLER, shard: SHARD, strider: STRIDER, swarm: SWARM };
+export const crawlerRules = (k: CrawlerKind = 'crawler') => KINDS[k];
 export type CrawlerMode = 'patrol' | 'notice' | 'approach' | 'telegraph' | 'lunge' | 'recover' | 'stagger' | 'dead';
 export interface CrawlerState {
   mode: CrawlerMode;
@@ -116,10 +124,12 @@ export interface CrawlerState {
   lungeHit: boolean;  // this lunge already landed
   lastStrike: number; // id of the last swing or dash that hit, so one strike hits once
   guard?: boolean;    // a Shardback: frontal swings glance off
+  kind?: CrawlerKind;
+  shock?: boolean;    // a Stormstrider landed its pounce this tick: the ground discharges
 }
 
-export function newCrawler(dir = 1, guard = false): CrawlerState {
-  return { mode: 'patrol', t: 0, hp: guard ? SHARD.hp : CRAWLER.hp, dir, lungeHit: false, lastStrike: -1, guard };
+export function newCrawler(dir = 1, kind: CrawlerKind = 'crawler'): CrawlerState {
+  return { mode: 'patrol', t: 0, hp: KINDS[kind].hp, dir, lungeHit: false, lastStrike: -1, guard: kind === 'shard', kind };
 }
 
 function enter(s: CrawlerState, m: CrawlerMode): void { s.mode = m; s.t = 0; }
@@ -129,8 +139,8 @@ function enter(s: CrawlerState, m: CrawlerMode): void { s.mode = m; s.t = 0; }
  * Returns the horizontal speed the crawler wants (m/s).
  */
 export function thinkCrawler(s: CrawlerState, dt: number, toPlayer: number, fromHome: number, playerAlive: boolean): number {
-  s.t += dt;
-  const d = Math.abs(toPlayer), C = s.guard ? SHARD : CRAWLER;
+  s.t += dt; s.shock = false;
+  const d = Math.abs(toPlayer), C = KINDS[s.kind ?? 'crawler'];
   switch (s.mode) {
     case 'dead': return 0;
     case 'stagger': if (s.t >= C.stagger) enter(s, 'approach'); return 0;
@@ -145,7 +155,7 @@ export function thinkCrawler(s: CrawlerState, dt: number, toPlayer: number, from
       if (d < C.lungeRange) { enter(s, 'telegraph'); return 0; }
       return s.dir * C.approachSpeed;
     case 'telegraph': if (s.t >= C.telegraph) { enter(s, 'lunge'); s.lungeHit = false; } return -s.dir * 0.4; // draws back
-    case 'lunge': if (s.t >= C.lunge) { enter(s, 'recover'); return 0; } return s.lungeHit ? 0 : s.dir * C.lungeSpeed * (1 - 0.5 * s.t / C.lunge); // a landed lunge stops dead
+    case 'lunge': if (s.t >= C.lunge) { enter(s, 'recover'); s.shock = s.kind === 'strider'; return 0; } return s.lungeHit ? 0 : s.dir * C.lungeSpeed * (1 - 0.5 * s.t / C.lunge); // a landed lunge stops dead
     case 'recover': if (s.t >= C.recover) enter(s, 'approach'); return 0;
   }
 }
@@ -153,6 +163,11 @@ export function thinkCrawler(s: CrawlerState, dt: number, toPlayer: number, from
 /** A Shardback's carapace turns this strike: an unpiercing blow from the side it faces, unless it is reeling. */
 export function guarded(s: CrawlerState, fromDir: number, pierce: boolean): boolean {
   return !!s.guard && !pierce && fromDir === -s.dir && s.mode !== 'recover' && s.mode !== 'stagger';
+}
+
+/** A Stormstrider's landing shock reaches a grounded player within its radius; a jump clears it. */
+export function shockHits(dx: number, dy: number, grounded: boolean): boolean {
+  return grounded && Math.abs(dx) < STRIDER.shock && Math.abs(dy) < 0.8;
 }
 
 /** The lunge can still land this tick. */

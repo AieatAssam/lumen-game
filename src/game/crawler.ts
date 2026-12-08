@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier2d-compat';
-import { CRAWLER, SHARD, guarded, hitCrawler, lungeLive, newCrawler, thinkCrawler, type CrawlerMode, type CrawlerState } from './combat';
+import { CRAWLER, STRIDER, crawlerRules, guarded, hitCrawler, lungeLive, newCrawler, shockHits, thinkCrawler, type CrawlerKind, type CrawlerMode, type CrawlerState } from './combat';
+import { CHAR_FOOT } from './controller';
 import { ENEMY_GROUPS, type Physics } from './physics';
 import { LimbRig, segmentGeometry, type LimbSpec } from '../render/limbRig';
 import { proceduralMaterial, type CharUniforms } from '../render/materials';
@@ -81,11 +82,31 @@ export function bodyGeometry(): THREE.BufferGeometry {
   g.computeVertexNormals();
   return g;
 }
+/** Stormstrider: a small body high on stilt legs (long shins, knees well above the body). */
+const STRIDE_LIMBS: LimbSpec[] = LIMBS.map((l) => ({ ...l, footZ: l.footZ * 1.5, l1: l.l1 * 1.55, l2: l.l2 * 1.9, r: l.r * 0.8 }));
+const STRIDE_K = 1.05, STRIDE_RIDE = 1.15;
+/** Its lightning rod: a leaning iron mast with a crossbar and a bright tip, rooted in the thorax. */
+function rodGeometry(): THREE.BufferGeometry {
+  const parts = [new THREE.CylinderGeometry(0.03, 0.05, 0.9, 6).translate(0, 0.45, 0), new THREE.CylinderGeometry(0.012, 0.012, 0.36, 4).rotateX(Math.PI / 2).translate(0, 0.62, 0),
+    new THREE.CylinderGeometry(0.01, 0.01, 0.22, 4).rotateX(Math.PI / 2).translate(0, 0.78, 0)];
+  const out = new THREE.BufferGeometry(); let n = 0;
+  const nonIdx = parts.map((g) => g.toNonIndexed()); for (const g of nonIdx) n += g.attributes.position.count;
+  const pos = new Float32Array(n * 3); let o = 0;
+  for (const g of nonIdx) { pos.set(g.attributes.position.array as Float32Array, o); o += g.attributes.position.array.length; }
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3)); out.computeVertexNormals();
+  out.rotateZ(0.35); out.translate(0.12, 0.12, 0);
+  return out;
+}
+const SWARM_K = 0.62;
+const SWARM_LIMBS: LimbSpec[] = LIMBS.map((l) => ({ ...l, ax: l.ax * SWARM_K, ay: l.ay * SWARM_K, z: l.z * SWARM_K, footZ: l.footZ * SWARM_K, l1: l.l1 * SWARM_K, l2: l.l2 * SWARM_K, r: l.r * 0.8 }));
 
 let SPINES: THREE.BufferGeometry | undefined;
+let ROD: THREE.BufferGeometry | undefined;
+let TIP: THREE.BufferGeometry | undefined;
 const sstep = THREE.MathUtils.smoothstep;
 const lerp = THREE.MathUtils.lerp;
 const _p = spawnParams();
+const _v = new THREE.Vector3();
 
 export interface CrawlerHit { x: number; y: number; killed: boolean }
 
@@ -105,24 +126,33 @@ class Crawler {
   private age = 0;
   private readonly k: number; private readonly RIDE: number;
   spines?: THREE.Mesh; glint = 0;
+  rod?: THREE.Mesh; tip?: THREE.Mesh; charge = 0; shockT = 9;
 
-  constructor(readonly home: number, dir: number, ground: Ground, phys: Physics, surface: (x: number, y: number) => number, geo: THREE.BufferGeometry, spineMat?: THREE.Material) {
-    this.s = newCrawler(dir, !!spineMat);
-    this.k = spineMat ? SK : 1; this.RIDE = RIDE * this.k; this.ride = new Spring(this.RIDE);
+  constructor(readonly home: number, dir: number, ground: Ground, phys: Physics, surface: (x: number, y: number) => number, geo: THREE.BufferGeometry, readonly kind: CrawlerKind, mats: { spine: THREE.Material; rod: THREE.Material; tip: THREE.Material }) {
+    this.s = newCrawler(dir, kind);
+    const spineMat = kind === 'shard' ? mats.spine : undefined;
+    this.k = kind === 'shard' ? SK : kind === 'strider' ? STRIDE_K : kind === 'swarm' ? SWARM_K : 1;
+    this.RIDE = kind === 'strider' ? STRIDE_RIDE : RIDE * this.k; this.ride = new Spring(this.RIDE);
     this.face = dir; this.faceS = new Spring(dir); this.prevFace = dir;
     this.x = home; this.y = ground.height(home) + R;
     this.body = phys.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(this.x, this.y));
     this.collider = phys.world.createCollider(RAPIER.ColliderDesc.ball(R).setCollisionGroups(ENEMY_GROUPS), this.body);
-    this.rig = new LimbRig(spineMat ? SHARD_LIMBS : LIMBS, surface);
+    this.rig = new LimbRig(kind === 'shard' ? SHARD_LIMBS : kind === 'strider' ? STRIDE_LIMBS : kind === 'swarm' ? SWARM_LIMBS : LIMBS, surface);
     this.rideY = this.prevRideY = ground.height(home) + this.RIDE;
     this.rig.place(this.x, this.rideY, dir);
     this.mesh = new THREE.Mesh(geo, proceduralMaterial('char', 0.05, { roughness: 1 }, true, this.u));
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     if (spineMat) { this.spines = new THREE.Mesh(SPINES ??= spineGeometry(), spineMat); this.spines.castShadow = true; this.mesh.add(this.spines); }
+    if (kind === 'strider') {
+      this.rod = new THREE.Mesh(ROD ??= rodGeometry(), mats.rod); this.rod.castShadow = true; this.mesh.add(this.rod);
+      this.tip = new THREE.Mesh(TIP ??= new THREE.OctahedronGeometry(0.06, 0), (mats.tip as THREE.MeshBasicMaterial).clone());
+      this.tip.position.set(0.12 - Math.sin(0.35) * 0.92, 0.12 + Math.cos(0.35) * 0.92, 0);
+      this.mesh.add(this.tip);
+    }
     this.age = home * 1.7; // breathing phase differs per crawler
   }
 
-  step(dt: number, kcc: RAPIER.KinematicCharacterController, px: number, py: number, alive: boolean, hurt: (amount: number, fromX: number) => void, fx: Particles): void {
+  step(dt: number, kcc: RAPIER.KinematicCharacterController, px: number, py: number, grounded: boolean, alive: boolean, hurt: (amount: number, fromX: number) => void, fx: Particles): void {
     const s = this.s;
     this.rig.begin();
     this.prevRideY = this.rideY; this.prevFace = this.faceS.v;
@@ -130,7 +160,15 @@ class Crawler {
     const want = thinkCrawler(s, dt, px - this.x, this.x - this.home, alive);
     const entered = s.mode !== this.prevMode ? s.mode : null;
     this.prevMode = s.mode;
-    if (entered === 'lunge') this.vy = 4.6;
+    if (entered === 'lunge') this.vy = this.kind === 'strider' ? STRIDER.leap : 4.6;
+    if (s.shock) { // the pounce lands: the rod discharges into the ground
+      this.shockT = 0; this.charge = 0;
+      if (alive && shockHits(px - this.x, py - CHAR_FOOT - (this.y - R), grounded)) hurt(1, this.x);
+      Object.assign(_p, { x: this.x, y: this.y - R + 0.05, z: 0, bx: STRIDER.shock, by: 0.05, bz: 0.4, vx: 0, vy: 1.8, vz: 0, velSpread: 2.2, temperature: -0.9, brightness: 30, life: 0.7, size: 0.014, resting: false, randomAge: false });
+      fx.burst('mote', 140, _p);
+      fx.windImpulse(this.x, this.y, 0, STRIDER.shock + 1, 10);
+    }
+    this.shockT += dt;
     if (entered === 'dead') this.die(fx);
 
     // Motion: eases toward the wanted speed (the lunge launches at once); hit knock-back decays on top.
@@ -174,9 +212,20 @@ class Crawler {
 
     // Seams: a dim smoulder, building through the telegraph (the warning), hottest in the lunge, flaring on a hit.
     this.hitFlash *= Math.exp(-8 * dt);
-    const tele = s.mode === 'telegraph' ? sstep(tm, 0, (s.guard ? SHARD : CRAWLER).telegraph) : 0;
+    const tele = s.mode === 'telegraph' ? sstep(tm, 0, crawlerRules(s.kind).telegraph) : 0;
     this.u.uHeat.value = 0.18 + 1.6 * tele * tele + (s.mode === 'lunge' ? 1.4 : 0) + this.hitFlash;
     this.glint *= Math.exp(-10 * dt);
+    if (this.tip) { // the rod charges through the telegraph, crackles through the leap, spent on landing
+      this.charge = s.mode === 'telegraph' ? tele : s.mode === 'lunge' ? 1 : this.charge * Math.exp(-3 * dt);
+      const flick = 0.75 + 0.25 * Math.sin(this.age * 91) * Math.sin(this.age * 37);
+      (this.tip.material as THREE.MeshBasicMaterial).color.setRGB(0.5, 0.65, 1).multiplyScalar(0.6 + 40 * this.charge * flick + 60 * Math.exp(-this.shockT * 9));
+      this.tip.scale.setScalar(1 + 1.5 * this.charge * flick);
+      if (this.charge > 0.3 && Math.round(this.age * 60) % 4 === 0) {
+        const tw = this.tip.getWorldPosition(_v);
+        Object.assign(_p, { x: tw.x, y: tw.y, z: tw.z, bx: 0.05, by: 0.05, bz: 0.05, vx: 0, vy: 0.6, vz: 0, velSpread: 1.6, temperature: -0.9, brightness: 26 * this.charge, life: 0.35, size: 0.01, resting: false, randomAge: false });
+        fx.burst('mote', 6, _p);
+      }
+    }
     if (this.spines) (this.spines.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.6 + 6 * tele * tele + (s.mode === 'lunge' ? 4 : 0) + 8 * this.glint;
 
     if (s.mode === 'dead') {
@@ -185,6 +234,7 @@ class Crawler {
       this.u.uHeat.value = 3 * Math.exp(-this.deathT * 2);
       this.rig.legScale = 1 - sstep(this.deathT, 0.15, 0.75);
       this.spines?.scale.setScalar(Math.max(0.001, 1 - sstep(this.deathT, 0.02, 0.35)));
+      this.tip?.scale.setScalar(Math.max(0.001, 1 - sstep(this.deathT, 0.02, 0.2)));
       // Flakes and embers shed from the dissolving body.
       if (this.deathT < 0.9 && Math.round(this.deathT * 60) % 3 === 0) {
         Object.assign(_p, { x: this.x, y: this.rideY + 0.05, z: 0, bx: 0.5, by: 0.15, bz: 0.25, vx: 0, vy: 0.8, vz: 0, velSpread: 0.6, temperature: 0, brightness: 1, life: 4, size: 0.02, resting: false, randomAge: false });
@@ -247,15 +297,21 @@ export class Crawlers {
   lo = -Infinity; hi = Infinity;
   private on(c: Crawler): boolean { return c.active && c.home >= this.lo && c.home <= this.hi; }
 
-  constructor(scene: THREE.Scene, phys: Physics, ground: Ground, private readonly fx: Particles, xs: number[], shards: number[] = []) {
+  constructor(scene: THREE.Scene, phys: Physics, ground: Ground, private readonly fx: Particles, xs: number[], shards: number[] = [], striders: number[] = [], swarm: number[] = []) {
     const surface = (x: number, y: number) => surfaceAt(ground, x, y - RIDE);
     const geo = bodyGeometry();
     this.kcc = phys.world.createCharacterController(0.02);
     this.kcc.setMaxSlopeClimbAngle(55 * Math.PI / 180);
     this.kcc.enableSnapToGround(0.2);
-    const spineMat = new THREE.MeshStandardMaterial({ color: 0x6a4cc8, emissive: 0x7a5cff, emissiveIntensity: 0.6, roughness: 0.15, metalness: 0.1, flatShading: true });
-    xs = [...xs, ...shards];
-    xs.forEach((x, i) => { const c = new Crawler(x, i % 2 ? 1 : -1, ground, phys, surface, geo, i >= xs.length - shards.length ? spineMat : undefined); this.list.push(c); scene.add(c.mesh); });
+    const mats = {
+      spine: new THREE.MeshStandardMaterial({ color: 0x6a4cc8, emissive: 0x7a5cff, emissiveIntensity: 0.6, roughness: 0.15, metalness: 0.1, flatShading: true }),
+      rod: new THREE.MeshStandardMaterial({ color: 0x9aa2b0, roughness: 0.35, metalness: 0.9 }),
+      tip: new THREE.MeshBasicMaterial({ color: 0xa0c0ff, toneMapped: false }),
+    };
+    const all: [number, CrawlerKind][] = [...xs.map((x) => [x, 'crawler'] as [number, CrawlerKind]), ...shards.map((x) => [x, 'shard'] as [number, CrawlerKind]),
+      ...striders.map((x) => [x, 'strider'] as [number, CrawlerKind]), ...swarm.map((x) => [x, 'swarm'] as [number, CrawlerKind])];
+    xs = all.map(([x]) => x);
+    all.forEach(([x, kind], i) => { const c = new Crawler(x, i % 2 ? 1 : -1, ground, phys, surface, geo, kind, mats); this.list.push(c); scene.add(c.mesh); });
     const legMat = proceduralMaterial('char', 0.03, { roughness: 1 }, true, { uHeat: { value: 0.1 }, uDissolve: { value: 0 }, uDissolveY: { value: 0 }, uBend: { value: 0 } });
     this.legs = new THREE.InstancedMesh(segmentGeometry(), legMat, Math.max(1, xs.length) * SEGS);
     this.legs.count = xs.length * SEGS;
@@ -266,11 +322,11 @@ export class Crawlers {
     this.render(1);
   }
 
-  step(dt: number, px: number, py: number, alive: boolean, hurt: (amount: number, fromX: number) => void): void {
+  step(dt: number, px: number, py: number, alive: boolean, hurt: (amount: number, fromX: number) => void, grounded = true): void {
     this.glow = 0;
     for (const c of this.list) {
       if (!this.on(c)) continue;
-      c.step(dt, this.kcc, px, py, alive, hurt, this.fx);
+      c.step(dt, this.kcc, px, py, grounded, alive, hurt, this.fx);
       if (c.glow > this.glow) { this.glow = c.glow; this.glowX = c.x; this.glowY = c.y + 0.3; }
     }
   }

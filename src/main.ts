@@ -136,14 +136,18 @@ game.onTeleport = (x) => {
 // Crawlers: every crawler of the level (they wake only inside the streamed window); demos place their own.
 const levelCrawlers: number[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) levelCrawlers.push(...world.level.chunk(i).crawlers);
+const levelChunks = (f: (c: ReturnType<typeof world.level.chunk>) => number[]) => { const o: number[] = []; for (let i = 0; i < LEVEL_CHUNKS; i++) o.push(...f(world.level.chunk(i))); return o; };
 const levelShards: number[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) levelShards.push(...world.level.chunk(i).shards);
 const crawlers = new Crawlers(scene, game.phys, world.ground, fx, demo ? DEMOS[demo].crawlers ?? [] : q.get('pack') ? q.get('pack')!.split(',').map((v) => START_X + Number(v)) : fxMode ? [] : levelCrawlers, // ?pack=: crawlers at these x for captures
-  demo || fxMode ? [] : q.get('shard') ? [START_X + Number(q.get('at') || 0) + 4] : levelShards);
+  demo || fxMode ? [] : q.get('shard') ? [START_X + Number(q.get('at') || 0) + 4] : levelShards,
+  demo || fxMode ? [] : q.get('strider') ? [START_X + Number(q.get('at') || 0) + Number(q.get('strider'))] : levelChunks((c) => c.striders), // ?strider=dx for captures
+  demo || fxMode ? [] : q.get('swarm') ? Array.from({ length: 22 }, (_, i) => START_X + Number(q.get('at') || 0) + Number(q.get('swarm')) + i * 0.8) : levelChunks((c) => c.swarm));
 game.enemies = crawlers;
 const levelFlyers: number[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) levelFlyers.push(...world.level.chunk(i).flyers);
-const flyers = new Flyers(scene, game.phys, world.ground, fx, demo || fxMode ? [] : q.get('flyer') ? [START_X + Number(q.get('at') || 0) + 4] : levelFlyers);
+const flyers = new Flyers(scene, game.phys, world.ground, fx, demo || fxMode ? [] : q.get('flyer') ? [START_X + Number(q.get('at') || 0) + 4] : levelFlyers,
+  demo || fxMode ? [] : levelChunks((c) => c.swarmFlyers));
 game.flyers = flyers;
 // The Cinder Warden sleeps in the arena at the level's end. Dying in the fight respawns at the arena checkpoint and
 // puts it back to sleep at full health. Its death unlocks Flare Dash and raises a shrine where it fell.

@@ -195,7 +195,7 @@ export class Game {
       this.onWell?.('cast', this.well.x, this.well.y);
     }
     if (this.well) this.stepWell();
-    this.enemies?.step(DT, this.x, this.y, this.combat.hp > 0, this.hurtFn);
+    this.enemies?.step(DT, this.x, this.y, this.combat.hp > 0, this.hurtFn, this.move.grounded);
     this.flyers?.step(DT, this.x, this.y, this.combat.hp > 0, this.hurtFn);
     this.boss?.step(DT, this.x, this.y - CHAR_FOOT, this.combat.hp > 0, this.hurtFn);
     this.player.tick(DT, {

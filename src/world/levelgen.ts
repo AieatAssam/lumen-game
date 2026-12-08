@@ -74,6 +74,10 @@ export interface ChunkData {
   flyers: number[];
   /** Shardbacks (the caverns): armoured crawlers. */
   shards: number[];
+  /** Stormstriders (the peaks), and swarm crawlers: packs of twenty and more that die to one blow. */
+  striders: number[];
+  swarm: number[];
+  swarmFlyers: number[];
   /** Checkpoint x if this chunk holds a rest spot. */
   rest: number | null;
   landmarks: Landmark[];
@@ -120,7 +124,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
   const rng = chunkRng(seed, index, 1);
   const heights = new Float32Array(SAMPLES + 1);
   for (let k = 0; k <= SAMPLES; k++) heights[k] = base(x0 + k * STEP);
-  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], flyers: [], shards: [], rest: null, landmarks: [], motes: [], gusts: [] };
+  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], flyers: [], shards: [], striders: [], swarm: [], swarmFlyers: [], rest: null, landmarks: [], motes: [], gusts: [] };
   const at = (u: number) => heights[Math.round(u / STEP)];
   const maxIn = (u0: number, u1: number) => { let m = -Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.max(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
   const minIn = (u0: number, u1: number) => { let m = Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.min(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
@@ -333,8 +337,13 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
       }
       case 'encounter': {
         flatten(A + 2, B - 2, 3);
-        crawlers(5 + Math.floor(d * 6 * rng() + 2 * d), A + 2, B - 2);
-        for (let n = rng() < 0.4 + 0.4 * d ? 2 : 1; n > 0; n--) c.flyers.push(x0 + range(rng, A + 4, B - 4));
+        crawlers(1 + Math.floor(d * 2 * rng()), A + 2, B - 2);
+        // A swarm of twenty and more spread through the stretch (Arc and the Well thin it), Stormstriders behind it.
+        const n = 20 + Math.floor(rng() * (6 + 8 * d)), sa = A + 6, sb = B - 3;
+        for (let i = 0; i < n; i++) c.swarm.push(x0 + sa + ((sb - sa) * (i + 0.2 + 0.6 * rng())) / n);
+        for (let k = 4 + Math.floor(rng() * 3); k > 0; k--) c.swarmFlyers.push(x0 + range(rng, A + 6, B - 3)); // flyers in the swarm too
+        for (let k = rng() < 0.3 + 0.5 * d ? 2 : 1; k > 0; k--) c.striders.push(x0 + range(rng, A + 8, B - 4));
+        for (let k = rng() < 0.4 + 0.4 * d ? 2 : 1; k > 0; k--) c.flyers.push(x0 + range(rng, A + 4, B - 4));
         if (rng() < 0.5) beacon(range(rng, A, B));
         break;
       }

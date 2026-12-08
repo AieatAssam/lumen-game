@@ -41,8 +41,9 @@ class Flyer {
   private prevY = 0; private prevFace = 1; private face = 1;
   private readonly want = { vx: 0, vy: 0 };
 
-  constructor(readonly home: number, dir: number, private readonly ground: Ground, phys: Physics, geo: THREE.BufferGeometry) {
+  constructor(readonly home: number, dir: number, private readonly ground: Ground, phys: Physics, geo: THREE.BufferGeometry, frail = false) {
     this.s = newFlyer(dir);
+    if (frail) this.s.hp = 1; // a swarm flyer: dies to one blow
     this.face = this.prevFace = dir; this.faceS = new Spring(dir);
     this.x = home; this.y = this.prevY = ground.height(home) + FLYER.hover;
     this.flap = home * 2.3;
@@ -135,10 +136,11 @@ export class Flyers {
   lo = -Infinity; hi = Infinity;
   private on(f: Flyer): boolean { return f.active && f.home >= this.lo && f.home <= this.hi; }
 
-  constructor(scene: THREE.Scene, phys: Physics, ground: Ground, private readonly fx: Particles, xs: number[]) {
+  constructor(scene: THREE.Scene, phys: Physics, ground: Ground, private readonly fx: Particles, xs: number[], swarm: number[] = []) {
     const geo = bodyGeometry();
     this.kcc = phys.world.createCharacterController(0.02);
-    xs.forEach((x, i) => { const f = new Flyer(x, i % 2 ? 1 : -1, ground, phys, geo); this.list.push(f); scene.add(f.mesh); });
+    const n0 = xs.length; xs = [...xs, ...swarm];
+    xs.forEach((x, i) => { const f = new Flyer(x, i % 2 ? 1 : -1, ground, phys, geo, i >= n0); this.list.push(f); scene.add(f.mesh); });
     const mat = proceduralMaterial('char', 0.03, { roughness: 1 }, true, { uHeat: { value: 0.1 }, uDissolve: { value: 0 }, uDissolveY: { value: 0 }, uBend: { value: 0 } });
     this.limbs = new THREE.InstancedMesh(segmentGeometry(), mat, Math.max(1, xs.length) * SEGS);
     this.limbs.count = xs.length * SEGS;

@@ -1,6 +1,7 @@
 // Assert-based check for combat rules. Run via `npm run check`.
 import assert from 'node:assert/strict';
-import { COMBAT, CRAWLER, SHARD, hitCrawler, lungeLive, newCrawler, thinkCrawler, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash } from '../src/game/combat.ts';
+import { generateChunk } from '../src/world/levelgen.ts';
+import { COMBAT, CRAWLER, SHARD, STRIDER, SWARM, shockHits, hitCrawler, lungeLive, newCrawler, thinkCrawler, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash } from '../src/game/combat.ts';
 
 // Damage and invulnerability window.
 {
@@ -141,9 +142,34 @@ console.log('combat: ok');
   console.log(`check-combat: Arc chains 3, 8, forks ${l3.length} (cap ${ARC.forkCap}); reach and hop limits hold`);
 }
 
+// Stormstrider: charges from farther off, pounces in a leap timed to the lunge, and its landing shocks the ground
+// around it: a grounded player inside the radius is hurt, one in the air is not. Swarm crawlers die to any blow.
+{
+  const t = newCrawler(1, 'strider'); let tt = 0;
+  assert.ok(STRIDER.lungeRange > CRAWLER.lungeRange + 2, 'pounces from far off');
+  thinkCrawler(t, 0.01, STRIDER.lungeRange - 0.1, 0, true);
+  let shocks = 0;
+  for (; tt < 6; tt += 0.01) { thinkCrawler(t, 0.01, STRIDER.lungeRange - 0.1, 0, true); if (t.shock) shocks++; if (t.mode === 'recover') break; }
+  assert.equal(shocks, 1, 'one shock as the pounce lands');
+  assert.ok(Math.abs(2 * STRIDER.leap / 24 - STRIDER.lunge) < 0.05, 'the leap lands as the lunge ends');
+  thinkCrawler(t, 0.01, 1, 0, true); assert.ok(!t.shock, 'the shock lasts one tick');
+  assert.ok(shockHits(STRIDER.shock - 0.2, 0, true) && !shockHits(STRIDER.shock - 0.2, 0, false) && !shockHits(STRIDER.shock + 0.2, 0, true), 'grounded inside the radius only');
+  const c = newCrawler(1, 'crawler'); for (let i = 0; i < 400; i++) { thinkCrawler(c, 0.01, 2, 0, true); assert.ok(!c.shock, 'only striders shock'); }
+  for (let i = 0; i < 25; i++) { const w = newCrawler(1, 'swarm'); assert.equal(hitCrawler(w, 1, -1, 1), 1); assert.equal(w.mode, 'dead', 'a swarm crawler dies to one blow'); }
+  assert.equal(SWARM.hp, 1);
+  let enc = 0;
+  for (let seed = 1; seed <= 200; seed++) for (let i = 1; i < 40; i++) {
+    const ch = generateChunk(seed, i, 'peaks');
+    if (ch.section !== 'encounter') continue;
+    enc++; assert.ok(ch.swarm.length >= 20 && ch.swarmFlyers.length >= 4, `seed ${seed} chunk ${i}: swarm of ${ch.swarm.length}`); assert.ok(ch.striders.length >= 1);
+  }
+  assert.ok(enc > 200);
+  console.log(`check-combat: Stormstrider pounces from ${STRIDER.lungeRange} m, one landing shock (radius ${STRIDER.shock} m) that a jump clears; ${enc} peak encounters hold swarms of 20+ crawlers and 4+ flyers that die to one blow`);
+}
+
 // Shardback: a frontal swing glances off; the dash, Arc, or a blow from behind or while it reels land.
 {
-  const s = newCrawler(1, true); // faces right
+  const s = newCrawler(1, 'shard'); // faces right
   assert.equal(s.hp, SHARD.hp);
   assert.equal(hitCrawler(s, 1, -1, 1), 0, 'a swing from the front glances off');
   assert.equal(s.mode, 'patrol', 'a glancing blow does not stagger');
@@ -152,7 +178,7 @@ console.log('combat: ok');
   assert.equal(hitCrawler(s, 1, -1, 3), 1, 'reeling, its guard is down');
   s.mode = 'patrol'; s.dir = 1;
   assert.equal(hitCrawler(s, 1, 1, 4), 1, 'a blow from behind lands');
-  const t = newCrawler(1, true); let tt = 0;
+  const t = newCrawler(1, 'shard'); let tt = 0;
   for (thinkCrawler(t, 0.01, 1, 0, true); t.mode !== 'lunge' && tt < 5; tt += 0.01) thinkCrawler(t, 0.01, 1, 0, true);
   assert.ok(tt >= SHARD.notice + SHARD.telegraph - 0.02, 'a longer telegraph than a crawler');
   console.log(`check-combat: Shardback guards its front (hp ${SHARD.hp}), dash and Arc pierce, telegraph ${SHARD.telegraph}s`);
