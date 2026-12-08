@@ -13,17 +13,30 @@ interface Slot { live: boolean; id: string | null; x: number; y: number; vx: num
 export class Motes {
   private readonly slots: Slot[] = [];
   private readonly core: THREE.InstancedMesh;
+  /** A soft additive halo behind each core: at 28 m a 9 cm core alone is a few pixels; the halo makes it a lantern. */
+  private readonly halo: THREE.InstancedMesh;
   private readonly m = new THREE.Matrix4();
-  private readonly s = new THREE.Vector3();
 
   constructor(fx: Particles, scene: THREE.Scene) {
-    const geo = new THREE.SphereGeometry(0.045, 8, 6);
+    const geo = new THREE.SphereGeometry(0.065, 10, 8);
     // HDR white core: bloom picks it up; the sparkle emitter supplies the glow around it.
     const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4.2, 2.6) });
     this.core = new THREE.InstancedMesh(geo, mat, POOL);
     this.core.frustumCulled = false;
     this.core.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(this.core);
+    const haloMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+      vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0); }`,
+      // A bright inner glow and a wide, faint skirt: reads as a light in the fog, not a disc.
+      fragmentShader: /* glsl */ `varying vec2 vUv; void main() { float r = length(vUv); if (r > 1.0) discard;
+        float g = exp(-r * r * 9.0) * 2.4 + exp(-r * r * 2.2) * 0.35; gl_FragColor = vec4(vec3(1.0, 0.72, 0.36) * g * (1.0 - r), 1.0); }`,
+    });
+    this.halo = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), haloMat, POOL);
+    this.halo.frustumCulled = false;
+    this.halo.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.halo.renderOrder = 2;
+    scene.add(this.halo);
     for (let i = 0; i < POOL; i++) { // each emitter owns its params: it moves them per frame
       const emitter = fx.emitter('mote', spawnParams({ bx: 0.02, by: 0.02, bz: 0.02, velSpread: 0.25, temperature: 4200, brightness: 14, life: 0.9, size: 0.012 }), 0, 1);
       this.slots.push({ live: false, id: null, x: 0, y: 0, vx: 0, vy: 0, age: 0, phase: i * 1.7, emitter });
@@ -57,36 +70,52 @@ export class Motes {
     for (const s of this.slots) if (s.live && s.id !== null && Math.abs(s.x - x) > range) s.live = false;
   }
 
+  /** Live motes as 'x,y' (debug probes). */
+  debug(): string { return this.slots.filter((s) => s.live).map((s) => `${s.x.toFixed(1)},${s.y.toFixed(1)}`).join(' '); }
+
   private free(): Slot | undefined { return this.slots.find((s) => !s.live); }
 
   /**
-   * Advances the motes by dt. (px, py): the player's body. onCollect(id) runs for each mote collected this step
-   * (id null for a drop). Positions are base positions; draw adds a slow sway.
+   * Advances the motes by one simulation tick. (px, py): the player's body this tick. onCollect(id) runs for each mote
+   * collected (id null for a drop). Called per tick, not per frame, so a slow frame cannot carry the player past one.
    */
-  update(dt: number, t: number, px: number, py: number, onCollect: (id: string | null) => void): void {
-    for (let i = 0; i < POOL; i++) {
-      const s = this.slots[i];
-      if (!s.live) { this.m.makeScale(0, 0, 0); this.core.setMatrixAt(i, this.m); s.emitter.rate = 0; continue; }
+  step(dt: number, px: number, py: number, onCollect: (id: string | null) => void): void {
+    for (const s of this.slots) {
+      if (!s.live) continue;
       s.age += dt;
-      const cy = py + 0.6;
-      const dx = px - s.x, dy = cy - s.y, d = Math.hypot(dx, dy);
+      const dx = px - s.x, dy = py + 0.6 - s.y, d = Math.hypot(dx, dy);
       if (d < COLLECT) { s.live = false; onCollect(s.id); continue; }
       if (d < ATTRACT) {
         const sp = 3 + 9 * (1 - d / ATTRACT); // pulled harder as it closes
-        s.x += (dx / d) * sp * dt; s.y += (dy / d) * sp * dt;
+        const k = Math.min(d, sp * dt) / d;
+        s.x += dx * k; s.y += dy * k;
         s.vx = 0; s.vy = 0;
-      } else {
+      } else if (s.id === null) {
+        // Drops: thrown up and out, slowed by drag, falling back only briefly, then hanging in the air. (Level motes
+        // once took this branch too and sank through the ground before the player arrived: none could be gathered.)
         const damp = Math.exp(-2.2 * dt);
-        s.vx *= damp; s.vy = s.vy * damp - 2.5 * dt; // drops fall back after their launch
+        s.vx *= damp; s.vy = s.vy * damp - (s.age < 0.6 ? 2.5 * dt : 0);
         s.x += s.vx * dt; s.y += s.vy * dt;
       }
+    }
+  }
+
+  /** Writes the cores, halos and sparkle emitters for this frame. Positions are base positions plus a slow sway. */
+  draw(t: number): void {
+    for (let i = 0; i < POOL; i++) {
+      const s = this.slots[i];
+      if (!s.live) { this.m.makeScale(0, 0, 0); this.core.setMatrixAt(i, this.m); this.halo.setMatrixAt(i, this.m); s.emitter.rate = 0; continue; }
       const sway = Math.sin(t * 0.9 + s.phase), bob = Math.sin(t * 1.7 + s.phase * 1.3);
       const x = s.x + sway * 0.2, y = s.y + bob * 0.07;
       s.emitter.p.x = x; s.emitter.p.y = y; s.emitter.p.z = 0;
       s.emitter.rate = 9;
-      this.m.compose(new THREE.Vector3(x, y, 0.05), new THREE.Quaternion(), this.s.setScalar(1));
+      this.m.makeTranslation(x, y, 0.05);
       this.core.setMatrixAt(i, this.m);
+      const pulse = 0.85 + 0.15 * Math.sin(t * 3.1 + s.phase * 2.0);
+      this.m.makeScale(0.75 * pulse, 0.75 * pulse, 1).setPosition(x, y, 0.1);
+      this.halo.setMatrixAt(i, this.m);
     }
     this.core.instanceMatrix.needsUpdate = true;
+    this.halo.instanceMatrix.needsUpdate = true;
   }
 }

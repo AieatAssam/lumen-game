@@ -7,7 +7,7 @@ import { VolumetricPass } from './render/volumetric';
 import { createPost } from './render/post';
 import { mulberry32 } from './rng';
 import { DEMOS, LiveInput, demoInput, type RawInput } from './game/input';
-import { Game } from './game/game';
+import { DT, Game } from './game/game';
 import { CHAR_FOOT, initRapier } from './game/physics';
 import { LEVEL } from './world/terrain';
 import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
@@ -33,7 +33,7 @@ import { RelightFx, firePoint } from './render/relight';
 // skips the menu), ?menu=0 (start playing), ?screen=main|pause|controls|settings (open a menu for capture), ?overlay=1 (F3 debug overlay),
 // ?at=<metres> (start that far along the level from the usual start, on the nearest safe ground; for screenshots),
 // ?glide=<m/s> (the camera travels along the level at that speed, the player left behind: streaming checks),
-// ?relit=all (every landmark already relit: before/after captures), ?bench=stream (with glide: per-frame cost while chunks stream, against the same frames standing still).
+// ?motes=<n> (start with n motes), ?relit=all (every landmark already relit: before/after captures), ?bench=stream (with glide: per-frame cost while chunks stream, against the same frames standing still).
 const music = new Music();
 const q = new URLSearchParams(location.search);
 const seed = Number.parseInt(q.get('seed') ?? '1', 10) || 1;
@@ -47,7 +47,7 @@ const screenParam = q.get('screen');
 const tier: Tier = (q.get('tier') ?? 'high') in TIER_CAPACITY ? (q.get('tier') ?? 'high') as Tier : 'high';
 const fxMode = q.get('fx');
 
-declare global { interface Window { __lumen: { ready: boolean; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; boss?: () => { mode: string; hp: number; phase: number; x: number; px: number; php: number; dash: boolean } } } }
+declare global { interface Window { __lumen: { ready: boolean; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
 // ?step=1: the simulation only advances to window.__lumen.target (set by capture scripts), so frame strips
 // sample exact, consecutive simulation times regardless of how slowly the headless browser renders.
 const stepMode = q.get('step') === '1';
@@ -113,8 +113,29 @@ game.enemies = crawlers;
 const arena = world.level.arena;
 const boss = new BossActor(scene, fx, arena, arena.x0 + 32, seed);
 game.boss = boss;
-window.__lumen.boss = () => ({ mode: boss.s.mode, hp: boss.s.hp, phase: boss.s.phase, x: boss.s.x, px: game.x, php: game.combat.hp, dash: game.dashUnlocked });
 game.onRespawn = () => boss.reset();
+// Per simulation tick (not per frame, so a slow frame cannot carry the body past a mote or a landmark): motes drift
+// and are gathered; passing close (or dashing through) relights a landmark for good, and it drops its motes once.
+const onMote = (id: string | null) => {
+  progression.collect(1);
+  seen.add('mote');
+  if (id) progression.taken.add(id);
+  const o = music.effectsBus(); if (o) sfxMote(o);
+  world.player.flashAt(game.x, game.y + 0.4, 12);
+};
+const onRelit = (id: string) => {
+  const l = stream.landmarks.get(id)!;
+  relightFx.ignite(l);
+  const p = firePoint(l, tmpV);
+  motes.spawnDrop(game.x + (p.x - game.x) * 0.5, Math.max(game.y, p.y - 0.6), RELIGHT_MOTES);
+  world.player.flashAt(p.x, p.y, 30);
+  const o = music.effectsBus(); if (o) sfxDash(o);
+  seen.add('relight');
+};
+game.onTick = () => {
+  motes.step(DT, game.x, game.y, onMote);
+  relightNear(stream.landmarks.values(), game.x, game.dashing, progression.relit, onRelit);
+};
 let bossDeadT = -1;
 boss.onSlam = (x, y) => {
   game.trauma = Math.min(1, game.trauma + 0.55);
@@ -141,6 +162,11 @@ const live = new LiveInput();
 let gate = false;
 const sample = (t: number): RawInput => {
   if (demo === 'boss') return { ...bossAgent(boss.s, game.x, game.facing, arena, Math.round(t * 60)), dash: false };
+  if (demo === 'motes') { // run right; stop and strike any crawler in reach; halt before the tutorial's shaft
+    const c = crawlers.list.find((k) => k.active && k.s.mode !== 'dead' && k.x > game.x - 0.5 && k.x - game.x < 2.0);
+    if (c) return { move: game.facing < 0 ? 1 : 0, jump: false, attack: Math.round(t * 60) % 2 === 0, dash: false };
+    return { move: game.x < 56 ? 1 : 0, jump: false, attack: false, dash: false };
+  }
   if (demo) return demoInput(demo, t);
   const r = live.sample();
   if (!gate) return r;
@@ -185,6 +211,8 @@ const menu = new Menu(ft, ui, music, {
 const promptHUD = new PromptHUD(ft);
 const moteCounter = new MoteCounter(ft);
 const progression = new Progression(); // motes, upgrades and powers: see the motes section below
+// ?motes=N: start with N motes banked (debug and demos: a pickup's effect on Luminance is steepest mid-curve).
+if (q.get('motes')) progression.collect(Math.max(0, Number(q.get('motes')) || 0));
 game.dashUnlocked = progression.powers.has('dash') || (!!demo && DEMOS[demo].steps.some((st) => st.dash)); // demos of the dash unlock it
 // Shrines: at every rest spot and before the boss arena. Shown only near the body. Interact (E, or Y) at one opens its menu.
 let shrinePlace = (_x: number) => {};
@@ -294,6 +322,7 @@ fx.compile();
   scene.remove(sample); sample.geometry.dispose();
 }
 if (q.get('nocloak') === '1') world.player.setCloakVisible(false);
+window.__lumen.state = () => ({ x: +game.x.toFixed(2), hp: game.combat.hp, motes: progression.motes, total: progression.total, lum: +luminance.toFixed(3), relit: progression.relit.size, boss: boss.s.mode, bossHp: boss.s.hp, phase: boss.s.phase, dash: game.dashUnlocked, py: +game.y.toFixed(2), live: motes.debug() });
 const timer = new THREE.Timer();
 const tmpV = new THREE.Vector3();
 let dashGlow = 0;
@@ -422,24 +451,8 @@ function frame(): void {
   if (running) {
     for (const m of levelMotes) if (Math.abs(m.x - game.x) < 36 && !progression.taken.has(m.id)) motes.spawnLevel(m.id, m.x, m.y);
     motes.despawnFar(game.x, 60);
-    motes.update(dt, t, game.x, game.y, (id) => {
-      progression.collect(1);
-      seen.add('mote');
-      if (id) progression.taken.add(id);
-      const o = music.effectsBus(); if (o) sfxMote(o);
-      world.player.flashAt(game.x, game.y + 0.4, 12);
-    });
   }
-  // Relighting: passing close (or dashing through) relights a landmark for good; it drops its motes once.
-  if (running) relightNear(stream.landmarks.values(), game.x, game.dashing, progression.relit, (id) => {
-    const l = stream.landmarks.get(id)!;
-    relightFx.ignite(l);
-    const p = firePoint(l, tmpV);
-    motes.spawnDrop(game.x + (p.x - game.x) * 0.5, Math.max(game.y, p.y - 0.6), RELIGHT_MOTES);
-    world.player.flashAt(p.x, p.y, 30);
-    const o = music.effectsBus(); if (o) sfxDash(o);
-    seen.add('relight');
-  });
+  motes.draw(t);
   if (q.get('relit') === 'all') for (const id of stream.landmarks.keys()) progression.relit.add(id); // debug: before/after captures
   relightFx.update(dt, t, stream.landmarks, progression.relit, camera.position.x);
   trail.active = started;

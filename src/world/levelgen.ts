@@ -124,6 +124,22 @@ export function generateChunk(seed: number, index: number): ChunkData {
     }
   };
 
+  // Motes: two per chunk on open ground, clear of pits, obstacles and blocks, floating 1.1 m above the ground. Every
+  // section places them, the tutorial strip included (it returned before this once, so the first 200 m had none).
+  const placeMotes = () => {
+    const mrng = chunkRng(seed, index, 7);
+    for (let n = 0; n < 2; n++) {
+      for (let tries = 0; tries < 12; tries++) {
+        const u = 4 + mrng() * (CHUNK - 8), x = x0 + u, y = at(u) + 1.1;
+        if (c.pits.some((p) => x > p.x0 - 1 && x < p.x1 + 1)) continue;
+        if (c.features.some(([a, b]) => x > a - 1 && x < b + 1)) continue;
+        if (c.boxes.some((b) => Math.abs(x - b.cx) < b.hx + 0.6 && b.cy - b.hy < y + 0.4 && b.cy + b.hy > y - 0.4)) continue;
+        c.motes.push(x);
+        break;
+      }
+    }
+  };
+
   if (index === 0) { // level start: a cliff the player cannot leave by
     c.section = 'tutorial';
     c.boxes.push(box(x0 - 1, x0, at(0) - 20, at(0) + 40, 'end'));
@@ -149,6 +165,7 @@ export function generateChunk(seed: number, index: number): ChunkData {
       c.boxes.push(box(100, 112, -12, top, 'step'));
       feature(100 - x0, 112 - x0);
     }
+    placeMotes();
     return c;
   }
 
@@ -247,18 +264,7 @@ export function generateChunk(seed: number, index: number): ChunkData {
       break;
     }
   }
-  // Motes: two per chunk on open ground, clear of pits, obstacles and blocks, floating 1.1 m above the ground.
-  const mrng = chunkRng(seed, index, 7);
-  for (let n = 0; n < 2; n++) {
-    for (let tries = 0; tries < 12; tries++) {
-      const u = 4 + mrng() * (CHUNK - 8), x = x0 + u, y = at(u) + 1.1;
-      if (c.pits.some((p) => x > p.x0 - 1 && x < p.x1 + 1)) continue;
-      if (c.features.some(([a, b]) => x > a - 1 && x < b + 1)) continue;
-      if (c.boxes.some((b) => Math.abs(x - b.cx) < b.hx + 0.6 && b.cy - b.hy < y + 0.4 && b.cy + b.hy > y - 0.4)) continue;
-      c.motes.push(x);
-      break;
-    }
-  }
+  placeMotes();
   return c;
 }
 

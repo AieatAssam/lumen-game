@@ -171,7 +171,10 @@ export class Game {
     });
     this.stepCamera();
     this.tick++;
+    this.onTick?.();
   }
+  /** After every full simulation tick (pickups, relighting). */
+  onTick?: () => void;
 
   /** A hit on the player: knock away from the source, brief invulnerability, dim the light; respawn at zero health. */
   private readonly hurtFn = (amount: number, fromX: number) => this.damagePlayer(amount, fromX);
