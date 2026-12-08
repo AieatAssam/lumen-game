@@ -6,6 +6,7 @@ import { CHAR_FOOT, moveBody, Physics } from './physics';
 import type { RawInput } from './input';
 import { COMBAT, dashMotion, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
 import type { Crawlers, CrawlerHit } from './crawler';
+import type { Flyers } from './flyer';
 import type { BossActor } from './bossActor';
 
 /** An impact for the frame loop to dress (sparks, ripple, sound). kind: 'hit' on an enemy, 'kill', 'hurt' on the player. */
@@ -40,6 +41,7 @@ export class Game {
   onHurt?: () => void;
   /** Enemies of the level, stepped with the player. */
   enemies?: Crawlers;
+  flyers?: Flyers;
   /** The level's boss, in its arena. */
   boss?: BossActor;
   /** Hit-stop seconds left: the world holds still. Camera trauma 0..1 (shake is trauma squared). */
@@ -115,7 +117,7 @@ export class Game {
     this.trauma = Math.max(0, this.trauma - 1.5 * DT);
     if (this.hitStop > 0) { // hit-stop: everything holds this pose; the clock still runs so demos stay in sync
       this.hitStop = Math.max(0, this.hitStop - DT);
-      this.player.freeze(); this.enemies?.freeze(); this.boss?.freeze();
+      this.player.freeze(); this.enemies?.freeze(); this.flyers?.freeze(); this.boss?.freeze();
       this.tick++;
       return;
     }
@@ -147,6 +149,7 @@ export class Game {
       this.struck = true;
       const f = this.facing, sx = this.x + f * 0.2, ex = this.x + f * COMBAT.attackRange;
       const n = (this.enemies?.strike(sx, ex, this.y + 0.2, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0)
+        + (this.flyers?.strike(sx, ex, this.y + 0.2, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0)
         + (this.boss?.strike(sx, ex, this.y + 0.2, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0);
       if (!n)
         this.player.flashAt(this.x + f * 1.0, this.y + 0.5, 25); // a miss still lights the arc
@@ -158,8 +161,10 @@ export class Game {
     if (this.move.grounded) for (const rx of this.rests) if (rx > this.checkpoint && Math.abs(this.x - rx) < 1.5) { this.checkpoint = rx; this.onCheckpoint?.(rx); }
     if (dashing && COMBAT.dashTime - this.combat.dashT >= COMBAT.dashWindup)
     { this.enemies?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit);
+      this.flyers?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit);
       this.boss?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit); }
     this.enemies?.step(DT, this.x, this.y, this.combat.hp > 0, this.hurtFn);
+    this.flyers?.step(DT, this.x, this.y, this.combat.hp > 0, this.hurtFn);
     this.boss?.step(DT, this.x, this.y - CHAR_FOOT, this.combat.hp > 0, this.hurtFn);
     this.player.tick(DT, {
       x: this.x, y: this.y, vx: this.move.vx, vy: this.move.vy, grounded: this.move.grounded,
@@ -233,6 +238,7 @@ export class Game {
     this.camera.lookAt(cx + this.shakeX * 0.6, cy + 0.2 + this.shakeY * 0.6, 0);
     this.camera.rotateZ(this.shakeR);
     this.enemies?.render(alpha);
+    this.flyers?.render(alpha);
     this.boss?.render(alpha);
   }
 

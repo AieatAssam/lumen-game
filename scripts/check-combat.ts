@@ -102,3 +102,21 @@ import { COMBAT, CRAWLER, hitCrawler, lungeLive, newCrawler, thinkCrawler, newCo
 }
 
 console.log('combat: ok');
+
+// Flyer: notices, perches above the player, telegraphs in full, then dives toward where the player stood.
+{
+  const { FLYER, newFlyer, thinkFlyer } = await import('../src/game/combat.ts');
+  const f = newFlyer(1), out = { vx: 0, vy: 0 }, dt = 1 / 60;
+  let x = 0, y = 3, tele = 0, dived = false;
+  const px = 5, py = 0.6;
+  for (let i = 0; i < 600 && !dived; i++) {
+    thinkFlyer(f, dt, px - x, py - y, x, y, true, out);
+    if (f.mode === 'telegraph') tele += dt;
+    if (f.mode === 'lunge') { dived = true; break; }
+    x += out.vx * dt; y += out.vy * dt;
+  }
+  assert.ok(dived, 'flyer never dives');
+  assert.ok(tele >= FLYER.telegraph - 1e-6, 'flyer dive telegraphed in full');
+  assert.ok(f.ay < 0 && Math.sign(f.ax) === Math.sign(px - x), 'flyer dives down toward the player');
+  console.log(`check-combat: flyer perches, telegraphs ${tele.toFixed(2)} s, dives (${f.ax.toFixed(2)}, ${f.ay.toFixed(2)})`);
+}

@@ -66,6 +66,8 @@ export interface ChunkData {
   features: [number, number][];
   /** Crawler patrol centres. */
   crawlers: number[];
+  /** Flyer beat centres (the city). */
+  flyers: number[];
   /** Checkpoint x if this chunk holds a rest spot. */
   rest: number | null;
   landmarks: Landmark[];
@@ -108,7 +110,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
   const rng = chunkRng(seed, index, 1);
   const heights = new Float32Array(SAMPLES + 1);
   for (let k = 0; k <= SAMPLES; k++) heights[k] = base(x0 + k * STEP);
-  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], rest: null, landmarks: [], motes: [] };
+  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], flyers: [], rest: null, landmarks: [], motes: [] };
   const at = (u: number) => heights[Math.round(u / STEP)];
   const maxIn = (u0: number, u1: number) => { let m = -Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.max(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
   const minIn = (u0: number, u1: number) => { let m = Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.min(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
@@ -234,7 +236,8 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
       }
       case 'encounter': {
         flatten(A + 2, B - 2, 3);
-        crawlers(3 + Math.floor(d * 3.5 * rng() + 1.5 * d), A + 2, B - 2);
+        crawlers(3 + Math.floor(d * 3.5 * rng() + 1.5 * d), A + 2, B - 2); // packs: three to eight
+        for (let n = rng() < 0.3 + 0.5 * d ? 2 : 1; n > 0; n--) c.flyers.push(x0 + range(rng, A + 4, B - 4));
         if (rng() < 0.6) lamp(range(rng, A, B));
         break;
       }
@@ -259,6 +262,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
           }
         }
         feature(u0, u);
+        if (rng() < 0.5 + 0.3 * d) c.flyers.push(x0 + (u0 + u) / 2); // over the roofs, where a knock-back drops into the water
         break;
       }
       case 'flooded': {

@@ -25,6 +25,7 @@ import { buildShrine } from './render/shrine';
 import { MoteCounter } from './ui/moteCounter';
 import { COMBAT } from './game/combat';
 import { Crawlers } from './game/crawler';
+import { Flyers } from './game/flyer';
 import { relightNear, RELIGHT_MOTES } from './game/relight';
 import { BossActor } from './game/bossActor';
 import { bossAgent } from './game/bossAgent';
@@ -122,6 +123,10 @@ const levelCrawlers: number[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) levelCrawlers.push(...world.level.chunk(i).crawlers);
 const crawlers = new Crawlers(scene, game.phys, world.ground, fx, demo ? DEMOS[demo].crawlers ?? [] : fxMode ? [] : levelCrawlers);
 game.enemies = crawlers;
+const levelFlyers: number[] = [];
+for (let i = 0; i < LEVEL_CHUNKS; i++) levelFlyers.push(...world.level.chunk(i).flyers);
+const flyers = new Flyers(scene, game.phys, world.ground, fx, demo || fxMode ? [] : q.get('flyer') ? [START_X + Number(q.get('at') || 0) + 4] : levelFlyers);
+game.flyers = flyers;
 // The Cinder Warden sleeps in the arena at the level's end. Dying in the fight respawns at the arena checkpoint and
 // puts it back to sleep at full health. Its death unlocks Flare Dash and raises a shrine where it fell.
 const arena = world.level.arena;
@@ -444,6 +449,7 @@ function frame(): void {
   if (veiled && stream.pending === 0) { veiled = false; veil.style.transition = 'opacity 0.6s ease-out'; veil.style.opacity = '0'; }
   followMoon(world, camera.position.x);
   [crawlers.lo, crawlers.hi] = stream.activeRange();
+  [flyers.lo, flyers.hi] = [crawlers.lo, crawlers.hi];
   forestFx.update(camera.position.x, camera.position.y);
   // After the kill: the shrine rises where it fell, then the level's closing line, held a while and let go.
   if (bossDeadT >= 0 && running) {

@@ -162,3 +162,47 @@ export function hitCrawler(s: CrawlerState, amount: number, fromDir: number, str
   enter(s, s.hp <= 0 ? 'dead' : 'stagger');
   return dealt;
 }
+
+// Flyer (the drowned city): hovers over its beat, notices, closes to a perch above and behind the player, hangs
+// and shrieks (telegraph), then dives along the line it locked at the end of the telegraph; climbs away to recover.
+export const FLYER = {
+  hp: 2, sight: 9.5, lose: 15, beat: 4, hover: 2.6, drift: 1.1, approach: 3.4, perch: 2.6, diveRange: 4.8,
+  notice: 0.4, telegraph: 0.75, dive: 0.5, diveSpeed: 11, recover: 1.1, stagger: 0.45, deathTime: 1.4,
+};
+export interface FlyerState extends CrawlerState { ax: number; ay: number }
+export function newFlyer(dir = 1): FlyerState { return { ...newCrawler(dir), hp: FLYER.hp, ax: 0, ay: -1 }; }
+
+/**
+ * One flyer AI tick. (dx, dy): player minus flyer; fromHome: flyer x minus its beat centre; above: flyer height over
+ * the ground. Writes the wanted velocity into out.
+ */
+export function thinkFlyer(s: FlyerState, dt: number, dx: number, dy: number, fromHome: number, above: number, alive: boolean, out: { vx: number; vy: number }): void {
+  s.t += dt;
+  const F = FLYER, d = Math.hypot(dx, dy), hold = (F.hover - above) * 1.5;
+  out.vx = 0; out.vy = 0;
+  switch (s.mode) {
+    case 'dead': out.vy = -3; return;
+    case 'stagger': out.vy = 0.6; if (s.t >= F.stagger) enter(s, 'approach'); return;
+    case 'patrol':
+      if (Math.abs(fromHome) > F.beat && Math.sign(fromHome) === s.dir) s.dir = -s.dir;
+      out.vx = s.dir * F.drift; out.vy = hold;
+      if (alive && d < F.sight) { s.dir = Math.sign(dx) || s.dir; enter(s, 'notice'); }
+      return;
+    case 'notice': out.vy = hold; if (s.t >= F.notice) enter(s, 'approach'); return;
+    case 'approach': {
+      if (!alive || d > F.lose) { enter(s, 'patrol'); return; }
+      s.dir = Math.sign(dx) || s.dir;
+      const tx = dx - s.dir * F.perch, ty = dy + F.hover; // the perch: above and short of the player
+      const m = Math.hypot(tx, ty) || 1;
+      out.vx = (tx / m) * Math.min(F.approach, m * 3); out.vy = (ty / m) * Math.min(F.approach, m * 3);
+      if (m < 0.6 && d < F.diveRange) enter(s, 'telegraph');
+      return;
+    }
+    case 'telegraph':
+      out.vy = 0.5; // rears up
+      if (s.t >= F.telegraph) { const m = Math.hypot(dx, dy) || 1; s.ax = dx / m; s.ay = Math.min(-0.25, dy / m); const n = Math.hypot(s.ax, s.ay); s.ax /= n; s.ay /= n; enter(s, 'lunge'); s.lungeHit = false; }
+      return;
+    case 'lunge': out.vx = s.ax * F.diveSpeed; out.vy = s.ay * F.diveSpeed; if (s.t >= F.dive || s.lungeHit) enter(s, 'recover'); return;
+    case 'recover': out.vx = -s.ax * 1.5; out.vy = 2.2; if (s.t >= F.recover) enter(s, 'approach'); return;
+  }
+}
