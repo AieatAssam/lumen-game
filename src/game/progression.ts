@@ -29,6 +29,8 @@ export const UPGRADES: UpgradeDef[] = [
   { id: 'cooldown', name: 'Quick recovery', costs: [3, 6, 10] },
   { id: 'dashLong', name: 'Flare Dash: longer', costs: [6], power: 'dash' },
   { id: 'dashChain', name: 'Flare Dash: chain of 3', costs: [12], power: 'dash', requires: 'dashLong' },
+  { id: 'arcChain', name: 'Arc: chain of 8', costs: [10], power: 'arc' },
+  { id: 'arcFork', name: 'Arc: forks', costs: [16], power: 'arc', requires: 'arcChain' },
 ];
 
 export interface ProgressionJSON {

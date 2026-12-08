@@ -120,3 +120,23 @@ console.log('combat: ok');
   assert.ok(f.ay < 0 && Math.sign(f.ax) === Math.sign(px - x), 'flyer dives down toward the player');
   console.log(`check-combat: flyer perches, telegraphs ${tele.toFixed(2)} s, dives (${f.ax.toFixed(2)}, ${f.ay.toFixed(2)})`);
 }
+
+// Arc: 3 hops, then 8, then forks; nearest first, inside reach and hop; every target struck once.
+{
+  const { ARC, arcChain, arcLevel } = await import('../src/game/combat.ts');
+  const line = Array.from({ length: 12 }, (_, i) => ({ x: 2 + i * 3, y: 0 }));
+  assert.equal(arcChain(0, 0, line, 0).length, 0, 'no Arc without the power');
+  const l1 = arcChain(0, 0, line, 1), l2 = arcChain(0, 0, line, 2);
+  assert.deepEqual(l1, [[-1, 0], [0, 1], [1, 2]], 'level 1: a chain of 3, nearest first');
+  assert.equal(l2.length, 8, 'level 2: a chain of 8');
+  const grid = Array.from({ length: 30 }, (_, i) => ({ x: 2 + (i % 6) * 2.5, y: Math.floor(i / 6) * 2.5 }));
+  const l3 = arcChain(0, 0, grid, 3), kids = new Map<number, number>();
+  for (const [a] of l3) kids.set(a, (kids.get(a) ?? 0) + 1);
+  assert.ok(l3.length > 8 && l3.length <= ARC.forkCap && [...kids.values()].some((n) => n === 2), 'level 3: forks, capped');
+  assert.equal(new Set(l3.map(([, b]) => b)).size, l3.length, 'each target struck once');
+  assert.equal(arcChain(0, 0, [{ x: ARC.reach + 0.5, y: 0 }], 3).length, 0, 'nothing beyond reach');
+  assert.equal(arcChain(0, 0, [{ x: 2, y: 0 }, { x: 2 + ARC.hop + 0.5, y: 0 }], 2).length, 1, 'no hop beyond hop range');
+  assert.equal(arcLevel(new Set(['dash']), () => 1), 0, 'Arc locked until the Undertow dies');
+  assert.equal(arcLevel(new Set(['arc']), (id) => (id === 'arcChain' ? 1 : 0)), 2);
+  console.log(`check-combat: Arc chains 3, 8, forks ${l3.length} (cap ${ARC.forkCap}); reach and hop limits hold`);
+}

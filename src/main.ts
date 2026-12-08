@@ -16,7 +16,7 @@ import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
 import { Menu } from './ui/menu';
 import { PromptHUD } from './ui/prompts';
 import { Music } from './audio/music';
-import { sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt } from './audio/sfx';
+import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt } from './audio/sfx';
 import { Progression, SAVE_KEY, type ProgressionJSON } from './game/progression';
 import { Motes } from './render/motes';
 import { applyUpgrades, shrineRows } from './game/upgrades';
@@ -28,6 +28,11 @@ import { Crawlers } from './game/crawler';
 import { Flyers } from './game/flyer';
 import { relightNear, RELIGHT_MOTES } from './game/relight';
 import { BossActor } from './game/bossActor';
+import { UndertowActor } from './game/undertowActor';
+import { undertowAgent, type UndertowState } from './game/undertow';
+import type { BossState } from './game/boss';
+import { ArcBolts } from './render/arc';
+import { arcLevel } from './game/combat';
 import { bossAgent } from './game/bossAgent';
 import { RelightFx, firePoint } from './render/relight';
 
@@ -130,7 +135,8 @@ game.flyers = flyers;
 // The Cinder Warden sleeps in the arena at the level's end. Dying in the fight respawns at the arena checkpoint and
 // puts it back to sleep at full health. Its death unlocks Flare Dash and raises a shrine where it fell.
 const arena = world.level.arena;
-const boss = new BossActor(scene, fx, arena, arena.x0 + 32, seed);
+// In the city the Undertow waits in the flooded plaza instead; its death gives Arc.
+const boss = biome === 'city' ? new UndertowActor(scene, fx, arena, arena.x0 + 22, seed) : new BossActor(scene, fx, arena, arena.x0 + 32, seed);
 game.boss = boss;
 game.onRespawn = () => boss.reset();
 game.onCheckpoint = (x) => { progression.checkpoint = x; save(); };
@@ -168,6 +174,7 @@ boss.onDeath = (x, y) => {
   const v = tmpV.set(x, y, 0).project(camera); post.impacts.hit(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, 2.5);
   motes.spawnDrop(x, y, 12);
   if (biome === 'forest') { progression.powers.add('dash'); game.dashUnlocked = true; }
+  else { progression.powers.add('arc'); applyArc(); }
   bossDeadT = 0;
   save();
 };
@@ -176,19 +183,26 @@ scene.add(world.player.flash, world.player.arc);
 // so the light count never changes (no shader recompiles mid-fight).
 const fxLight = new THREE.PointLight(0xffb070, 0, 7, 2);
 scene.add(fxLight);
+// Arc: bolts and their two lights exist only in the city (the forest's light count is unchanged).
+const arcBolts = biome === 'city' ? new ArcBolts(scene) : null;
+function applyArc(): void { game.arcLevel = arcLevel(progression.powers, (id) => progression.level(id)); }
+if (q.get('arc')) { progression.powers.add('arc'); for (let k = 1; k < Number(q.get('arc')); k++) progression.upgrades[k === 1 ? 'arcChain' : 'arcFork'] = 1; }
+applyArc();
 game.onHurt = () => { const o = music.effectsBus(); if (o) sfxPlayerHurt(o); };
 let hurtDone = false; // ?fx=hurt: one scripted hit after the first second, so the reaction can be captured
 const live = new LiveInput();
 // After leaving a menu, input held from before is ignored until every control is released (no accidental jump).
 let gate = false;
 const sample = (t: number): RawInput => {
-  if (demo === 'boss') return { ...bossAgent(boss.s, game.x, game.facing, arena, Math.round(t * 60)), dash: false };
+  if (demo === 'boss') return { ...bossAgent(boss.s as BossState, game.x, game.facing, arena, Math.round(t * 60)), dash: false };
+  if (q.get('agent') === 'undertow' && biome === 'city') return undertowAgent(boss.s as UndertowState, game.x, game.facing, arena, Math.round(t * 60));
   if (demo === 'motes') { // run right; stop and strike any crawler in reach; halt before the tutorial's shaft
     const c = crawlers.list.find((k) => k.active && k.s.mode !== 'dead' && k.x > game.x - 0.5 && k.x - game.x < 2.0);
     if (c) return { move: game.facing < 0 ? 1 : 0, jump: false, attack: Math.round(t * 60) % 2 === 0, dash: false };
     return { move: game.x < 56 ? 1 : 0, jump: false, attack: false, dash: false };
   }
   if (demo) return demoInput(demo, t);
+  if (q.get('cast') && t >= Number(q.get('cast')) && t < Number(q.get('cast')) + 0.05) return { move: 0, jump: false, attack: false, dash: false, arc: true }; // capture: one Arc cast at a set time
   const r = live.sample();
   if (!gate) return r;
   if (!r.jump && r.move === 0) gate = false;
@@ -220,7 +234,7 @@ const menu = new Menu(ft, ui, music, {
     buy: (id) => {
       if (!progression.buy(id)) return;
       seen.add('upgrade');
-      world.player.radiusK = applyUpgrades(progression);
+      world.player.radiusK = applyUpgrades(progression); applyArc();
       world.player.setLuminance(luminance);
       if (id === 'energy') game.combat.hp = Math.min(COMBAT.maxHealth, game.combat.hp + 1);
       save();
@@ -236,7 +250,7 @@ const menu = new Menu(ft, ui, music, {
   resume: () => { menu.close(); gate = true; },
   quit: () => location.reload(),
 }, () => live.device);
-const promptHUD = new PromptHUD(ft);
+const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : undefined);
 const moteCounter = new MoteCounter(ft);
 // ?motes=N: start with N motes banked (debug and demos: a pickup's effect on Luminance is steepest mid-curve).
 if (q.get('motes')) progression.collect(Math.max(0, Number(q.get('motes')) || 0));
@@ -259,7 +273,8 @@ const shrines = shrineXs.map((x) => {
 let interactKey = false, padY = false;
 addEventListener('keydown', (e) => { if (e.code === 'KeyE' && !e.repeat) interactKey = true; });
 world.player.radiusK = applyUpgrades(progression);
-const seen = new Set<string>();
+// The city follows the forest: its lessons are already learned, only Arc is still to come.
+const seen = new Set<string>(biome === 'city' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight'] : []);
 if (screenParam) menu.show(screenParam as 'main');
 else if (started) menu.close();
 else menu.show('main');
@@ -349,7 +364,7 @@ fx.compile();
   scene.remove(sample); sample.geometry.dispose();
 }
 if (q.get('nocloak') === '1') world.player.setCloakVisible(false);
-window.__lumen.state = () => ({ x: +game.x.toFixed(2), hp: game.combat.hp, motes: progression.motes, total: progression.total, lum: +luminance.toFixed(3), relit: progression.relit.size, boss: boss.s.mode, bossHp: boss.s.hp, phase: boss.s.phase, dash: game.dashUnlocked, py: +game.y.toFixed(2), live: motes.debug() });
+window.__lumen.state = () => ({ x: +game.x.toFixed(2), hp: game.combat.hp, motes: progression.motes, total: progression.total, lum: +luminance.toFixed(3), relit: progression.relit.size, boss: boss.s.mode, bossHp: boss.s.hp, bossX: +boss.s.x.toFixed(1), bossMesh: boss.mesh.position.toArray().map((v) => +v.toFixed(1)), bossVis: boss.mesh.visible, phase: boss.s.phase, dash: game.dashUnlocked, py: +game.y.toFixed(2), live: motes.debug() });
 const timer = new THREE.Timer();
 const tmpV = new THREE.Vector3();
 let dashGlow = 0;
@@ -401,6 +416,13 @@ function frame(): void {
     const ev = game.drainEvents();
     if (ev.attack) { const o = music.effectsBus(); if (o) sfxAttack(o); seen.add('attack'); }
     if (ev.dash) { const o = music.effectsBus(); if (o) sfxDash(o); seen.add('dash'); fx.windImpulse(game.x, game.y, 0, 4, 16); }
+    if (ev.arc && game.arcBolts) {
+      arcBolts?.fire(game.arcBolts); seen.add('arc');
+      const o = music.effectsBus(); if (o) sfxArc(o, game.arcBolts.length);
+      world.player.flashAt(game.x, game.y + 0.4, 40);
+      for (const [, , x, y] of game.arcBolts) fx.burst('spark', 24, Object.assign(hitP, { x, y, z: 0.1, bx: 0.05, by: 0.05, bz: 0.05, vx: 0, vy: 1, vz: 0, velSpread: 6, temperature: 9000, brightness: 50, life: 0.35, size: 0.005, resting: false, randomAge: false }));
+      game.arcBolts = null;
+    }
     // Every impact: sparks, a refraction ring and aberration, and its sound (hit-stop, shake and flash are the game's).
     game.drainImpacts((i) => {
       if (i.kind === 'kill') motes.spawnDrop(i.x, i.y, 2);
@@ -438,6 +460,7 @@ function frame(): void {
     nearShrine: shrines.some((sh) => Math.abs(sh.x - game.x) < 6),
     affordable: UPGRADES.some((u) => progression.canBuy(u.id)),
     dashUnlocked: game.dashUnlocked && (biome !== 'forest' || bossDeadT > 4),
+    arcUnlocked: game.arcLevel > 0,
   }, luminance, window.innerWidth, window.innerHeight, startX, running);
   moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
   world.player.updateMatrices();
@@ -499,7 +522,8 @@ function frame(): void {
   // Shared effects light: the dash streak while dashing, else the brightest dying crawler.
   dashGlow = dashing ? 1 : dashGlow * Math.exp(-dt * 12);
   if (dashGlow > crawlers.glow) fxLight.position.set(game.x - game.dashDir * 0.6, game.y + 0.3, 0.5); else fxLight.position.set(crawlers.glowX, crawlers.glowY, 0.6);
-  fxLight.intensity = 22 * Math.max(dashGlow, crawlers.glow);
+  fxLight.intensity = 22 * Math.max(dashGlow, crawlers.glow, flyers.glow);
+  arcBolts?.update(running ? dt : 0);
   if (boss.glow > 0.02) { fxLight.position.set(boss.glowX, boss.glowY, 0.8); fxLight.intensity = 70 * boss.glow; fxLight.distance = 18; } else fxLight.distance = 7;
   boss.cull(camera.position.x);
   post.impacts.update(stepMode ? 1 / 60 : dt, camera.aspect, frames < 3 || benchFight);

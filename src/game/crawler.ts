@@ -236,6 +236,10 @@ export class Crawlers {
     }
   }
 
+  /** Live targets for an Arc cast. */
+  arcTargets(out: { x: number; y: number; hit: (dmg: number, dir: number, id: number) => void }[], onHit: (h: CrawlerHit) => void): void {
+    for (const c of this.list) if (this.on(c) && c.s.mode !== 'dead') out.push({ x: c.x, y: c.y + 0.3, hit: (d, dir, id) => { if (c.strike(d, dir, id) > 0) { this.hit.x = c.x; this.hit.y = c.y + 0.3; this.hit.killed = c.s.mode === 'dead'; onHit(this.hit); } } });
+  }
   freeze(): void { for (const c of this.list) if (this.on(c)) c.freeze(); }
 
   /**

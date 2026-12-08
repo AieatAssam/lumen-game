@@ -248,6 +248,12 @@ export class BossActor {
   }
 
   /** Hit-stop: hold this tick's pose. */
+  /** The core, while open, as an Arc target. */
+  arcTargets(out: { x: number; y: number; hit: (dmg: number, dir: number, id: number) => void }[], onHit: (h: CrawlerHit) => void): void {
+    if (!coreOpen(this.s) || this.dead) return;
+    const x = this.coreP.x, y = this.arena.floor + BOSS.coreLow + 0.3;
+    out.push({ x, y, hit: (d, dir, id) => this.strike(x - 0.1, x + 0.1, y, d, dir, id, onHit) });
+  }
   freeze(): void { this.legs.begin(); this.arms.begin(); this.prevBodyY = this.bodyY; this.prevFace = this.face; this.prevCore.copy(this.coreP); }
 
   /** A player strike from xa to xb at world height y. Calls onHit for a landed hit; returns damage dealt. */

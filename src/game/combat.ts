@@ -206,3 +206,35 @@ export function thinkFlyer(s: FlyerState, dt: number, dx: number, dy: number, fr
     case 'recover': out.vx = -s.ax * 1.5; out.vy = 2.2; if (s.t >= F.recover) enter(s, 'approach'); return;
   }
 }
+
+// Arc (the drowned city's power, from the Undertow's death): chain lightning from the figure to the nearest target,
+// then hop to the next nearest unhit target. Evolutions: 3 hops, then 8, then forks (every struck target throws two
+// bolts; at most ARC.forkCap strikes in all).
+export const ARC = { cooldown: 1.1, reach: 6.5, hop: 4.6, damage: 2, hops: [3, 8, 8], forkCap: 16 };
+/** Arc level from the progression: 1 with the power, +1 for each evolution bought. */
+export const arcLevel = (powers: Set<string>, lv: (id: string) => number): number => (powers.has('arc') ? 1 + lv('arcChain') + lv('arcFork') : 0);
+
+/**
+ * The bolts of one Arc cast: [from, to] pairs, from -1 = the figure at (x, y), else a target index. Nearest first,
+ * deterministic. Level 1: a chain of 3; level 2: a chain of 8; level 3: forks (each struck target throws two).
+ */
+export function arcChain(x: number, y: number, targets: { x: number; y: number }[], level: number): [number, number][] {
+  if (level < 1) return [];
+  const hit = new Set<number>(), out: [number, number][] = [];
+  const nearest = (fx: number, fy: number, r: number, n: number) => targets.map((t, i) => [i, Math.hypot(t.x - fx, t.y - fy)] as const)
+    .filter(([i, d]) => !hit.has(i) && d <= r).sort((a, b) => a[1] - b[1] || a[0] - b[0]).slice(0, n).map(([i]) => i);
+  const first = nearest(x, y, ARC.reach, 1)[0];
+  if (first === undefined) return out;
+  hit.add(first); out.push([-1, first]);
+  if (level < 3) {
+    let at = first;
+    for (let k = 1; k < ARC.hops[level - 1]; k++) { const n = nearest(targets[at].x, targets[at].y, ARC.hop, 1)[0]; if (n === undefined) break; hit.add(n); out.push([at, n]); at = n; }
+    return out;
+  }
+  const queue = [first];
+  while (queue.length && out.length < ARC.forkCap) {
+    const at = queue.shift()!;
+    for (const n of nearest(targets[at].x, targets[at].y, ARC.hop, 2)) { if (out.length >= ARC.forkCap) break; hit.add(n); out.push([at, n]); queue.push(n); }
+  }
+  return out;
+}

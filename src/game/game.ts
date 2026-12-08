@@ -7,7 +7,10 @@ import type { RawInput } from './input';
 import { COMBAT, dashMotion, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
 import type { Crawlers, CrawlerHit } from './crawler';
 import type { Flyers } from './flyer';
+export interface ArcTarget { x: number; y: number; hit: (dmg: number, dir: number, id: number) => void }
 import type { BossActor } from './bossActor';
+import type { UndertowActor } from './undertowActor';
+import { ARC, arcChain } from './combat';
 
 /** An impact for the frame loop to dress (sparks, ripple, sound). kind: 'hit' on an enemy, 'kill', 'hurt' on the player. */
 export interface Impact { x: number; y: number; strength: number; kind: 'hit' | 'kill' | 'hurt' }
@@ -43,7 +46,12 @@ export class Game {
   enemies?: Crawlers;
   flyers?: Flyers;
   /** The level's boss, in its arena. */
-  boss?: BossActor;
+  boss?: BossActor | UndertowActor;
+  /** Arc level (0: locked); see arcChain. */
+  arcLevel = 0;
+  arcCd = 0;
+  /** Bolts of the last Arc cast (x0, y0, x1, y1), taken by the renderer. */
+  arcBolts: [number, number, number, number][] | null = null;
   /** Hit-stop seconds left: the world holds still. Camera trauma 0..1 (shake is trauma squared). */
   hitStop = 0; trauma = 0;
   /** Impacts since the last drainImpacts(), pooled. */
@@ -56,10 +64,10 @@ export class Game {
   dashUnlocked = false;
   private shakeX = 0; private shakeY = 0; private shakeR = 0;
   /** Controller events since the last drainEvents(), for prompts. shortHop: jump released while still rising. attack: a swing started. */
-  private pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false, attack: false, dash: false };
-  drainEvents(): { jump: boolean; wallJump: boolean; wallSlide: boolean; shortHop: boolean; attack: boolean; dash: boolean } {
+  private pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false, attack: false, dash: false, arc: false };
+  drainEvents(): { jump: boolean; wallJump: boolean; wallSlide: boolean; shortHop: boolean; attack: boolean; dash: boolean; arc: boolean } {
     const out = { ...this.pending };
-    this.pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false, attack: false, dash: false };
+    this.pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false, attack: false, dash: false, arc: false };
     return out;
   }
   /** Calls fn for each impact since the last call. */
@@ -105,14 +113,15 @@ export class Game {
     while (this.acc >= DT) {
       this.acc -= DT;
       const raw = sample(this.simTime); // per tick, so scripted demos are independent of frame timing
-      this.step({ move: raw.move, jumpPressed: raw.jump && !this.prevJump, jumpHeld: raw.jump, attack: raw.attack && !this.prevAttack, dash: raw.dash && !this.prevDash });
-      this.prevJump = raw.jump; this.prevAttack = raw.attack; this.prevDash = raw.dash;
+      this.step({ move: raw.move, jumpPressed: raw.jump && !this.prevJump, jumpHeld: raw.jump, attack: raw.attack && !this.prevAttack, dash: raw.dash && !this.prevDash, arc: !!raw.arc && !this.prevArc });
+      this.prevJump = raw.jump; this.prevAttack = raw.attack; this.prevDash = raw.dash; this.prevArc = !!raw.arc;
     }
     return this.acc / DT;
   }
 
   /** One fixed tick. Public so checks and demos can drive the simulation deterministically. */
-  step(input: Input & { dash?: boolean }): void {
+  private prevArc = false;
+  step(input: Input & { dash?: boolean; arc?: boolean }): void {
     this.prevX = this.x; this.prevY = this.y; this.prevCamX = this.camX; this.prevCamY = this.camY;
     this.trauma = Math.max(0, this.trauma - 1.5 * DT);
     if (this.hitStop > 0) { // hit-stop: everything holds this pose; the clock still runs so demos stay in sync
@@ -163,6 +172,8 @@ export class Game {
     { this.enemies?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit);
       this.flyers?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit);
       this.boss?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit); }
+    this.arcCd = Math.max(0, this.arcCd - DT);
+    if (input.arc && this.arcLevel > 0 && this.arcCd === 0 && this.combat.hp > 0) this.castArc();
     this.enemies?.step(DT, this.x, this.y, this.combat.hp > 0, this.hurtFn);
     this.flyers?.step(DT, this.x, this.y, this.combat.hp > 0, this.hurtFn);
     this.boss?.step(DT, this.x, this.y - CHAR_FOOT, this.combat.hp > 0, this.hurtFn);
@@ -177,6 +188,20 @@ export class Game {
   }
   /** After every full simulation tick (pickups, relighting). */
   onTick?: () => void;
+
+  /** Arc: chain lightning from the figure through the nearest live targets (crawlers, flyers, an open boss core). */
+  private castArc(): void {
+    const T: ArcTarget[] = [];
+    this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
+    const ox = this.x + this.facing * 0.3, oy = this.y + 0.35;
+    const chain = arcChain(ox, oy, T, this.arcLevel);
+    this.arcCd = ARC.cooldown; this.pending.arc = true;
+    if (!chain.length) { this.arcBolts = [[ox, oy, ox + this.facing * 2.2, oy - 0.6]]; return; } // a fizzle into the ground
+    const id = ++this.strikeId;
+    this.arcBolts = chain.map(([a, b]) => [a < 0 ? ox : T[a].x, a < 0 ? oy : T[a].y, T[b].x, T[b].y]);
+    for (const [a, b] of chain) T[b].hit(ARC.damage, Math.sign(T[b].x - (a < 0 ? ox : T[a].x)) || this.facing, id);
+    this.hitStop = Math.max(this.hitStop, 0.05);
+  }
 
   /** A hit on the player: knock away from the source, brief invulnerability, dim the light; respawn at zero health. */
   private readonly hurtFn = (amount: number, fromX: number) => this.damagePlayer(amount, fromX);

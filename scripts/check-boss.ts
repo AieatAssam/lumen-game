@@ -67,3 +67,53 @@ for (const [name, patch] of mutants) {
   assert.ok(!(r.won && r.hp === COMBAT.maxHealth), `mutant "${name}" must not be beatable flawlessly`);
   console.log(`check-boss: mutant "${name}": caught (${r.won ? `won but hit, ${r.hp} hp` : r.died ? 'died' : 'timed out'})`);
 }
+
+// The Undertow (the city): beatable flawlessly with Flare Dash (its fences need it); without the dash it must not be.
+// Mutants: fences too thick to dash through, no opening, an unjumpable sweep.
+{
+  const U = await import('../src/game/undertow.ts');
+  const { dashMotion } = await import('../src/game/combat.ts');
+  const fightU = (seed: number, canDash: boolean, limit = 300) => {
+    const arena = new LevelData(seed, 'city').arena;
+    const b = U.newUndertow(arena.x0 + 22, seed);
+    const m = newMoveState(), c = newCombatState();
+    let x = arena.x0 + 1, h = 0, facing = 1, knock = 0, strike = 0, struck = true, prevJump = false, prevAttack = false, prevDash = false, swing = 0, dashDir = 1;
+    for (let tick = 0; tick < limit / DT; tick++) {
+      const inp = U.undertowAgent(b, x, facing, arena, tick);
+      const ev = stepController(m, { move: inp.move, jumpPressed: inp.jump && !prevJump, jumpHeld: inp.jump }, { grounded: h <= 1e-6 && m.vy <= 0, wall: x >= arena.x1 - 1.2 ? 1 : 0 }, DT, TUNING);
+      void ev; prevJump = inp.jump;
+      if (inp.dash && !prevDash && tryDash(c, canDash)) dashDir = inp.move ? Math.sign(inp.move) : facing;
+      prevDash = inp.dash;
+      if (c.dashT > 0) dashMotion(m, dashDir, COMBAT.dashTime - c.dashT, DT, TUNING.maxSpeed);
+      if (Math.abs(m.vx) > 0.3) facing = Math.sign(m.vx);
+      tickCombat(c, DT);
+      const press = inp.attack && !prevAttack; prevAttack = inp.attack;
+      if (press && tryAttack(c)) { swing = ++strike; struck = false; }
+      if (!struck && COMBAT.attackTime - c.attackT >= COMBAT.attackStrike) { struck = true; U.hitUndertow(b, x + facing * 0.2, x + facing * COMBAT.attackRange, h + CHAR_FOOT + 0.2, COMBAT.attackDamage, swing); }
+      knock *= Math.exp(-9 * DT);
+      x = Math.min(arena.x1 - 1.2, Math.max(arena.x0 - 20, x + (m.vx + knock) * DT));
+      h = Math.max(0, h + m.vy * DT);
+      U.stepUndertow(b, DT, x, true, arena);
+      U.undertowHits(b, x, h, (fromX) => { if (takeDamage(c, 1) > 0) { if (process.env.DEBUG) console.log("hit by", b.mode, b.t.toFixed(2), "x", x.toFixed(2), "h", h.toFixed(2), b.fence, b.spears, b.sweepX.toFixed(2), "dashT", c.dashT); knock = (x >= fromX ? 1 : -1) * COMBAT.hurtKnock; m.vy = 4; } });
+      if (c.hp <= 0) return { won: false, died: true, time: tick * DT, hp: 0, bossHp: b.hp };
+      if (b.mode === 'dead') return { won: true, died: false, time: tick * DT, hp: c.hp, bossHp: 0 };
+    }
+    return { won: false, died: false, time: limit, hp: c.hp, bossHp: b.hp };
+  };
+  for (const seed of [1, 7, 42, 1234]) {
+    const r = fightU(seed, true);
+    console.log(`check-boss: Undertow seed ${seed}: ${r.won ? `won in ${r.time.toFixed(1)} s with ${r.hp}/${COMBAT.maxHealth} hp` : `lost (${r.died ? 'died' : 'timed out'}, boss hp ${r.bossHp})`}`);
+    assert.ok(r.won && r.hp === COMBAT.maxHealth, `seed ${seed}: the Undertow must be beatable with Flare Dash, every attack dodged`);
+  }
+  const nd = fightU(1, false, 200);
+  assert.ok(!(nd.won && nd.hp === COMBAT.maxHealth), 'the Undertow must need Flare Dash');
+  console.log(`check-boss: Undertow without Flare Dash: ${nd.won ? `won but hit, ${nd.hp} hp` : nd.died ? 'died' : 'timed out'} (needs the dash)`);
+  const savedU = structuredClone(U.UNDERTOW);
+  for (const [name, patch] of [['fences too thick to dash through', { fenceHalf: 3.0 }], ['no opening', { spearStuck: [0, 0, 0], surface: [0, 0, 0] }], ['sweep taller than the jump', { sweepH: 3.0 }]] as [string, Partial<typeof U.UNDERTOW>][]) {
+    Object.assign(U.UNDERTOW, patch);
+    const r = fightU(1, true, 200);
+    Object.assign(U.UNDERTOW, structuredClone(savedU));
+    assert.ok(!(r.won && r.hp === COMBAT.maxHealth), `Undertow mutant "${name}" must not be beatable flawlessly`);
+    console.log(`check-boss: Undertow mutant "${name}": caught (${r.won ? `won but hit, ${r.hp} hp` : r.died ? 'died' : 'timed out'})`);
+  }
+}

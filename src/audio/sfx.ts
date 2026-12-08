@@ -72,3 +72,17 @@ export function sfxMote(o: Bus, t = o.ctx.currentTime): void {
     osc.connect(env(o, t + dt, 0.12, 0.5)); osc.start(t + dt); osc.stop(t + dt + 0.55);
   }
 }
+
+/** Arc: a crackling high-passed noise burst over a falling buzz, one crack per bolt (n). */
+export function sfxArc(o: Bus, n: number, t = o.ctx.currentTime): void {
+  const osc = o.ctx.createOscillator(); osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(420, t); osc.frequency.exponentialRampToValueAtTime(60, t + 0.3);
+  const lp = o.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2400;
+  osc.connect(lp); lp.connect(env(o, t, 0.22, 0.32)); osc.start(t); osc.stop(t + 0.33);
+  for (let i = 0; i < Math.min(6, n); i++) {
+    const ti = t + i * 0.028 + Math.random() * 0.012;
+    const src = o.ctx.createBufferSource(); src.buffer = noise(o.ctx, 0.06);
+    const hp = o.ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2600 + Math.random() * 2000;
+    src.connect(hp); hp.connect(env(o, ti, 0.5, 0.05 + Math.random() * 0.04)); src.start(ti); src.stop(ti + 0.1);
+  }
+}

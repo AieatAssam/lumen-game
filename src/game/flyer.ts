@@ -157,6 +157,10 @@ export class Flyers {
       if (f.glow > this.glow) { this.glow = f.glow; this.glowX = f.x; this.glowY = f.y; }
     }
   }
+  /** Live targets for an Arc cast. */
+  arcTargets(out: { x: number; y: number; hit: (dmg: number, dir: number, id: number) => void }[], onHit: (h: CrawlerHit) => void): void {
+    for (const c of this.list) if (this.on(c) && c.s.mode !== 'dead') out.push({ x: c.x, y: c.y, hit: (d, dir, id) => { if (c.strike(d, dir, id) > 0) { this.hit.x = c.x; this.hit.y = c.y; this.hit.killed = c.s.mode === 'dead'; onHit(this.hit); } } });
+  }
   freeze(): void { for (const f of this.list) if (this.on(f)) f.freeze(); }
 
   /** A strike sweeping x from xa to xb at height y; flyers are tall targets, a jump reaches them. */

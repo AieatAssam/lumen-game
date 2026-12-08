@@ -19,6 +19,8 @@ export interface PromptCtx {
   nearShrine: boolean;
   /** Some upgrade can be bought with the motes held. */
   affordable: boolean;
+  /** Arc is unlocked (the Undertow is dead). */
+  arcUnlocked?: boolean;
   /** Flare Dash is unlocked (the ash forest's boss is dead). */
   dashUnlocked: boolean;
 }
@@ -42,6 +44,7 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'attack', when: (c) => c.seen.has('jump'), done: 'attack', text: (d) => `${actionKeys('attack', d)}   strike outward with light` },
   // Flare Dash: taught the moment the boss's death unlocks it.
   { id: 'dash', when: (c) => c.dashUnlocked, done: 'dash', text: (d) => `Flare Dash is yours:   ${actionKeys('dash', d)}   streak through anything, untouchable` },
+  { id: 'arc', when: (c) => !!c.arcUnlocked, done: 'arc', text: (d) => `Arc is yours:   ${actionKeys('arc', d)}   lightning leaps from foe to foe` },
   { id: 'mote', when: (c) => c.nearMote && !c.seen.has('mote'), done: 'mote', text: () => 'Gather the light: walk into the motes' },
   { id: 'shrine', when: (c) => c.nearShrine && c.seen.has('mote') && !c.seen.has('shrine'), done: 'shrine', text: (d) => `${actionKeys('interact', d)}   kindle the shrine` },
   { id: 'upgrade', when: (c) => c.affordable && c.seen.has('shrine') && !c.seen.has('upgrade'), done: 'upgrade', text: () => 'Motes can buy light: spend them at a shrine' },
@@ -61,7 +64,7 @@ export class PromptHUD {
   private openingDone = false;
   private elapsed = 0;
 
-  constructor(private ft: FireText) {}
+  constructor(private ft: FireText, private readonly openingText = OPENING) {}
 
   update(dt: number, c: PromptCtx, lum: number, w: number, h: number, startX: number, visible: boolean): void {
     if (visible) this.elapsed += dt;
@@ -72,7 +75,7 @@ export class PromptHUD {
     if (!this.openingDone && visible && (this.elapsed > 9 || Math.abs(c.x - startX) > 6)) this.openingDone = true;
     if (!visible) { this.lineAlpha = Math.max(0, this.lineAlpha - dt * 4); if (this.line) this.line.alpha = this.lineAlpha; if (this.lineAlpha === 0 && this.line) { this.ft.remove(this.line); this.line = undefined; this.lineText = ''; } }
     if (!this.opening && !this.openingDone && visible) {
-      this.opening = new FireLabel(OPENING, w < 600 ? 15 : Math.min(40, Math.max(18, small * 0.04)), style);
+      this.opening = new FireLabel(this.openingText, w < 600 ? 15 : Math.min(40, Math.max(18, small * 0.04)), style);
       this.ft.add(this.opening, w / 2, h * 0.2);
     }
     if (this.opening) {
