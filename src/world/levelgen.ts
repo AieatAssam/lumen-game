@@ -77,8 +77,8 @@ export interface ChunkData {
 
 export interface Arena { x0: number; x1: number; floor: number }
 /** Which biome a level belongs to. The forest is biome 1; the drowned city follows its boss. */
-export type Biome = 'forest' | 'city';
-export const BIOMES: Biome[] = ['forest', 'city'];
+export type Biome = 'forest' | 'city' | 'caverns';
+export const BIOMES: Biome[] = ['forest', 'city', 'caverns'];
 
 function hash(seed: number, i: number, salt = 0): number {
   let h = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(i + 0x632be5ab, 0xc2b2ae35) ^ Math.imul(salt + 1, 0x27d4eb2f);
@@ -168,11 +168,11 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
     c.section = 'tutorial';
     c.boxes.push(box(x0 - 1, x0, at(0) - 20, at(0) + 40, 'end'));
   }
-  if (biome === 'city' && index < CITY_INTRO) {
-    // The city opens on a quiet street: the start's rest spot and nothing to fight.
+  if (biome !== 'forest' && index < CITY_INTRO) {
+    // The city (and the caverns) open on a quiet stretch: the start's rest spot and nothing to fight.
     if (index === 0) c.section = 'tutorial';
     else c.section = 'rest';
-    if (START_X >= x0 && START_X < x1) { c.rest = START_X; flatten(START_X - x0 - 6, START_X - x0 + 6, 3); landmark('streetLamp', START_X - x0 + 2, -1.4); }
+    if (START_X >= x0 && START_X < x1) { c.rest = START_X; flatten(START_X - x0 - 6, START_X - x0 + 6, 3); landmark(biome === 'city' ? 'streetLamp' : 'brazier', START_X - x0 + 2, -1.4); }
     placeMotes();
     return c;
   }

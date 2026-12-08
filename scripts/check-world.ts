@@ -92,3 +92,22 @@ console.log('check-world: arena flat, open and walkable on 200 seeds');
   }
   console.log('check-world: forest -> city transition, save round trip (biome, checkpoint), distinct city ids');
 }
+// The city's end leads into the caverns with Flare Dash and Arc held (its upgrades kept); the save round-trips it;
+// cavern landmark ids are their own.
+{
+  const p = new Progression();
+  p.enterCity(); p.powers.add('arc'); p.collect(40); p.upgrades.arcChain = 1; p.checkpoint = 300;
+  p.enterCaverns();
+  assert.equal(p.biome, 'caverns'); assert.ok(p.powers.has('dash') && p.powers.has('arc'), 'the caverns hold Flare Dash and Arc');
+  assert.equal(p.checkpoint, undefined, 'the caverns start at their own start');
+  p.checkpoint = 222;
+  const back = Progression.fromJSON(JSON.parse(JSON.stringify(p.toJSON())) as ProgressionJSON);
+  assert.equal(back.biome, 'caverns'); assert.equal(back.checkpoint, 222); assert.equal(back.level('arcChain'), 1); assert.ok(back.powers.has('arc'));
+  for (const seed of [1, 7, 99]) {
+    const ids = new Set<string>(), others = new Set<string>();
+    const cv = new LevelData(seed, 'caverns');
+    for (let i = 0; i < 44; i++) { for (const l of cv.chunk(i).landmarks) ids.add(l.id); for (const b of ['forest', 'city'] as const) for (const l of new LevelData(seed, b).chunk(i).landmarks) others.add(l.id); }
+    assert.ok(ids.size > 0 && [...ids].every((id) => !others.has(id) && id.includes(':caverns:')), `seed ${seed}: cavern landmark ids are their own`);
+  }
+  console.log('check-world: city -> caverns transition, save round trip (arc and its upgrade), distinct cavern ids');
+}

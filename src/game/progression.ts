@@ -36,7 +36,7 @@ export const UPGRADES: UpgradeDef[] = [
 export interface ProgressionJSON {
   v: 1;
   /** Biome being played (absent in saves from before the city: the forest). */
-  biome?: 'forest' | 'city';
+  biome?: 'forest' | 'city' | 'caverns';
   /** Last checkpoint x in that biome (absent: its start). */
   checkpoint?: number;
   motes: number;
@@ -55,7 +55,7 @@ export class Progression {
   upgrades: Record<string, number> = {};
   powers = new Set<string>(); // 'dash' is added when the ash forest's boss dies, 'arc' when the city's does
   /** The biome the player is in: finishing the forest moves it to the city. */
-  biome: 'forest' | 'city' = 'forest';
+  biome: 'forest' | 'city' | 'caverns' = 'forest';
   checkpoint: number | undefined;
   relit = new Set<string>();
   /** Level motes already collected (ids), so they never come back. */
@@ -101,6 +101,8 @@ export class Progression {
 
   /** Enters the next biome: the forest's boss is dead, so its power is held. */
   enterCity(): void { this.biome = 'city'; this.checkpoint = undefined; this.powers.add('dash'); }
+  /** Enters the crystal caverns: the Undertow is dead, so Flare Dash and Arc are held. */
+  enterCaverns(): void { this.biome = 'caverns'; this.checkpoint = undefined; this.powers.add('dash'); this.powers.add('arc'); }
 }
 
 /** localStorage key of the saved run (Progression JSON). */

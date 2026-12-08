@@ -31,7 +31,8 @@ export class Music {
   private lum = 0;
   private settings: Settings = loadSettings();
   /** The drowned city: a rain-and-water bed, a sodium hum, drips, and the score moved to its own key and modes. */
-  constructor(private readonly city = false) {}
+  constructor(private readonly biome: 'forest' | 'city' | 'caverns' = 'forest') {}
+  private get city(): boolean { return this.biome === 'city'; }
 
   /** The effects bus for one-shot sounds (sfx.ts), or null before the first user gesture. */
   effectsBus(): { ctx: AudioContext; out: AudioNode } | null { return this.ctx ? { ctx: this.ctx, out: this.fx } : null; }

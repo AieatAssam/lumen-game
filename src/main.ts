@@ -61,8 +61,9 @@ function loadSave(): Progression | null {
 const saved = q.get('biome') ? null : loadSave();
 const progression = saved ?? new Progression(); // motes, upgrades and powers: see the motes section below
 if (q.get('biome') === 'city') progression.enterCity();
+if (q.get('biome') === 'caverns') { progression.enterCity(); progression.enterCaverns(); }
 const biome: Biome = progression.biome;
-const music = new Music(biome === 'city');
+const music = new Music(biome);
 const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(progression.toJSON())); } catch { /* storage blocked: play on unsaved */ } };
 
 declare global { interface Window { __lumen: { ready: boolean; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
@@ -174,7 +175,7 @@ boss.onDeath = (x, y) => {
   const v = tmpV.set(x, y, 0).project(camera); post.impacts.hit(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, 2.5);
   motes.spawnDrop(x, y, 12);
   if (biome === 'forest') { progression.powers.add('dash'); game.dashUnlocked = true; }
-  else { progression.powers.add('arc'); applyArc(); }
+  else if (biome === 'city') { progression.powers.add('arc'); applyArc(); }
   bossDeadT = 0;
   save();
 };
@@ -184,7 +185,7 @@ scene.add(world.player.flash, world.player.arc);
 const fxLight = new THREE.PointLight(0xffb070, 0, 7, 2);
 scene.add(fxLight);
 // Arc: bolts and their two lights exist only in the city (the forest's light count is unchanged).
-const arcBolts = biome === 'city' ? new ArcBolts(scene) : null;
+const arcBolts = biome !== 'forest' ? new ArcBolts(scene) : null;
 function applyArc(): void { game.arcLevel = arcLevel(progression.powers, (id) => progression.level(id)); }
 if (q.get('arc')) { progression.powers.add('arc'); for (let k = 1; k < Number(q.get('arc')); k++) progression.upgrades[k === 1 ? 'arcChain' : 'arcFork'] = 1; }
 applyArc();
@@ -250,7 +251,7 @@ const menu = new Menu(ft, ui, music, {
   resume: () => { menu.close(); gate = true; },
   quit: () => location.reload(),
 }, () => live.device);
-const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : undefined);
+const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : biome === 'caverns' ? 'Deep under the city the crystals sleep. Wake them.' : undefined);
 const moteCounter = new MoteCounter(ft);
 // ?motes=N: start with N motes banked (debug and demos: a pickup's effect on Luminance is steepest mid-curve).
 if (q.get('motes')) progression.collect(Math.max(0, Number(q.get('motes')) || 0));
@@ -274,7 +275,7 @@ let interactKey = false, padY = false;
 addEventListener('keydown', (e) => { if (e.code === 'KeyE' && !e.repeat) interactKey = true; });
 world.player.radiusK = applyUpgrades(progression);
 // The city follows the forest: its lessons are already learned, only Arc is still to come.
-const seen = new Set<string>(biome === 'city' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight'] : []);
+const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' ? ['arc'] : [])] : []);
 if (screenParam) menu.show(screenParam as 'main');
 else if (started) menu.close();
 else menu.show('main');
@@ -478,12 +479,13 @@ function frame(): void {
   if (bossDeadT >= 0 && running) {
     if (bossDeadT === 0) shrinePlace(boss.s.x);
     bossDeadT += dt;
-    if (!endLabel && bossDeadT > 2.5) endLabel = new FireLabel(biome === 'forest' ? 'The ash forest burns again' : 'The city remembers its lights', Math.min(52, Math.max(24, window.innerHeight * 0.05)), styleForLuminance(Math.max(0.6, luminance)));
+    if (!endLabel && bossDeadT > 2.5) endLabel = new FireLabel(biome === 'forest' ? 'The ash forest burns again' : biome === 'city' ? 'The city remembers its lights' : 'The caverns ring with light', Math.min(52, Math.max(24, window.innerHeight * 0.05)), styleForLuminance(Math.max(0.6, luminance)));
   }
   // Forest finished: past the risen shrine, walking on to the end of the arena leads into the drowned city. The run is
   // saved in the city and the page reloads behind the veil (the city is a different world to build).
-  if (biome === 'forest' && bossDeadT > 4 && running && game.x > arena.x1 - 4 && !leaving) {
-    leaving = true; progression.enterCity(); save();
+  // The city's end leads down into the crystal caverns the same way.
+  if (biome !== 'caverns' && bossDeadT > 4 && running && game.x > arena.x1 - 4 && !leaving) {
+    leaving = true; if (biome === 'forest') progression.enterCity(); else progression.enterCaverns(); save();
     veil.style.transition = 'opacity 1.2s ease-in'; veil.style.opacity = '1';
     setTimeout(() => { location.href = `${location.pathname}?seed=${seed}&menu=0`; }, 1300);
   }

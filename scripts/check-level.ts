@@ -26,7 +26,7 @@ const STEP_UP = 0.28;            // largest rise the body walks up between sampl
 interface Surface { x0: number; x1: number; y: (x: number) => number; box: number }
 interface Policy { v0: number; move: number; hold: number }
 
-function verify(lv: LevelData, dash = lv.biome === 'city'): { ok: true; nodes: number; flights: number } | { ok: false; why: string } {
+function verify(lv: LevelData, dash = lv.biome !== 'forest'): { ok: true; nodes: number; flights: number } | { ok: false; why: string } {
   const seed = lv.seed;
   const N = LEVEL_CHUNKS * SAMPLES + 1;
   const H = new Float64Array(N), KILL = new Float64Array(N);
