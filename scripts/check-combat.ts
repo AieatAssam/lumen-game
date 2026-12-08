@@ -1,6 +1,7 @@
 // Assert-based check for combat rules. Run via `npm run check`.
 import assert from 'node:assert/strict';
 import { generateChunk } from '../src/world/levelgen.ts';
+import { CHAR_FOOT, newMoveState, stepController, TUNING } from '../src/game/controller.ts';
 import { COMBAT, CRAWLER, SHARD, STRIDER, SWARM, shockHits, hitCrawler, lungeLive, newCrawler, thinkCrawler, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash } from '../src/game/combat.ts';
 
 // Damage and invulnerability window.
@@ -205,4 +206,55 @@ console.log('combat: ok');
   assert.equal(turned, W.WELL.shield, 'each shard of the shield turns one hit');
   assert.ok(!W.shieldTurns({ shield: 2, shieldT: 0 }), 'an expired shield turns nothing');
   console.log(`check-combat: Gravity Well pulls within ${W.wellRadius(1)} m (${W.wellRadius(2)} m upgraded); Arc through a well reaches ${held.length} of 3 (alone ${alone.length}); shield turns ${turned} hits`);
+}
+
+// Time Dilation: per-entity time. The figure runs on its own DT whatever the scale (same inputs, same trajectory, tick
+// for tick); the world (here a crawler and the Well) steps DT × scale; the whole is deterministic; the upgrades
+// lengthen it and make the afterimages strike; the Well's hold is on world time, so what it gathers is unchanged.
+{
+  const D = await import('../src/game/combat.ts');
+  const DT = 1 / 60;
+  assert.ok(D.dilationTime(2) > D.dilationTime(1) && D.dilationTime(3) === D.dilationTime(2), 'the first upgrade lengthens it');
+  assert.ok(!D.echoesStrike(1) && !D.echoesStrike(2) && D.echoesStrike(3), 'afterimages strike only with the second upgrade');
+  assert.equal(D.dilationScale(-0.1, 3), 1); assert.equal(D.dilationScale(3, 3), 1);
+  assert.ok(Math.abs(D.dilationScale(1.5, 3) - D.DILATION.scale) < 1e-9, 'holds at the set scale');
+  const run = (level: number, pressAt: number) => {
+    const m = newMoveState(), d = D.newDilation(), cr = newCrawler(-1, 'crawler');
+    d.level = level;
+    let x = 0, y = CHAR_FOOT, cx = 6, wt = 0, id = 0;
+    const log: number[][] = [];
+    for (let k = 0; k < 600; k++) {
+      const inp = { move: k % 200 < 120 ? 1 : -1, jumpPressed: k % 90 === 10, jumpHeld: k % 90 >= 10 && k % 90 < 30 };
+      stepController(m, inp, { grounded: y <= CHAR_FOOT + 1e-9 && m.vy <= 0, wall: 0 }, DT, TUNING);
+      x += m.vx * DT; y = Math.max(CHAR_FOOT, y + m.vy * DT);
+      D.tickDilation(d, DT, k === pressAt, true, x, y, () => ++id);
+      const wdt = DT * d.scale, t0 = cr.t, mode0 = cr.mode;
+      cx += thinkCrawler(cr, wdt, x - cx, cx - 6, true) * wdt; wt += wdt;
+      if (cr.mode === mode0) assert.ok(Math.abs(cr.t - t0 - wdt) < 1e-12, 'the crawler ages by world time');
+      log.push([x, y, m.vx, m.vy, cx, wt, d.scale, d.echoes.length]);
+    }
+    return log;
+  };
+  const off = run(3, -1), on = run(3, 60), on2 = run(3, 60);
+  for (let k = 0; k < off.length; k++) for (let i = 0; i < 4; i++) assert.equal(on[k][i], off[k][i], `the figure is unscaled (tick ${k})`);
+  assert.deepEqual(on, on2, 'deterministic');
+  const minScale = Math.min(...on.map((r) => r[6]));
+  assert.ok(Math.abs(minScale - D.DILATION.scale) < 1e-9);
+  const lost = off[599][5] - on[599][5], expect = D.dilationTime(3) * (1 - D.DILATION.scale) - D.DILATION.ramp * (1 - D.DILATION.scale);
+  assert.ok(Math.abs(lost - expect) < 0.02, `the world loses ${lost.toFixed(3)} s (expected ${expect.toFixed(3)})`);
+  assert.ok(Math.max(...on.map((r) => r[7])) <= Math.ceil(D.DILATION.echoLife / D.DILATION.echoEvery) + 1, 'afterimages age out');
+  const d = D.newDilation(); d.level = 1; let id = 0;
+  assert.equal(D.tickDilation(d, DT, true, true, 0, 0, () => ++id), 'start');
+  assert.equal(D.tickDilation(d, DT, true, true, 0, 0, () => ++id), null, 'one at a time');
+  let ended = 0; for (let k = 0; k < 60 * 12; k++) if (D.tickDilation(d, DT, false, true, 0, 0, () => ++id) === 'end') ended++;
+  assert.equal(ended, 1); assert.equal(d.cd, 0, 'cooldown runs out');
+  // The Well under dilation: pull and hold both on world time, so the gather is the same path, only slower.
+  const gather = (scale: number) => {
+    let ex = 3.0, ey = 0.4, t = 0; const v = { vx: 0, vy: 0 };
+    while (t < D.WELL.hold) { const wdt = DT * scale; if (D.wellPull(ex, ey, 0, 0, 3.4, v)) { ex += v.vx * wdt; ey += v.vy * wdt; } t += wdt; }
+    return [ex, ey];
+  };
+  const [a, b] = [gather(1), gather(D.DILATION.scale)];
+  assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.15, `the Well gathers the same under dilation (${a.map((v) => v.toFixed(2))} vs ${b.map((v) => v.toFixed(2))})`);
+  console.log(`check-combat: Time Dilation ${D.dilationTime(1)} s (${D.dilationTime(2)} s upgraded) at ${D.DILATION.scale}×: figure unscaled tick for tick, crawler on world time, deterministic, world lost ${lost.toFixed(2)} s; afterimages strike at level 3; the Well gathers alike`);
 }

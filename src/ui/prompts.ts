@@ -23,6 +23,7 @@ export interface PromptCtx {
   arcUnlocked?: boolean;
   /** Gravity Well is unlocked (the Geode is dead). */
   wellUnlocked?: boolean;
+  dilationUnlocked?: boolean;
   /** Flare Dash is unlocked (the ash forest's boss is dead). */
   dashUnlocked: boolean;
   /** A storm-peak gust zone is near and its gust is coming or blowing. */
@@ -49,6 +50,7 @@ export const PROMPTS: PromptTrigger[] = [
   // Flare Dash: taught the moment the boss's death unlocks it.
   { id: 'dash', when: (c) => c.dashUnlocked, done: 'dash', text: (d) => `Flare Dash is yours:   ${actionKeys('dash', d)}   streak through anything, untouchable` },
   { id: 'arc', when: (c) => !!c.arcUnlocked, done: 'arc', text: (d) => `Arc is yours:   ${actionKeys('arc', d)}   lightning leaps from foe to foe` },
+  { id: 'dilation', when: (c) => !!c.dilationUnlocked, done: 'dilation', text: (d) => `Time Dilation is yours:   ${actionKeys('time', d)}   the storm slows; you do not` },
   { id: 'well', when: (c) => !!c.wellUnlocked, done: 'well', text: (d) => `Gravity Well is yours:   ${actionKeys('well', d)}   pull them in, then Arc them all` },
   { id: 'gust', when: (c) => !!c.gustNear, done: 'gust', text: (d) => `The gale gusts off the peaks: jump in the lull, or ${actionKeys('dash', d)} straight through` },
   { id: 'mote', when: (c) => c.nearMote && !c.seen.has('mote'), done: 'mote', text: () => 'Gather the light: walk into the motes' },

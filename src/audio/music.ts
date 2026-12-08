@@ -45,6 +45,16 @@ export class Music {
     if (this.ctx) { void this.ctx.resume(); return; }
     const ctx = new AudioContext();
     this.ctx = ctx;
+    // Time Dilation pitches the world down: every oscillator and buffer source made on this context (bed, notes and
+    // one-shots alike) is tracked while it plays, so setTimeScale reaches them all.
+    const mkO = ctx.createOscillator.bind(ctx), mkB = ctx.createBufferSource.bind(ctx);
+    const track = <T extends OscillatorNode | AudioBufferSourceNode>(n: T): T => {
+      this.live.add(n); n.addEventListener('ended', () => this.live.delete(n));
+      if (this.cents) n.detune.value = this.cents;
+      return n;
+    };
+    ctx.createOscillator = () => track(mkO());
+    ctx.createBufferSource = () => track(mkB());
     this.master = ctx.createGain();
     this.master.gain.value = 0.8;
     this.analyser = ctx.createAnalyser();
@@ -213,6 +223,16 @@ export class Music {
     o.start(t); o.stop(t + 12);
     // Next note: 3 to 7 seconds, longer as Luminance rises the world is no less quiet, just less empty.
     this.noteTimer = window.setTimeout(() => this.scheduleNote(), (3 + Math.random() * 4) * 1000);
+  }
+
+  private readonly live = new Set<OscillatorNode | AudioBufferSourceNode>();
+  private cents = 0;
+  /** World time scale (Time Dilation): 0.3 pitches everything down by the same ratio. Detune on every live source. */
+  setTimeScale(k: number): void {
+    const c = 1200 * Math.log2(Math.max(0.05, k));
+    if (Math.abs(c - this.cents) < 1 || !this.ctx) { this.cents = c; return; }
+    this.cents = c;
+    for (const n of this.live) n.detune.setTargetAtTime(c, this.ctx.currentTime, 0.04);
   }
 
   /** Luminance 0..1 adds voices and brightens the tones. */

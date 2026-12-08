@@ -11,7 +11,8 @@ export interface ArcTarget { x: number; y: number; hit: (dmg: number, dir: numbe
 import type { BossActor } from './bossActor';
 import type { UndertowActor } from './undertowActor';
 import type { GeodeActor } from './geodeActor';
-import { ARC, arcChain, arcThroughWell, shieldTurns, WELL, wellPull, wellRadius } from './combat';
+import type { TempestActor } from './tempestActor';
+import { ARC, arcChain, arcThroughWell, DILATION, echoesStrike, newDilation, tickDilation, shieldTurns, WELL, wellPull, wellRadius } from './combat';
 
 /** An impact for the frame loop to dress (sparks, ripple, sound). kind: 'hit' on an enemy, 'kill', 'hurt' on the player. */
 export interface Impact { x: number; y: number; strength: number; kind: 'hit' | 'kill' | 'hurt' }
@@ -47,7 +48,7 @@ export class Game {
   enemies?: Crawlers;
   flyers?: Flyers;
   /** The level's boss, in its arena. */
-  boss?: BossActor | UndertowActor | GeodeActor;
+  boss?: BossActor | UndertowActor | GeodeActor | TempestActor;
   /** Arc level (0: locked); see arcChain. */
   arcLevel = 0;
   arcCd = 0;
@@ -55,6 +56,17 @@ export class Game {
   wellLevel = 0; wellCd = 0;
   well: { x: number; y: number; t: number; r: number } | null = null;
   shield = 0; shieldT = 0;
+  /** Time Dilation (combat.ts tickDilation): level, cooldown, live time, afterimages. Per-entity time: the figure
+   * always runs at 1; everything else (enemies, bosses, their projectiles, the Well's hold, gusts, weather,
+   * particles) at worldScale. worldTime is the world's own clock. */
+  readonly dilation = newDilation();
+  worldTime = 0;
+  get worldScale(): number { return this.dilation.scale; }
+  get dilateLevel(): number { return this.dilation.level; }
+  set dilateLevel(v: number) { this.dilation.level = v; }
+  get echoes(): { x: number; y: number; t: number; id: number }[] { return this.dilation.echoes; }
+  /** Time Dilation events for the frame loop to dress. */
+  onDilate?: (kind: 'start' | 'end') => void;
   /** Gravity Well events for the frame loop to dress: opened, detonated (x, y). */
   onWell?: (kind: 'cast' | 'boom', x: number, y: number) => void;
   /** Bolts of the last Arc cast (x0, y0, x1, y1), taken by the renderer. */
@@ -122,15 +134,15 @@ export class Game {
     while (this.acc >= DT) {
       this.acc -= DT;
       const raw = sample(this.simTime); // per tick, so scripted demos are independent of frame timing
-      this.step({ move: raw.move, jumpPressed: raw.jump && !this.prevJump, jumpHeld: raw.jump, attack: raw.attack && !this.prevAttack, dash: raw.dash && !this.prevDash, arc: !!raw.arc && !this.prevArc, well: !!raw.well && !this.prevWell });
-      this.prevJump = raw.jump; this.prevAttack = raw.attack; this.prevDash = raw.dash; this.prevArc = !!raw.arc; this.prevWell = !!raw.well;
+      this.step({ move: raw.move, jumpPressed: raw.jump && !this.prevJump, jumpHeld: raw.jump, attack: raw.attack && !this.prevAttack, dash: raw.dash && !this.prevDash, arc: !!raw.arc && !this.prevArc, well: !!raw.well && !this.prevWell, time: !!raw.time && !this.prevTime });
+      this.prevJump = raw.jump; this.prevAttack = raw.attack; this.prevDash = raw.dash; this.prevArc = !!raw.arc; this.prevWell = !!raw.well; this.prevTime = !!raw.time;
     }
     return this.acc / DT;
   }
 
   /** One fixed tick. Public so checks and demos can drive the simulation deterministically. */
-  private prevArc = false; private prevWell = false;
-  step(input: Input & { dash?: boolean; arc?: boolean; well?: boolean }): void {
+  private prevArc = false; private prevWell = false; private prevTime = false;
+  step(input: Input & { dash?: boolean; arc?: boolean; well?: boolean; time?: boolean }): void {
     this.prevX = this.x; this.prevY = this.y; this.prevCamX = this.camX; this.prevCamY = this.camY;
     this.trauma = Math.max(0, this.trauma - 1.5 * DT);
     if (this.hitStop > 0) { // hit-stop: everything holds this pose; the clock still runs so demos stay in sync
@@ -174,7 +186,7 @@ export class Game {
     }
     // Storm-peak gusts: in a zone, while it blows, the air carries an airborne body back (feet grip on the ground).
     const gz = this.ground.level.gustZone(this.x);
-    if (gz === gz) { const g = gustAt(this.simTime, gz); this.gust.k = g.k; this.gust.warn = g.warn; } else { this.gust.k = 0; this.gust.warn = false; }
+    if (gz === gz) { const g = gustAt(this.worldTime, gz); this.gust.k = g.k; this.gust.warn = g.warn; } else { this.gust.k = 0; this.gust.warn = false; }
     this.gust.zone = gz;
     const drift = this.move.grounded || dashing ? 0 : -GUST.drift * this.gust.k;
     const r = moveBody(this.phys, this.x, this.y, this.move, kx + drift, DT);
@@ -194,10 +206,13 @@ export class Game {
       this.wellCd = WELL.cooldown;
       this.onWell?.('cast', this.well.x, this.well.y);
     }
-    if (this.well) this.stepWell();
-    this.enemies?.step(DT, this.x, this.y, this.combat.hp > 0, this.hurtFn, this.move.grounded);
-    this.flyers?.step(DT, this.x, this.y, this.combat.hp > 0, this.hurtFn);
-    this.boss?.step(DT, this.x, this.y - CHAR_FOOT, this.combat.hp > 0, this.hurtFn);
+    this.stepDilation(input.time === true);
+    const wdt = DT * this.worldScale;
+    if (this.well) this.stepWell(wdt);
+    this.enemies?.step(wdt, this.x, this.y, this.combat.hp > 0, this.hurtFn, this.move.grounded);
+    this.flyers?.step(wdt, this.x, this.y, this.combat.hp > 0, this.hurtFn);
+    this.boss?.step(wdt, this.x, this.y - CHAR_FOOT, this.combat.hp > 0, this.hurtFn);
+    this.worldTime += wdt;
     this.player.tick(DT, {
       x: this.x, y: this.y, vx: this.move.vx, vy: this.move.vy, grounded: this.move.grounded,
       wall: this.move.wall, wallSliding: this.move.wallSliding, jumped: ev.jump || ev.wallJump, landed: ev.land,
@@ -209,6 +224,18 @@ export class Game {
   }
   /** After every full simulation tick (pickups, relighting). */
   onTick?: () => void;
+
+  /** Time Dilation: afterimages (third level) strike what they touch, each once (one strike id per afterimage). */
+  private stepDilation(press: boolean): void {
+    const ev = tickDilation(this.dilation, DT, press, this.combat.hp > 0, this.x, this.y, () => ++this.strikeId);
+    if (ev) this.onDilate?.(ev);
+    if (!echoesStrike(this.dilation.level)) return;
+    const r = DILATION.echoReach, f = this.facing;
+    for (const e of this.dilation.echoes) {
+      this.enemies?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage, f, e.id, this.onEnemyHit, true);
+      this.flyers?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage, f, e.id, this.onEnemyHit);
+    }
+  }
 
   /** Arc: chain lightning from the figure through the nearest live targets (crawlers, flyers, an open boss core). */
   private castArc(): void {
@@ -228,9 +255,9 @@ export class Game {
 
   /** The live well drags enemies in and holds them; at the end of its hold it detonates on everything inside. */
   private readonly pullV = { vx: 0, vy: 0 };
-  private stepWell(): void {
+  private stepWell(wdt: number): void {
     const w = this.well!;
-    w.t += DT;
+    w.t += wdt; // the hold runs on world time: held foes (slowed) still reach their orbit before it detonates
     // Inside the radius: drawn onto a slow orbit round the core (held apart, so Arc visibly leaps between them).
     const grab = (x: number, y: number, hold: (vx: number, vy: number) => void) => {
       if (!wellPull(x, y, w.x, w.y, w.r, this.pullV)) return;
@@ -238,7 +265,7 @@ export class Game {
       const vx = (tx - x) * 5, vy = (ty - y) * 5, k = Math.min(1, WELL.pull / (Math.hypot(vx, vy) + 1e-6));
       hold(vx * k, vy * k);
     };
-    if (w.t < WELL.hold) { this.enemies?.held(grab); this.flyers?.held(grab); return; }
+    if (w.t < WELL.hold) { this.enemies?.held(grab); this.flyers?.held(grab); if (this.boss && 'well' in this.boss) this.boss.well(w.x); return; }
     const id = ++this.strikeId;
     this.enemies?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage, this.facing, id, this.onEnemyHit, true);
     this.flyers?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage, this.facing, id, this.onEnemyHit);
@@ -286,7 +313,10 @@ export class Game {
     const tx = this.x + THREE.MathUtils.clamp(this.move.vx * 0.35, -4, 4);
     // Frame the higher of the terrain ahead and the feet, but only update the feet while on a surface.
     if (this.move.grounded || this.move.wallSliding) this.camFeetY = this.y - CHAR_FOOT;
-    const ty = Math.max(this.ground.height(tx), this.camFeetY) + 1.7;
+    let ty = Math.max(this.ground.height(tx), this.camFeetY) + 1.7;
+    // A boss in the air (the Tempest soaring) lifts the frame so its body stays in shot over the figure.
+    const top = this.boss && 'frameTop' in this.boss ? this.boss.frameTop : NaN;
+    if (top === top) ty = Math.max(ty, Math.min(ty + 3.4, this.camFeetY + (top - this.camFeetY) * 0.5));
     this.camVX += (k * (tx - this.camX) - c * this.camVX) * DT;
     this.camVY += (k * (ty - this.camY) - c * this.camVY) * DT;
     this.camX += this.camVX * DT;

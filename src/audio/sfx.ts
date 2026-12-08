@@ -114,3 +114,17 @@ export function sfxWellBoom(o: Bus, t = o.ctx.currentTime): void {
     c.connect(env(o, ti, 0.05, 0.9 + Math.random() * 0.8)); c.start(ti); c.stop(ti + 1.8);
   }
 }
+
+/** Time Dilation: onset, a tape-stop fall (a tone and a noise sweep sliding down, a deep heartbeat thud); release, the
+ * same rising back. */
+export function sfxDilate(o: Bus, start: boolean, t = o.ctx.currentTime): void {
+  const [f0, f1, d] = start ? [520, 70, 0.55] : [90, 420, 0.35];
+  const osc = o.ctx.createOscillator(); osc.type = 'triangle';
+  osc.frequency.setValueAtTime(f0, t); osc.frequency.exponentialRampToValueAtTime(f1, t + d);
+  osc.connect(env(o, t, 0.25, d + 0.1)); osc.start(t); osc.stop(t + d + 0.15);
+  const src = o.ctx.createBufferSource(); src.buffer = noise(o.ctx, d);
+  const bp = o.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 3;
+  bp.frequency.setValueAtTime(f0 * 8, t); bp.frequency.exponentialRampToValueAtTime(f1 * 8, t + d);
+  src.connect(bp); bp.connect(env(o, t, 0.2, d)); src.start(t); src.stop(t + d);
+  if (start) { const k = o.ctx.createOscillator(); k.type = 'sine'; k.frequency.setValueAtTime(60, t + 0.05); k.frequency.exponentialRampToValueAtTime(32, t + 0.4); k.connect(env(o, t + 0.05, 0.5, 0.4)); k.start(t + 0.05); k.stop(t + 0.5); }
+}

@@ -200,6 +200,36 @@ class ImpactCAEffect extends Effect {
   }
 }
 
+// Time Dilation: the world drained toward a cold cyan-grey while bright light keeps its colour (the figure, its
+// glow, sparks), the frame's edges darkened, and at onset a thin ring of light sweeping out from the figure. After
+// tone mapping and the grade, so it reads in display colour; a uniform early-out at rest.
+class DilationEffect extends Effect {
+  constructor() {
+    super('DilationEffect', /* glsl */ `
+      uniform vec4 uDil; // x strength 0..1, y ring progress 0..1, zw centre (uv)
+      uniform float uAspect;
+      void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+        if (uDil.x < 1e-4) { outputColor = inputColor; return; }
+        vec3 c = inputColor.rgb;
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        vec2 d = (uv - uDil.zw) * vec2(uAspect, 1.0);
+        float r = length(d);
+        float keep = max(smoothstep(0.5, 0.9, max(c.r, max(c.g, c.b))), exp(-r * r * 60.0)); // bright light and the figure keep their colour
+        vec3 cold = vec3(l) * vec3(0.8, 0.93, 1.08);
+        c = mix(c, cold, uDil.x * 0.88 * (1.0 - keep));
+        float e = length((uv - 0.5) * vec2(uAspect, 1.0));
+        c *= 1.0 - uDil.x * 0.4 * smoothstep(0.45, 1.0, e);
+        float k = uDil.y, front = 0.05 + 1.6 * (1.0 - pow(1.0 - k, 3.0));
+        float x = (r - front) / (0.006 + 0.03 * k);
+        c += vec3(0.55, 0.8, 1.15) * exp(-x * x) * (1.0 - k) * 0.5;
+        outputColor = vec4(c, inputColor.a);
+      }`, {
+      blendFunction: BlendFunction.SET,
+      uniforms: new Map<string, THREE.Uniform>([['uDil', new THREE.Uniform(new THREE.Vector4())], ['uAspect', new THREE.Uniform(16 / 9)]]),
+    });
+  }
+}
+
 /** Impact post effects: ripples (refraction) and chromatic aberration, driven per frame. */
 export class Impacts {
   private next = 0;
@@ -231,6 +261,8 @@ export interface PostChain {
   impacts: Impacts;
   /** Live grade saturation: rebuilds the grade LUT (cheap, call only while easing). */
   setSaturation: (s: number) => void;
+  /** Time Dilation treatment: strength 0..1, onset ring progress 0..1, figure at screen uv (y up). */
+  dilation: (k: number, ring: number, u: number, v: number, aspect: number) => void;
   /** Passes by name, for debug toggling (?off=ssao,dof,...). */
   passes: Record<'normal' | 'ssao' | 'vol' | 'dof' | 'particles' | 'bloom' | 'grade' | 'impact', { enabled: boolean }>;
 }
@@ -283,13 +315,16 @@ export function createPost(
   const grain = new GrainEffect(0.06);
   const ca = new ImpactCAEffect();
   const lut = new LUT3DEffect(gradeLUT(saturation), { tetrahedralInterpolation: true });
+  const dil = new DilationEffect();
+  const dilation = (k: number, ring: number, u: number, v: number, aspect: number) => { (dil.uniforms.get('uDil')!.value as THREE.Vector4).set(k, ring, u, v); dil.uniforms.get('uAspect')!.value = aspect; };
   const gradePass = new EffectPass(camera, ca,
     new ToneMappingEffect({ mode: ToneMappingMode.AGX }),
     lut,
     new VignetteEffect({ offset: 0.25, darkness: 0.62 }),
+    dil,
     grain,
   );
   composer.addPass(gradePass);
   const setSaturation = (s: number) => lut.setLUT(gradeLUT(s));
-  return { composer, bloom, grain, impacts: new Impacts(ripple, ripplePass, ca), setSaturation, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, impact: ripplePass, bloom: bloomPass, grade: gradePass } };
+  return { composer, bloom, grain, impacts: new Impacts(ripple, ripplePass, ca), setSaturation, dilation, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, impact: ripplePass, bloom: bloomPass, grade: gradePass } };
 }

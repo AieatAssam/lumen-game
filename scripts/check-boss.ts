@@ -177,3 +177,68 @@ for (const [name, patch] of mutants) {
     console.log(`check-boss: Geode mutant "${name}": caught (${say(r)})`);
   }
 }
+
+// The Tempest (the peaks): beatable flawlessly with Flare Dash, Arc and the Gravity Well; without the dash it must
+// take a hit, without the Well its last phase never comes out of the sky. Mutants: a dive too long to dash through,
+// no opening, lightning rolling taller than the jump.
+{
+  const Tm = await import('../src/game/tempest.ts');
+  const { dashMotion, ARC, arcChain, WELL } = await import('../src/game/combat.ts');
+  const fightT = (seed: number, canDash: boolean, canWell: boolean, limit = 300) => {
+    const arena = new LevelData(seed, 'peaks').arena;
+    const b = Tm.newTempest(arena.x0 + 24, seed);
+    const m = newMoveState(), c = newCombatState();
+    let x = arena.x0 + 1, h = 0, facing = 1, knock = 0, strike = 0, struck = true, prevJump = false, prevAttack = false, prevDash = false, prevArc = false, prevWell = false, swing = 0, dashDir = 1, arcCd = 0, wellCd = 0, wellX = NaN, wellT = 0;
+    for (let tick = 0; tick < limit / DT; tick++) {
+      const inp = Tm.tempestAgent(b, x, facing, arena, tick, arcCd === 0, canWell && wellCd === 0, WELL.cast);
+      stepController(m, { move: inp.move, jumpPressed: inp.jump && !prevJump, jumpHeld: inp.jump }, { grounded: h <= 1e-6 && m.vy <= 0, wall: x >= arena.x1 - 1.2 ? 1 : 0 }, DT, TUNING);
+      prevJump = inp.jump;
+      if (inp.dash && !prevDash && tryDash(c, canDash)) dashDir = inp.move ? Math.sign(inp.move) : facing;
+      prevDash = inp.dash;
+      if (c.dashT > 0) dashMotion(m, dashDir, COMBAT.dashTime - c.dashT, DT, TUNING.maxSpeed);
+      if (Math.abs(m.vx) > 0.3) facing = Math.sign(m.vx);
+      tickCombat(c, DT);
+      const press = inp.attack && !prevAttack; prevAttack = inp.attack;
+      if (press && tryAttack(c)) { swing = ++strike; struck = false; }
+      if (!struck && COMBAT.attackTime - c.attackT >= COMBAT.attackStrike) { struck = true; Tm.hitTempest(b, x + facing * 0.2, x + facing * COMBAT.attackRange, h + CHAR_FOOT + 0.2, COMBAT.attackDamage, swing); }
+      arcCd = Math.max(0, arcCd - DT);
+      if (inp.arc && !prevArc && arcCd === 0) { // as Game.castArc: the open heart is the one target
+        arcCd = ARC.cooldown;
+        const hy = Tm.tempestHeartY(b), T = Tm.tempestOpen(b) ? [{ x: b.x, y: hy }] : [];
+        if (arcChain(x, h + CHAR_FOOT + 0.35, T, 1).length) Tm.hitTempest(b, b.x - 0.1, b.x + 0.1, hy, ARC.damage, ++strike);
+      }
+      prevArc = inp.arc;
+      wellCd = Math.max(0, wellCd - DT);
+      if (canWell && inp.well && !prevWell && wellCd === 0 && wellX !== wellX) { wellX = x + facing * WELL.cast; wellT = 0; wellCd = WELL.cooldown; }
+      prevWell = inp.well;
+      if (wellX === wellX) { Tm.wellTempest(b, wellX); if ((wellT += DT) >= WELL.hold) wellX = NaN; } // as Game.stepWell
+      knock *= Math.exp(-9 * DT);
+      x = Math.min(arena.x1 - 1.2, Math.max(arena.x0 - 20, x + (m.vx + knock) * DT));
+      h = Math.max(0, h + m.vy * DT);
+      Tm.stepTempest(b, DT, x, true, arena);
+      Tm.tempestHits(b, x, h, (fromX) => { if (takeDamage(c, 1) > 0) { if (process.env.DEBUG) console.log('hit by', b.mode, b.t.toFixed(2), 'x', x.toFixed(2), 'bx', b.x.toFixed(2), 'h', h.toFixed(2), b.marks, b.balls); knock = (x >= fromX ? 1 : -1) * COMBAT.hurtKnock; m.vy = 4; } });
+      if (c.hp <= 0) return { won: false, died: true, time: tick * DT, hp: 0, bossHp: b.hp };
+      if (b.mode === 'dead') return { won: true, died: false, time: tick * DT, hp: c.hp, bossHp: 0 };
+    }
+    return { won: false, died: false, time: limit, hp: c.hp, bossHp: b.hp };
+  };
+  const say = (r: ReturnType<typeof fightT>) => (r.won ? `won in ${r.time.toFixed(1)} s with ${r.hp}/${COMBAT.maxHealth} hp` : `lost (${r.died ? 'died' : 'timed out'}, boss hp ${r.bossHp})`);
+  for (const seed of [1, 7, 42, 1234]) {
+    const r = fightT(seed, true, true);
+    console.log(`check-boss: Tempest seed ${seed}: ${say(r)}`);
+    assert.ok(r.won && r.hp === COMBAT.maxHealth, `seed ${seed}: the Tempest must be beatable with Flare Dash, Arc and the Well, every attack dodged`);
+  }
+  const nd = fightT(1, false, true, 200);
+  assert.ok(!(nd.won && nd.hp === COMBAT.maxHealth), 'the Tempest must need Flare Dash');
+  const nw = fightT(1, true, false, 200);
+  assert.ok(!nw.won, 'the Tempest must need the Gravity Well');
+  console.log(`check-boss: Tempest without Flare Dash: ${say(nd)}; without the Well: ${say(nw)}`);
+  const savedT = structuredClone(Tm.TEMPEST);
+  for (const [name, patch] of [['dive too long to dash through', { diveHalf: 6.0, diveOver: 14 }], ['no opening', { grounded: [0, 0, 0], gale: [0, 0, 0], downed: 0 }], ['lightning taller than the jump', { ballH: 3.0 }]] as [string, Partial<typeof Tm.TEMPEST>][]) {
+    Object.assign(Tm.TEMPEST, patch);
+    const r = fightT(1, true, true, 200);
+    Object.assign(Tm.TEMPEST, structuredClone(savedT));
+    assert.ok(!(r.won && r.hp === COMBAT.maxHealth), `Tempest mutant "${name}" must not be beatable flawlessly`);
+    console.log(`check-boss: Tempest mutant "${name}": caught (${say(r)})`);
+  }
+}

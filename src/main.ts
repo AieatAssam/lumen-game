@@ -19,7 +19,7 @@ import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
 import { Menu } from './ui/menu';
 import { PromptHUD } from './ui/prompts';
 import { Music } from './audio/music';
-import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt, sfxWellBoom, sfxWellCast } from './audio/sfx';
+import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt, sfxWellBoom, sfxWellCast, sfxDilate } from './audio/sfx';
 import { WellFx } from './render/well';
 import { Progression, SAVE_KEY, type ProgressionJSON } from './game/progression';
 import { Motes } from './render/motes';
@@ -35,10 +35,12 @@ import { BossActor } from './game/bossActor';
 import { UndertowActor } from './game/undertowActor';
 import { GeodeActor } from './game/geodeActor';
 import { geodeAgent, type GeodeState } from './game/geode';
+import { TempestActor } from './game/tempestActor';
+import { tempestAgent, type TempestState } from './game/tempest';
 import { undertowAgent, type UndertowState } from './game/undertow';
 import type { BossState } from './game/boss';
 import { ArcBolts } from './render/arc';
-import { arcLevel, WELL, wellLevel } from './game/combat';
+import { arcLevel, DILATION, dilationLevel, WELL, wellLevel } from './game/combat';
 import { bossAgent } from './game/bossAgent';
 import { RelightFx, firePoint } from './render/relight';
 
@@ -153,8 +155,9 @@ game.flyers = flyers;
 // puts it back to sleep at full health. Its death unlocks Flare Dash and raises a shrine where it fell.
 const arena = world.level.arena;
 // In the city the Undertow waits in the flooded plaza instead; its death gives Arc.
-// In the caverns the Geode; its death gives Gravity Well.
-const boss = biome === 'city' ? new UndertowActor(scene, fx, arena, arena.x0 + 22, seed) : biome === 'caverns' ? new GeodeActor(scene, fx, arena, arena.x0 + 24, seed) : new BossActor(scene, fx, arena, arena.x0 + 32, seed);
+// In the caverns the Geode; its death gives Gravity Well. On the peaks the Tempest; its death gives Time Dilation.
+const boss = biome === 'city' ? new UndertowActor(scene, fx, arena, arena.x0 + 22, seed) : biome === 'caverns' ? new GeodeActor(scene, fx, arena, arena.x0 + 24, seed)
+  : biome === 'peaks' ? new TempestActor(scene, fx, arena, arena.x0 + 24, seed) : new BossActor(scene, fx, arena, arena.x0 + 32, seed);
 game.boss = boss;
 game.onRespawn = () => boss.reset();
 game.onCheckpoint = (x) => { progression.checkpoint = x; save(); };
@@ -195,6 +198,7 @@ boss.onDeath = (x, y) => {
   if (biome === 'forest') { progression.powers.add('dash'); game.dashUnlocked = true; }
   else if (biome === 'city') { progression.powers.add('arc'); applyArc(); }
   else if (biome === 'caverns') { progression.powers.add('well'); applyArc(); }
+  else if (biome === 'peaks') { progression.powers.add('dilation'); applyArc(); }
   bossDeadT = 0;
   save();
 };
@@ -205,7 +209,20 @@ const fxLight = new THREE.PointLight(0xffb070, 0, 7, 2);
 scene.add(fxLight);
 // Arc: bolts and their two lights exist only in the city (the forest's light count is unchanged).
 const arcBolts = biome !== 'forest' ? new ArcBolts(scene) : null;
-function applyArc(): void { game.arcLevel = arcLevel(progression.powers, (id) => progression.level(id)); game.wellLevel = wellLevel(progression.powers, (id) => progression.level(id)); }
+function applyArc(): void {
+  const lv = (id: string) => progression.level(id);
+  game.arcLevel = arcLevel(progression.powers, lv); game.wellLevel = wellLevel(progression.powers, lv); game.dilateLevel = dilationLevel(progression.powers, lv);
+}
+if (q.get('dilate')) { progression.powers.add('dilation'); for (let k = 1; k < Number(q.get('dilate')); k++) progression.upgrades[k === 1 ? 'dilateLong' : 'dilateEcho'] = 1; }
+// Time Dilation: the onset sound, and the afterimages (a pool of glowing figures left along the path).
+let dilateRing = 1;
+game.onDilate = (kind) => {
+  const o = music.effectsBus();
+  if (kind === 'start') { dilateRing = 0; seen.add('dilation'); if (o) sfxDilate(o, true); } else if (o) sfxDilate(o, false);
+};
+const echoMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 0.6, 1.1), transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+const echoGeo = new THREE.CapsuleGeometry(0.2, 0.95, 4, 10);
+const echoes = Array.from({ length: 8 }, () => { const m = new THREE.Mesh(echoGeo, echoMat.clone()); m.visible = false; scene.add(m); return m; });
 if (q.get('well')) { progression.powers.add('well'); for (let k = 1; k < Number(q.get('well')); k++) progression.upgrades[k === 1 ? 'wellRadius' : 'wellShield'] = 1; }
 // Gravity Well: its core, debris and light exist only in the caverns (other biomes' light count is unchanged).
 const wellFx = biome === 'caverns' || biome === 'peaks' ? new WellFx(scene, game.phys, fx, world.ground) : null;
@@ -227,6 +244,7 @@ let gate = false;
 const sample = (t: number): RawInput => {
   if (demo === 'boss') return { ...bossAgent(boss.s as BossState, game.x, game.facing, arena, Math.round(t * 60)), dash: false };
   if (q.get('agent') === 'undertow' && biome === 'city') return undertowAgent(boss.s as UndertowState, game.x, game.facing, arena, Math.round(t * 60));
+  if (q.get('agent') === 'tempest' && biome === 'peaks') return tempestAgent(boss.s as TempestState, game.x, game.facing, arena, Math.round(t * 60), game.arcCd === 0, game.wellCd === 0 && !game.well, WELL.cast);
   if (q.get('agent') === 'geode' && biome === 'caverns') return geodeAgent(boss.s as GeodeState, game.x, game.facing, arena, Math.round(t * 60), game.arcCd === 0);
   if (demo === 'motes') { // run right; stop and strike any crawler in reach; halt before the tutorial's shaft
     const c = crawlers.list.find((k) => k.active && k.s.mode !== 'dead' && k.x > game.x - 0.5 && k.x - game.x < 2.0);
@@ -234,6 +252,8 @@ const sample = (t: number): RawInput => {
     return { move: game.x < 56 ? 1 : 0, jump: false, attack: false, dash: false };
   }
   if (demo) return demoInput(demo, t);
+  if (q.get('tcast') && t >= Number(q.get('tcast')) && t < Number(q.get('tcast')) + 0.05) return { move: 0, jump: false, attack: false, dash: false, time: true }; // capture: Time Dilation at a set time
+  if (q.get('trun') && t >= Number(q.get('trun'))) return { move: 1, jump: false, attack: false, dash: false, time: t < Number(q.get('trun')) + 0.05 }; // capture: dilate and run right
   if (q.get('wcast') && t >= Number(q.get('wcast')) && t < Number(q.get('wcast')) + 0.05) return { move: 0, jump: false, attack: false, dash: false, well: true }; // capture: a Gravity Well at a set time
   if (q.get('cast') && t >= Number(q.get('cast')) && t < Number(q.get('cast')) + 0.05) return { move: 0, jump: false, attack: false, dash: false, arc: true }; // capture: one Arc cast at a set time
   const r = live.sample();
@@ -339,7 +359,7 @@ addEventListener('keydown', (e) => {
 });
 
 // Particles: the forest's embers, smoke, ash and dust; the player's trail of motes; scripted debug effects.
-const forestFx = biome === 'city' ? cityFx(fx, world as City, stream, progression.relit) : biome === 'caverns' ? cavernFx(fx, world as Caverns, stream, progression.relit) : biome === 'peaks' ? peaksFx(fx, world as Peaks, stream, () => game.simTime) : ashForestFx(fx, world as AshForest, stream);
+const forestFx = biome === 'city' ? cityFx(fx, world as City, stream, progression.relit) : biome === 'caverns' ? cavernFx(fx, world as Caverns, stream, progression.relit) : biome === 'peaks' ? peaksFx(fx, world as Peaks, stream, () => game.worldTime) : ashForestFx(fx, world as AshForest, stream);
 const trailTemp = 1500 + 2900 * Math.pow(luminance, 0.9) + 600;
 const trail = fx.emitter('mote', spawnParams({ bx: 0.22, by: 0.45, bz: 0.15, vy: 0.2, velSpread: 0.35, temperature: trailTemp, brightness: 4 + 26 * luminance, life: 1.6 + 1.6 * luminance, size: 0.007 }), 3 + 70 * luminance);
 const fxP = spawnParams();
@@ -429,12 +449,15 @@ function applyLuminance(l: number): void {
   music.setLuminance(l);
   menu.setLuminance(l);
 }
+let worldT = 0;
 function frame(): void {
   const f0 = performance.now();
   timer.update();
   const dt = stepMode ? Math.max(0, window.__lumen.target - game.simTime + 1e-6) : timer.getDelta();
   const t = still ? 0 : stepMode ? game.simTime : timer.getElapsed();
-  worldUniforms.uTime.value = t;
+  // The world's clock (Time Dilation slows it): shaders, weather and lightning run on it; the figure and the HUD do not.
+  worldT = still ? 0 : stepMode ? game.worldTime : worldT + dt * (started && !menu.open ? game.worldScale : 1);
+  worldUniforms.uTime.value = worldT;
   ft.setTime(t);
   post.grain.uniforms.get('frameIndex')!.value = still ? 0 : Math.floor(t * 24);
 
@@ -496,6 +519,7 @@ function frame(): void {
     dashUnlocked: game.dashUnlocked && (biome !== 'forest' || bossDeadT > 4),
     arcUnlocked: game.arcLevel > 0,
     wellUnlocked: game.wellLevel > 0,
+    dilationUnlocked: game.dilateLevel > 0 && biome === 'peaks' && bossDeadT > 4,
     gustNear: biome === 'peaks' && 'gust' in forestFx && (forestFx as { gust: number }).gust > 0,
   }, luminance, window.innerWidth, window.innerHeight, startX, running);
   moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
@@ -511,7 +535,7 @@ function frame(): void {
   followMoon(world, camera.position.x);
   [crawlers.lo, crawlers.hi] = stream.activeRange();
   [flyers.lo, flyers.hi] = [crawlers.lo, crawlers.hi];
-  if (biome === 'peaks') { const lt = (world as Peaks).lightning; if (q.get('strike')) lt.forceAt = Number(q.get('strike')); lt.update(t); fogAmbient!.copy(fogAmbient0!).addScalar(lt.flash * 0.006); }
+  if (biome === 'peaks') { const lt = (world as Peaks).lightning; if (q.get('strike')) lt.forceAt = Number(q.get('strike')); lt.update(worldT); fogAmbient!.copy(fogAmbient0!).addScalar(lt.flash * 0.006); }
   forestFx.update(camera.position.x, camera.position.y);
   // After the kill: the shrine rises where it fell, then the level's closing line, held a while and let go.
   if (bossDeadT >= 0 && running) {
@@ -559,7 +583,19 @@ function frame(): void {
   const dashing = running && game.dashing;
   for (const e of [dashTrail, dashSparks, dashEmbers]) { e.active = dashing; e.p.x = game.x - game.dashDir * 0.3; e.p.y = game.y + 0.35; e.p.z = 0; }
   dashTrail.p.vx = game.dashDir * 2.5; dashSparks.p.vx = game.dashDir * 5; // carried along by the streak dashEmbers.p.y = game.y - 0.5;
-  fx.setTimeScale(game.hitStop > 0 ? 0.08 : 1);
+  fx.setTimeScale(game.hitStop > 0 ? 0.08 : game.worldScale);
+  music.setTimeScale(game.worldScale);
+  // Time Dilation, drawn: the grade drains and cools, a ring of light sweeps out at onset; afterimages glow and fade.
+  { const dk = (1 - game.worldScale) / (1 - DILATION.scale), pp = tmpV.set(game.x, game.y + 0.3, 0).project(camera);
+    dilateRing = Math.min(1, dilateRing + dt / 0.7);
+    post.dilation(dk, dilateRing, pp.x * 0.5 + 0.5, pp.y * 0.5 + 0.5, camera.aspect);
+    echoes.forEach((m, i) => {
+      const e = game.echoes[i];
+      m.visible = !!e;
+      if (!e) return;
+      m.position.set(e.x, e.y + 0.05, -0.05);
+      (m.material as THREE.MeshBasicMaterial).opacity = (game.dilateLevel >= 3 ? 0.75 : 0.45) * (1 - e.t / DILATION.echoLife) ** 1.5;
+    }); }
   // Shared effects light: the dash streak while dashing, else the brightest dying crawler.
   dashGlow = dashing ? 1 : dashGlow * Math.exp(-dt * 12);
   if (dashGlow > crawlers.glow) fxLight.position.set(game.x - game.dashDir * 0.6, game.y + 0.3, 0.5); else fxLight.position.set(crawlers.glowX, crawlers.glowY, 0.6);

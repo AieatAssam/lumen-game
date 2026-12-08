@@ -132,15 +132,15 @@ export class Menu {
 
   /** Controls as a table. Actions and keys come from BINDINGS, so the screen cannot drift from input.ts. */
   private controlsTable(w: number, h: number, px: number): void {
-    const names: Record<GameAction, string> = { left: 'Move left', right: 'Move right', jump: 'Jump', attack: 'Attack', dash: 'Flare Dash', arc: 'Arc', well: 'Gravity Well', interact: 'Interact', pause: 'Pause' };
+    const names: Record<GameAction, string> = { left: 'Move left', right: 'Move right', jump: 'Jump', attack: 'Attack', dash: 'Flare Dash', arc: 'Arc', well: 'Gravity Well', time: 'Time Dilation', interact: 'Interact', pause: 'Pause' };
     const cols = [0.06, 0.4, 0.7].map((f) => w * f);
     const rows: string[][] = [['Action', 'Keyboard', 'Gamepad']];
     for (const a of Object.keys(BINDINGS) as GameAction[]) {
       rows.push([names[a], actionKeys(a, 'keyboard'), actionKeys(a, 'gamepad')]);
     }
     rows.push(['Menus', 'Arrows, Enter', 'D-pad, A, B']);
-    const step = px * 2.1;
-    const top = h * 0.3;
+    const step = Math.min(px * 2.1, (h * 0.5) / rows.length); // rows, then the notes, all above Back
+    const top = h * 0.2;
     rows.forEach((r, i) => {
       r.forEach((cell, c) => this.addLeft(cell, px, cols[c], top + i * step, i === 0 ? 'radiance' : 'flame', i === 0 ? 1 : 0.95));
     });
@@ -150,7 +150,7 @@ export class Menu {
       'Mouse and touch work on every menu.',
       'Touch controls come later.',
     ];
-    notes.forEach((n, i) => this.addLeft(n, px * 0.9, cols[0], top + (rows.length + 1 + i) * step, 'flame', 0.9));
+    notes.forEach((n, i) => this.addLeft(n, px * 0.8, cols[0], top + (rows.length + 0.6) * step + i * step * 0.78, 'flame', 0.9));
   }
 
   /** Like addLabel, but anchored at its left edge (for table columns). */
@@ -183,7 +183,7 @@ export class Menu {
     this.items = this.itemsFor(this.screen!);
     this.sel = Math.max(0, Math.min(this.sel, this.items.length - 1));
     const itemPx = Math.min(36, Math.max(20, small * 0.045));
-    const top = this.screen === 'controls' ? h * 0.8 : this.screen === 'main' ? (h > w ? h * 0.64 : h * 0.5) : phoneShrine ? h * 0.2 : this.screen === 'shrine' ? h * 0.34 : h * 0.4;
+    const top = this.screen === 'controls' ? h * 0.9 : this.screen === 'main' ? (h > w ? h * 0.64 : h * 0.5) : phoneShrine ? h * 0.2 : this.screen === 'shrine' ? h * 0.34 : h * 0.4;
     // The shrine's list tightens to fit: on a phone, into the upper half, clear of the figure.
     const spacing = this.screen === 'shrine' ? Math.min(60, Math.max(34, ((phoneShrine ? h * 0.52 : h * 0.93) - top) / this.items.length)) : this.screen === 'main' && h > w ? Math.min(56, h * 0.066) : Math.min(74, Math.max(46, h * 0.085));
     if (this.screen === 'shrine') this.addLabel(`${this.hooks.shrine!.motes()} motes`, Math.min(30, Math.max(18, small * 0.04)), cx, phoneShrine ? h * 0.135 : h * 0.23, 'radiance', 1);

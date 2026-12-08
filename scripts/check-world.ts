@@ -135,5 +135,13 @@ console.log('check-world: arena flat, open and walkable on 200 seeds');
     for (let i = 0; i < 44; i++) { for (const l of new LevelData(seed, 'peaks').chunk(i).landmarks) ids.add(l.id); for (const b of ['forest', 'city', 'caverns'] as const) for (const l of new LevelData(seed, b).chunk(i).landmarks) others.add(l.id); }
     assert.ok(ids.size > 0 && [...ids].every((id) => !others.has(id) && id.includes(':peaks:')), `seed ${seed}: peak landmark ids are their own`);
   }
-  console.log('check-world: caverns -> peaks transition, save round trip (well and its upgrade), distinct peak ids');
+  // The Tempest's death gives Time Dilation; its upgrades and the power survive the save.
+  back.powers.add('dilation'); back.collect(60);
+  assert.ok(!back.buy('dilateEcho'), 'striking afterimages need the longer dilation first');
+  assert.ok(back.buy('dilateLong') && back.buy('dilateEcho'));
+  const again = Progression.fromJSON(JSON.parse(JSON.stringify(back.toJSON())) as ProgressionJSON);
+  assert.ok(again.powers.has('dilation') && again.level('dilateLong') === 1 && again.level('dilateEcho') === 1);
+  const { dilationLevel } = await import('../src/game/combat.ts');
+  assert.equal(dilationLevel(again.powers, (id) => again.level(id)), 3, 'dilation at full strength after the round trip');
+  console.log('check-world: caverns -> peaks transition, save round trip (well, Time Dilation and their upgrades), distinct peak ids');
 }

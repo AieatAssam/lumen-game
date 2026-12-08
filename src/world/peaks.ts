@@ -297,7 +297,7 @@ export function buildPeaks(seed: number): Peaks {
       // Cairns, flag lines strung between rocks, a broken mast with its cable now and then.
       if (rng() < 0.7) { const x = range(rng, d.x0 + 2, d.x1 - 2), z = -range(rng, 2.2, 4); if (!blocked(x, z, 0.6)) put(`cairn${Math.floor(rng() * cairns.length)}`, { x, y: g.groundY(x, z) - 0.05, z, s: range(rng, 0.8, 1.4), ry: rng() * 6.28 }); }
       for (let k = 0; k < 2; k++) if (rng() < 0.6) {
-        const x = range(rng, d.x0 + 1, d.x1 - 7), z = k ? -range(rng, 2.6, 5) : range(rng, 2.6, 4);
+        const x = range(rng, d.x0 + 1, d.x1 - 7), z = -range(rng, k ? 2.6 : 5.5, k ? 5 : 8); // behind the path: in front they read as a strip across the floor
         if (!blocked(x, z, 0.4) && !blocked(x + 6, z, 0.4)) put('flags', { x, y: Math.min(g.groundY(x, z), g.groundY(x + 6, z)) - 0.05, z, s: range(rng, 0.85, 1.1), ry: range(rng, -0.25, 0.25) });
       }
       yield;
