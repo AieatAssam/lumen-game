@@ -341,14 +341,25 @@ function benchFightAB(n: number): void {
     if (on) post.impacts.hit(0.5, 0.5, 1);
     post.impacts.update(0, camera.aspect, on);
   };
-  const on: number[] = [], offs: number[] = [];
-  for (let r = 0; r < 3; r++) {
-    set(true); block(8); on.push(block());
-    set(false); block(8); offs.push(block());
-  }
+  // CPU: crawler AI, physics queries, rig and instance writes per simulation tick.
+  const t0 = performance.now();
+  for (let i = 0; i < 120; i++) { crawlers.step(1 / 60, game.x, game.y, true, () => {}); crawlers.render(1); }
+  const cpu = (performance.now() - t0) / 120;
+  // Each new cost against the same frame without it: crawlers drawn, the shared effects light, the impact passes.
   const med = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
-  set(true);
-  console.info(`Lumen bench fight: ${crawlers.list.length} crawlers; fight ${med(on).toFixed(2)} ms, without ${med(offs).toFixed(2)} ms, cost ${(med(on) - med(offs)).toFixed(2)} ms`);
+  const ab = (apply: (on: boolean) => void) => {
+    const d: number[] = [];
+    for (let r = 0; r < 3; r++) { apply(true); block(10); const a = block(); apply(false); block(10); d.push(a - block()); }
+    apply(true);
+    return med(d).toFixed(2);
+  };
+  const base = block();
+  const cr = ab((on) => crawlers.setVisible(on));
+  const li = ab((on) => { fxLight.intensity = on ? 20 : 0; fxLight.visible = on; });
+  fxLight.intensity = 0;
+  const im = ab((on) => { benchFight = on; if (on) post.impacts.hit(0.5, 0.5, 1); post.impacts.update(0, camera.aspect, on); });
+  benchFight = false; post.impacts.update(1, camera.aspect, false);
+  console.info(`Lumen bench fight: ${crawlers.list.length} crawlers, frame ${base.toFixed(2)} ms; cost (ms) crawlers ${cr}, effects light ${li}, impact passes ${im}; crawler step+render ${cpu.toFixed(3)} ms CPU per tick`);
 }
 
 // Times back-to-back frames with a pipeline flush, so the number reflects GPU cost, not vsync.

@@ -96,6 +96,7 @@ export const DEMOS: Record<string, { startX: number; steps: DemoStep[]; crawlers
     steps: [{ to: 2.65, move: 0 }, { to: 2.95, move: 1 }, { to: 3.0, move: 0, attack: true }, { to: 4.6, move: 0 },
       { to: 4.65, move: 0, attack: true }, { to: 5.1, move: 0 }, { to: 5.35, move: 1 }, { to: 5.4, move: 0, attack: true }, { to: 7.5, move: 0 }],
   },
+  brawl: { startX: 20, crawlers: [16.5, 18.5, 22, 24], steps: [{ to: 2.0, move: 0 }, { to: 2.05, move: 0, attack: true }, { to: 8, move: 0 }] }, // frame-time check: four on screen
   dash: {
     startX: 36, crawlers: [39.5, 43.5],
     steps: [{ to: 0.6, move: 0 }, { to: 0.65, move: 1, dash: true }, { to: 1.6, move: 0 }, { to: 1.65, move: 1, dash: true }, { to: 3.5, move: 0 }],
