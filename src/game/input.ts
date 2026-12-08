@@ -35,11 +35,11 @@ export const DEMOS: Record<string, { startX: number; steps: DemoStep[] }> = {
   },
   ledge: {
     startX: 88,
-    steps: [{ to: 2.3, move: 1 }, { to: 2.45, move: 1, jump: true }, { to: 4.5, move: 1 }, { to: 5, move: 0 }],
+    steps: [{ to: 2.72, move: 1 }, { to: 2.87, move: 1, jump: true }, { to: 4.5, move: 1 }, { to: 5, move: 0 }],
   },
   wall: {
     startX: 55,
-    steps: [{ to: 2.3, move: 1 }, { to: 2.4, move: 1, jump: true }, { to: 3.2, move: 1 }, { to: 3.35, move: 1, jump: true }, { to: 5.5, move: -1 }],
+    steps: [{ to: 3.45, move: 1 }, { to: 3.55, move: 1, jump: true }, { to: 4.05, move: 1 }, { to: 4.15, move: 1, jump: true }, { to: 6.3, move: -1 }, { to: 7.5, move: 0 }],
   },
 };
 
