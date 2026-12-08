@@ -9,7 +9,10 @@ export const COMBAT = {
   invulnTime: 1.0,
   hurtKnock: 5.5,
   attackCooldown: 0.35,
-  attackTime: 0.22,
+  attackTime: 0.3,
+  /** Seconds from the press to the strike (the end of the coil): damage lands here. */
+  attackStrike: 0.085,
+  attackRange: 1.8,
   attackDamage: 1,
   dashCooldown: 0.6,
   dashTime: 0.28,
