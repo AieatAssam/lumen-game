@@ -63,7 +63,7 @@ export class Game {
   impact(x: number, y: number, strength: number, kind: Impact['kind']): void {
     this.hitStop = Math.max(this.hitStop, Math.min(0.08, 0.035 + 0.03 * strength));
     this.trauma = Math.min(1, this.trauma + 0.28 + 0.22 * strength);
-    this.player.flashAt(x, y, 90 * strength);
+    this.player.flashAt(x, y + 0.4, 45 * strength);
     if (this.nImpacts < this.impacts.length) Object.assign(this.impacts[this.nImpacts++], { x, y, strength, kind });
   }
   private readonly onEnemyHit = (h: CrawlerHit) => this.impact(h.x, h.y, h.killed ? 1.5 : 1, h.killed ? 'kill' : 'hit');

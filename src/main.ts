@@ -212,8 +212,7 @@ function frame(): void {
     // Every impact: sparks, a refraction ring and aberration, and its sound (hit-stop, shake and flash are the game's).
     game.drainImpacts((i) => {
       const dir = i.kind === 'hurt' ? -game.facing : Math.sign(i.x - game.x) || game.facing;
-      fx.burst('spark', i.kind === 'kill' ? 160 : 90, Object.assign(hitP, { x: i.x, y: i.y, z: 0.15, bx: 0.08, by: 0.08, bz: 0.05, vx: 3.2 * dir, vy: 1.6, vz: 0, velSpread: 5, temperature: i.kind === 'hurt' ? 2600 : 3800, brightness: 45, life: 0.7, size: 0.006, resting: false, randomAge: false }));
-      if (i.kind === 'kill') fx.shockwave(i.x, i.y - 0.2, 0, 0.7);
+      fx.burst('spark', i.kind === 'kill' ? 50 : 60, Object.assign(hitP, { x: i.x, y: i.y, z: 0.15, bx: 0.08, by: 0.08, bz: 0.05, vx: 3.2 * dir, vy: 1.6, vz: 0, velSpread: 5, temperature: i.kind === 'hurt' ? 2600 : 3800, brightness: 40, life: 0.5, size: 0.006, resting: false, randomAge: false }));
       const v = tmpV.set(i.x, i.y, 0).project(camera);
       post.impacts.hit(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, i.strength);
       const o = music.effectsBus();

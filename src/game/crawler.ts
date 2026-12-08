@@ -167,8 +167,8 @@ class Crawler {
   private die(fx: Particles): void {
     Object.assign(_p, { x: this.x, y: this.rideY, z: 0, bx: 0.55, by: 0.2, bz: 0.3, vx: 0, vy: 1.2, vz: 0, velSpread: 1.4, temperature: 0, brightness: 1, life: 5, size: 0.024, resting: false, randomAge: false });
     fx.burst('ash', 320, _p);
-    Object.assign(_p, { vy: 2.2, velSpread: 1.8, temperature: 1900, brightness: 30, life: 2.6, size: 0.012 });
-    fx.burst('ember', 110, _p);
+    Object.assign(_p, { vy: 1.6, velSpread: 1.1, temperature: 1800, brightness: 16, life: 2.6, size: 0.011 });
+    fx.burst('ember', 55, _p);
     Object.assign(_p, { by: 0.1, vy: 0.5, velSpread: 0.3, temperature: 0, brightness: 0.9, life: 5, size: 0.35 });
     fx.burst('smoke', 10, _p);
     fx.windImpulse(this.x, this.rideY, 0, 3.5, 8);

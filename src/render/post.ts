@@ -101,7 +101,7 @@ class RippleEffect extends Effect {
           float x = (dist - radius) / (0.035 + 0.03 * k);
           float ring = x * exp(-x * x);                 // pushes out ahead of the front, pulls in behind it
           float fade = (1.0 - k) * (1.0 - k);
-          off += d / dist * ring * 0.022 * r.w * fade;
+          off += d / dist * ring * 0.035 * r.w * fade;
           // Heat shimmer at the centre, early only.
           float core = exp(-dist * dist * 900.0) * (1.0 - smoothstep(0.0, 0.5, k));
           off += core * 0.004 * r.w * vec2(sin(dist * 300.0 - r.z * 90.0), cos(dist * 260.0 + r.z * 70.0));
