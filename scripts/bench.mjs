@@ -5,7 +5,7 @@
 // to the canvas), so read it for relative costs, not as the frame a player sees.
 // Each cost is a paired A/B median (pass off vs all on, GPU flushed per frame): see benchPasses in src/main.ts.
 // Usage: node scripts/bench.mjs [biomes=forest,city,caverns,peaks,core] [tiers=high,medium,low] [modes=walk,fight]
-// Env QUICK=1: frame times only, no per-pass A/B (a quarter of the time). Env DIST=<dir>: serve another build (an earlier one for before/after). Run after `npm run build`, with nothing else using the GPU. Prints a markdown table.
+// Env MESHES=1: also the costliest scene objects (hidden vs shown). Env QUICK=1: frame times only, no per-pass A/B (a quarter of the time). Env DIST=<dir>: serve another build (an earlier one for before/after). Run after `npm run build`, with nothing else using the GPU. Prints a markdown table.
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
 
@@ -29,6 +29,7 @@ for (const biome of biomes) for (const tier of tiers) for (const mode of modes) 
   }
   const r = await page.evaluate((q) => window.__lumen.bench(/demo=boss|agent=/.test(location.search), q), !!process.env.QUICK);
   rows.push({ biome, tier, mode, ...r });
+  if (process.env.MESHES) console.error(biome, tier, mode, 'meshes', JSON.stringify(await page.evaluate(() => window.__lumen.benchMeshes())));
   console.error(biome, tier, mode, r.frame, "raf", r.p50, r.p90, JSON.stringify(r.cost));
   await page.close();
 }

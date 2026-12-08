@@ -14,7 +14,7 @@ import { proceduralMaterial, worldUniforms } from '../render/materials';
 import { Player } from '../render/player';
 import { spawnParams, type Emitter, type Particles } from '../render/particles';
 import { wind } from '../render/wind';
-import { farGroundGeometry, LAVA_Y, makeGround, riverY } from './terrain';
+import { farGround, LAVA_Y, makeGround, riverY } from './terrain';
 import { LevelData, LEVEL_CHUNKS, LEVEL_X0, LEVEL_X1, LIFT_THICK } from './levelgen';
 import { chunkBlocksGeometry } from './level';
 import type { Dressing, LevelStream } from './stream';
@@ -264,16 +264,14 @@ export function buildCore(seed: number): Core {
   const lava = lavaMaterial();
 
   const sky = new THREE.Mesh(new THREE.SphereGeometry(4800, 48, 24), skyMaterial());
-  sky.frustumCulled = false; sky.renderOrder = -1;
+  sky.frustumCulled = false; sky.renderOrder = 1; // after the world: early depth rejects what it hides
   scene.add(sky);
   const star = new THREE.Mesh(new THREE.SphereGeometry(120, 48, 24), starMaterial());
   star.position.copy(STAR_AT()); star.rotation.y = 0.3;
   scene.add(star);
 
   // Far ground (the sea floor, black shores), the megastructures, the molten sea over all of it.
-  const far = new THREE.Mesh(farGroundGeometry(ground), basaltFar);
-  far.receiveShadow = true; far.frustumCulled = false;
-  scene.add(far);
+  scene.add(farGround(ground, basaltFar, LAVA_Y - 0.05)); // what lies wholly under the lava is never seen
   const mega = new THREE.Mesh(megastructures(seed), basaltFar);
   mega.frustumCulled = false;
   scene.add(mega);

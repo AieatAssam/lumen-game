@@ -15,7 +15,7 @@ import { Player } from '../render/player';
 import { spawnParams, type Emitter, type Particles } from '../render/particles';
 import { createPeaksSky, Lightning } from '../render/storm';
 import { wind } from '../render/wind';
-import { farGroundGeometry, makeGround } from './terrain';
+import { farGround, makeGround } from './terrain';
 import { LevelData, LEVEL_X0, LEVEL_X1 } from './levelgen';
 import { gustAt } from '../game/controller';
 import { chunkBlocksGeometry } from './level';
@@ -204,9 +204,7 @@ export function buildPeaks(seed: number): Peaks {
   scene.add(createPeaksSky({ value: worldUniforms.uSeedOffset.value }, worldUniforms.uTime));
 
   // Far ground: valley floor and the mountains beyond it; then ridgelines receding to the far band.
-  const far = new THREE.Mesh(farGroundGeometry(ground), slateFar);
-  far.receiveShadow = true; far.frustumCulled = false;
-  scene.add(far);
+  scene.add(farGround(ground, slateFar));
   const mid = (LEVEL_X0 + LEVEL_X1) / 2;
   for (const [salt, z, halfW, peak] of [[0x1a1a, -1500, 2000, 150], [0x2b2b, -2400, 2800, 260], [0x3c3c, -3900, 4000, 420]] as const) {
     const m = new THREE.Mesh(ridgeGeometry(seed ^ salt, z, halfW, peak), slateFar);

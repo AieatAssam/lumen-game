@@ -184,3 +184,34 @@ export function farGroundGeometry(ground: Ground): THREE.BufferGeometry {
   geometry.computeVertexNormals();
   return geometry;
 }
+
+/**
+ * The far ground as frustum-culled strips (STRIP columns each) sharing one position and normal buffer, instead of one
+ * mesh across the whole level drawn every frame. clipBelow: quads wholly under this height are dropped (the core's
+ * sea floor under the opaque lava).
+ */
+export function farGround(ground: Ground, material: THREE.Material, clipBelow = -Infinity): THREE.Group {
+  const full = farGroundGeometry(ground), pos = full.attributes.position as THREE.BufferAttribute, src = full.index!.array;
+  const STRIP = 50, nx = 2000, rows = pos.count / (nx + 1) - 1, group = new THREE.Group();
+  const box = new THREE.Box3(), v = new THREE.Vector3();
+  for (let i0 = 0; i0 < nx; i0 += STRIP) {
+    const idx: number[] = [];
+    box.makeEmpty();
+    for (let r = 0; r < rows; r++) for (let i = i0; i < Math.min(nx, i0 + STRIP); i++) {
+      const q = (r * nx + i) * 6;
+      let top = -Infinity;
+      for (let k = 0; k < 6; k++) top = Math.max(top, pos.getY(src[q + k]));
+      if (top < clipBelow) continue;
+      for (let k = 0; k < 6; k++) { idx.push(src[q + k]); box.expandByPoint(v.fromBufferAttribute(pos, src[q + k])); }
+    }
+    if (!idx.length) continue;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', pos); g.setAttribute('normal', full.attributes.normal);
+    g.setIndex(idx);
+    g.boundingBox = box.clone(); g.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const m = new THREE.Mesh(g, material);
+    m.receiveShadow = true;
+    group.add(m);
+  }
+  return group;
+}

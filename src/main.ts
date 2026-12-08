@@ -88,7 +88,7 @@ const biome: Biome = progression.biome;
 const music = new Music(biome);
 const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(progression.toJSON())); } catch { /* storage blocked: play on unsaved */ } };
 
-declare global { interface Window { __lumen: { ready: boolean; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
+declare global { interface Window { __lumen: { ready: boolean; benchMeshes?: () => { label: string; ms: number }[]; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
 // ?step=1: the simulation only advances to window.__lumen.target (set by capture scripts), so frame strips
 // sample exact, consecutive simulation times regardless of how slowly the headless browser renders.
 const stepMode = q.get('step') === '1';
@@ -918,6 +918,33 @@ function benchPasses(n: number): { frame: number; cost: Record<string, number> }
   return { frame, cost };
 }
 
+// scripts/bench.mjs MESHES=1: each visible scene object (two levels down, groups split) hidden against all shown; the
+// costliest first. Labels: name or material type, with the shader name for ShaderMaterials.
+function benchMeshes(): { label: string; ms: number }[] {
+  const gl = renderer.getContext(), px = new Uint8Array(4);
+  const block = (m: number) => {
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const t0 = performance.now();
+    for (let i = 0; i < m; i++) { post.composer.render(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+    return (performance.now() - t0) / m;
+  };
+  const objs: THREE.Object3D[] = [];
+  const walk = (o: THREE.Object3D, d: number) => { for (const c of o.children) { if (!c.visible) continue; if (d < 2 && c.children.length > 1 && !(c as THREE.Mesh).isMesh) walk(c, d + 1); else objs.push(c); } };
+  walk(scene, 0);
+  console.info(`Lumen bench meshes: ${objs.length} objects`);
+  const label = (o: THREE.Object3D) => {
+    const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+    const tri = (o as THREE.Mesh).geometry?.index ? (o as THREE.Mesh).geometry.index!.count / 3 : 0;
+    return `${o.name || o.type}:${m ? (m.name || m.type) : ''}${(o as THREE.InstancedMesh).count ? ` x${(o as THREE.InstancedMesh).count}` : ''} ${tri | 0}tri`;
+  };
+  const res = objs.map((o) => {
+    const d: number[] = [];
+    block(2); const a = block(10); o.visible = false; block(2); d.push(a - block(10)); o.visible = true;
+    return { label: label(o), ms: +d[0].toFixed(2) };
+  });
+  return res.sort((a, b) => b.ms - a.ms).slice(0, 12);
+}
+
 // ?bench=fight: paired A/B in one page: crawlers drawn and the impact passes (ripple, aberration) running, against
 // crawlers hidden and impacts idle. Three rounds, median difference.
 function benchFightAB(n: number): void {
@@ -984,6 +1011,8 @@ function benchmark(): void {
   if (q.get('bench') === 'passes') benchPasses(30);
   // scripts/bench.mjs: the pass breakdown on demand (after the script has stepped the sim to the moment it wants),
   // with fight=true holding the impact passes on and a shockwave and sparks burst every block.
+  window.__lumen.benchMeshes = benchMeshes;
+  (window.__lumen as unknown as Record<string, unknown>).dbg = { scene, renderer, post, camera, THREE }; // for ad-hoc A/B scripts
   window.__lumen.bench = (fight, quick = false) => {
     benchFight = fight;
     if (fight) { post.impacts.hit(0.5, 0.5, 1); post.impacts.update(0, camera.aspect, true); fx.shockwave(game.x + 2, game.y, 0, 1); }

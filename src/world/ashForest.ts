@@ -5,7 +5,7 @@ import { proceduralMaterial, worldUniforms } from '../render/materials';
 import { createSky } from '../render/sky';
 import { Player } from '../render/player';
 import { spawnParams, type Particles, type Emitter } from '../render/particles';
-import { farGroundGeometry, makeGround, type Ground } from './terrain';
+import { farGround, makeGround, type Ground } from './terrain';
 import { treeGeometry } from './trees';
 import { LevelData, LEVEL_X0, LEVEL_X1, type Biome } from './levelgen';
 import { LevelStream, type Dressing } from './stream';
@@ -119,10 +119,7 @@ export function buildAshForest(seed: number, biome: Biome = 'forest'): AshForest
   const blockRock = proceduralMaterial('rock', 0.045);
 
   // Far ground: the seed's own, behind the streamed patches, across the whole level.
-  const far = new THREE.Mesh(farGroundGeometry(ground), ash);
-  far.receiveShadow = true;
-  far.frustumCulled = false;
-  scene.add(far);
+  scene.add(farGround(ground, ash));
 
   // Sky
   const moonDir = new THREE.Vector3(-0.1, 0.12, -1).normalize(); // in frame, upper left of centre

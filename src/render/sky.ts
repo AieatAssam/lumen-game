@@ -70,7 +70,7 @@ export function createSky(moonDir: THREE.Vector3, seedOffset: { value: THREE.Vec
   });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(4800, 64, 32), mat);
   sky.frustumCulled = false;
-  sky.renderOrder = -1;
+  sky.renderOrder = 1; // opaque, drawn after the world: early depth rejects the sky behind it (its fbm is the costliest shading in the frame)
   return sky;
 }
 
@@ -123,6 +123,6 @@ export function createCitySky(moonDir: THREE.Vector3, seedOffset: { value: THREE
   });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(4800, 64, 32), mat);
   sky.frustumCulled = false;
-  sky.renderOrder = -1;
+  sky.renderOrder = 1; // opaque, drawn after the world: early depth rejects the sky behind it (its fbm is the costliest shading in the frame)
   return sky;
 }
