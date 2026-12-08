@@ -4,6 +4,7 @@ import { LEVEL, type Ground } from '../world/terrain';
 import { newMoveState, stepController, TUNING, type Events, type Input, type MoveState } from './controller';
 import { CHAR_FOOT, Physics } from './physics';
 import type { RawInput } from './input';
+import { COMBAT, newCombatState, tickCombat, tryAttack, type CombatState } from './combat';
 
 export const DT = 1 / 60;
 const MAX_FRAME = 0.25;
@@ -23,13 +24,17 @@ export class Game {
   private camFeetY: number;
   private acc = 0;
   private prevJump = false;
-  /** Controller events since the last drainEvents(), for prompts. shortHop: jump released while still rising. */
-  private pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false };
-  drainEvents(): { jump: boolean; wallJump: boolean; wallSlide: boolean; shortHop: boolean } {
+  private prevAttack = false;
+  readonly combat: CombatState = newCombatState();
+  /** Controller events since the last drainEvents(), for prompts. shortHop: jump released while still rising. attack: a swing started. */
+  private pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false, attack: false };
+  drainEvents(): { jump: boolean; wallJump: boolean; wallSlide: boolean; shortHop: boolean; attack: boolean } {
     const out = { ...this.pending };
-    this.pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false };
+    this.pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false, attack: false };
     return out;
   }
+  /** Facing for attacks and dashes: the last direction of travel. */
+  get facing(): number { return this.player.facing; }
 
   constructor(private readonly ground: Ground, private readonly player: Player, private readonly camera: THREE.PerspectiveCamera, startX: number) {
     this.phys = new Physics(ground, startX);
@@ -50,8 +55,8 @@ export class Game {
     while (this.acc >= DT) {
       this.acc -= DT;
       const raw = sample(this.simTime); // per tick, so scripted demos are independent of frame timing
-      this.step({ move: raw.move, jumpPressed: raw.jump && !this.prevJump, jumpHeld: raw.jump });
-      this.prevJump = raw.jump;
+      this.step({ move: raw.move, jumpPressed: raw.jump && !this.prevJump, jumpHeld: raw.jump, attack: raw.attack && !this.prevAttack });
+      this.prevJump = raw.jump; this.prevAttack = raw.attack;
     }
     return this.acc / DT;
   }
@@ -65,6 +70,8 @@ export class Game {
     this.pending.wallJump ||= ev.wallJump;
     this.pending.wallSlide ||= this.move.wallSliding;
     this.pending.shortHop ||= rising;
+    tickCombat(this.combat, DT);
+    if (input.attack && tryAttack(this.combat)) { this.pending.attack = true; this.player.punch(); }
     const r = this.phys.move(this.x, this.y, this.move.vx * DT, this.move.vy * DT);
     // Motion blocked by a wall or a floor/ceiling kills velocity in that axis, so the controller does not build
     // up against them. Climbing a slope also shortens the horizontal step; that must not count as blocked, or

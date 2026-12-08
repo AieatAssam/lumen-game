@@ -1,8 +1,8 @@
 // Keyboard and gamepad. Bindings live in one table: the controls screen reads it, so it cannot drift from the code.
 // Touch arrives in Milestone 6.
-export interface RawInput { move: number; jump: boolean }
+export interface RawInput { move: number; jump: boolean; attack: boolean }
 
-export type GameAction = 'left' | 'right' | 'jump' | 'pause';
+export type GameAction = 'left' | 'right' | 'jump' | 'attack' | 'pause';
 export type MenuAction = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back';
 export type Device = 'keyboard' | 'gamepad';
 
@@ -11,6 +11,7 @@ export const BINDINGS: Record<GameAction, { keys: string[]; pad: number[]; name:
   left: { keys: ['ArrowLeft', 'KeyA'], pad: [14], name: 'Move left' },
   right: { keys: ['ArrowRight', 'KeyD'], pad: [15], name: 'Move right' },
   jump: { keys: ['Space', 'ArrowUp', 'KeyW', 'KeyZ', 'KeyK'], pad: [0], name: 'Jump (hold for higher; wall slide, then jump off a wall)' },
+  attack: { keys: ['KeyJ', 'KeyX'], pad: [2], name: 'Attack (light pulse in the facing direction)' },
   pause: { keys: ['Escape'], pad: [9], name: 'Pause' },
 };
 
@@ -51,7 +52,7 @@ export class LiveInput {
       const ax = pad.axes[0] ?? 0;
       if (Math.abs(ax) > 0.25) move = Math.abs(ax) > Math.abs(move) ? Math.sign(ax) * Math.min(1, Math.abs(ax)) : move;
     }
-    return { move, jump: held('jump') };
+    return { move, jump: held('jump'), attack: held('attack') };
   }
 
   /** Gamepad presses that happened since the last call, as menu actions. Also records the device in use. */
@@ -72,7 +73,7 @@ export class LiveInput {
 }
 
 /** Scripted input for `?demo=`: each step lasts until `to` seconds of simulation time. Deterministic per tick. */
-export interface DemoStep { to: number; move: number; jump?: boolean }
+export interface DemoStep { to: number; move: number; jump?: boolean; attack?: boolean }
 export const DEMOS: Record<string, { startX: number; steps: DemoStep[] }> = {
   'run-jump': {
     startX: 0,
@@ -82,6 +83,10 @@ export const DEMOS: Record<string, { startX: number; steps: DemoStep[] }> = {
     startX: 88,
     steps: [{ to: 2.72, move: 1 }, { to: 2.87, move: 1, jump: true }, { to: 4.5, move: 1 }, { to: 5, move: 0 }],
   },
+  attack: {
+    startX: 0,
+    steps: [{ to: 1.0, move: 1 }, { to: 1.4, move: 0 }, { to: 1.45, move: 0, attack: true }, { to: 1.8, move: 0 }, { to: 1.85, move: 0, attack: true }, { to: 2.3, move: 0 }, { to: 2.35, move: 0, attack: true }, { to: 3.0, move: 0 }],
+  },
   wall: {
     startX: 55,
     steps: [{ to: 3.45, move: 1 }, { to: 3.55, move: 1, jump: true }, { to: 4.05, move: 1 }, { to: 4.15, move: 1, jump: true }, { to: 6.3, move: -1 }, { to: 7.5, move: 0 }],
@@ -90,8 +95,8 @@ export const DEMOS: Record<string, { startX: number; steps: DemoStep[] }> = {
 
 export function demoInput(name: string, time: number): RawInput {
   const d = DEMOS[name];
-  if (!d) return { move: 0, jump: false };
+  if (!d) return { move: 0, jump: false, attack: false };
   const step = d.steps.find((s) => time < s.to);
-  if (!step) return { move: 0, jump: false };
-  return { move: step.move, jump: !!step.jump };
+  if (!step) return { move: 0, jump: false, attack: false };
+  return { move: step.move, jump: !!step.jump, attack: !!step.attack };
 }

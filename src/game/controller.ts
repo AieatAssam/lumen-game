@@ -1,7 +1,7 @@
 // Pure platformer controller: no Rapier, no three. The physics layer supplies contacts and moves the body.
 // Units: metres and seconds. Erasable TypeScript only, so scripts/check-controller.ts runs under Node's type stripping.
 
-export interface Input { move: number; jumpPressed: boolean; jumpHeld: boolean }
+export interface Input { move: number; jumpPressed: boolean; jumpHeld: boolean; attack?: boolean }
 /** Wall contact: -1 wall on the left, +1 wall on the right, 0 none. */
 export interface Contacts { grounded: boolean; wall: -1 | 0 | 1 }
 export interface MoveState {

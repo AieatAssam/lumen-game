@@ -79,7 +79,7 @@ const sample = (t: number): RawInput => {
   const r = live.sample();
   if (!gate) return r;
   if (!r.jump && r.move === 0) gate = false;
-  return { move: 0, jump: false };
+  return { move: 0, jump: false, attack: false };
 };
 const startX = demo ? DEMOS[demo].startX : 0;
 const ledgeTop = Math.max(world.ground.height(LEVEL.ledgeX0), world.ground.height((LEVEL.ledgeX0 + LEVEL.ledgeX1) / 2), world.ground.height(LEVEL.ledgeX1)) + LEVEL.ledgeH;
@@ -185,6 +185,7 @@ function frame(): void {
   const alpha = running ? game.advance(dt, sample) : 1;
   if (running) {
     const ev = game.drainEvents();
+    if (ev.attack) fx.burst('spark', 60, Object.assign(fxP, { x: game.x + game.facing * 1.0, y: game.y + 1.1, z: 0.1, bx: 0.1, by: 0.1, bz: 0.05, vx: 2.5 * game.facing, vy: 1, velSpread: 4, temperature: 3300, brightness: 30, life: 0.6, size: 0.005, resting: false, randomAge: false }));
     if (ev.jump) seen.add('jump');
     if (ev.wallJump) seen.add('wallJump');
     if (ev.wallSlide) seen.add('wallSlide');

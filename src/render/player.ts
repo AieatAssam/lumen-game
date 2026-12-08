@@ -45,6 +45,7 @@ const CORE_FRAG = /* glsl */ `
 export const CLOAK_LAYER = 1;
 const TURN = 0.35; // three-quarter turn of the figure towards its direction of travel
 const LEG = 0.42, ARM_UP = 0.3, ARM_LO = 0.27, TORSO = 0.52, HIP_H = 0.82, NECK = 0.2;
+const ATTACK_TIME = 0.22;
 const LEG_Z = 0.07, ARM_Z = 0.15; // far-side limbs sit behind the body plane, near-side limbs in front
 
 type Key = 'rx' | 'ry' | 'lean' | 'head' | 'armL' | 'armR' | 'elbowL' | 'elbowR' | 'squash' | 'cyc' | 'air' | 'rise' | 'wallK'
@@ -116,7 +117,11 @@ export class Player {
     squash: new Spring(1), crouch: new Spring(),
   };
   private seqT = -1; private seqKind: 'jump' | 'land' = 'jump';
-  private facing = 1; private prevVx = 0; private prevVy = 0;
+  /** Facing: +1 right, -1 left. Public for attacks and dashes. */
+  facing = 1; private prevVx = 0; private prevVy = 0;
+  /** Attack swing: seconds left, and a short light that flashes at the strike. */
+  private atkT = 0; private atkAge = 1;
+  readonly flash: THREE.PointLight;
   private readonly skel: Skeleton = {
     hip: { x: 0, y: 0 }, shoulder: { x: 0, y: 0 }, headC: { x: 0, y: 0 },
     knee: [{ x: 0, y: 0 }, { x: 0, y: 0 }], foot: [{ x: 0, y: 0 }, { x: 0, y: 0 }], toe: [{ x: 0, y: 0 }, { x: 0, y: 0 }],
@@ -178,8 +183,9 @@ export class Player {
     this.leak.shadow.camera.near = 0.05;
     this.leak.shadow.bias = -0.002;
 
+    this.flash = new THREE.PointLight(0xfff0d0, 0, 4, 2);
     this.group.add(this.cloakMesh, this.torso, this.neck, this.head, ...this.thigh, ...this.shin, ...this.footM,
-      ...this.upper, ...this.lower, this.light, this.leak);
+      ...this.upper, ...this.lower, this.light, this.leak, this.flash);
     this.setLuminance(0.5);
     this.reset(0);
   }
@@ -257,12 +263,27 @@ export class Player {
     aL = mix(aL, mix(1.0, 1.8, p.rise), p.air); aR = mix(aR, mix(-0.9, 0.7, p.rise), p.air);
     eL = mix(eL, mix(0.35, 0.6, p.rise), p.air); eR = mix(eR, mix(0.3, 0.8, p.rise), p.air);
     aL = mix(aL, -2.5, p.wallK); aR = mix(aR, 0.55, p.wallK); eL = mix(eL, 0.2, p.wallK); eR = mix(eR, 0.9, p.wallK);
+    // Swing: the right arm pulls back (anticipation), snaps forward at the strike, then the spring carries it through.
+    this.atkT = Math.max(0, this.atkT - dt); this.atkAge += dt;
+    if (this.atkT > 0) {
+      const ph = 1 - this.atkT / ATTACK_TIME;
+      if (ph < 0.4) { aR = mix(aR, -1.1, sstep(ph, 0, 0.4)); eR = mix(eR, 1.4, sstep(ph, 0, 0.4)); }
+      else { aR = 1.3; eR = 0.2; }
+    }
     p.armL = sp.armL.step(aL, 220, 20, dt); p.armR = sp.armR.step(aR, 220, 20, dt);
+    this.flash.position.set(p.rx + this.facing * 0.9, p.ry + 1.2, 0.3);
+    this.flash.intensity = 60 * Math.exp(-this.atkAge * 14);
     p.elbowL = sp.elbowL.step(eL, 200, 20, dt); p.elbowR = sp.elbowR.step(eR, 200, 20, dt);
 
     // Cloak hangs from this tick's skeleton, collides with it, the ground and the walls.
     this.solve(p, this.skel);
     this.cloth.step(dt, this.clothBody(p), { ox: p.rx, oy: p.ry - CHAR_FOOT, facing: Math.sign(p.turn) || 1, turn: TURN }, this.ground, this.boxes);
+  }
+
+  /** Starts the swing (anticipation, strike light, lean into the blow). Called by Game on an attack press. */
+  punch(): void {
+    this.atkT = ATTACK_TIME; this.atkAge = 0;
+    this.sp.lean.vel += 0.5 * this.facing;
   }
 
   /** Render frame: interpolates the last two ticks by alpha in [0,1) and writes the meshes. */
