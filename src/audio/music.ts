@@ -1,5 +1,6 @@
 // Synthesised generative ambient score (Web Audio API, no audio files).
-// Drone and wind bed, sparse soft tones from D minor through a generated reverb, voices added as Luminance rises.
+// Drone and wind bed, sparse soft tones from D minor (A phrygian in the city, C lydian with cave resonance, drips and
+// crystal tones in the caverns) through a generated reverb, voices added as Luminance rises.
 // The AudioContext is created on the first user gesture (browsers block autoplay), see start().
 
 export interface Settings { music: number; effects: number }
@@ -18,6 +19,7 @@ const D2 = 73.42;
 /** D minor pentatonic-leaning set: D F G A C, plus Bb for colour. Semitones above D. */
 const SCALE = [0, 3, 5, 7, 10, 12, 15, 17];
 const CITY_SCALE = [-5, -4, 0, 2, 7, 8, 12]; // A phrygian over the A1 drone: colder, closer
+const CAVE_SCALE = [-2, 0, 2, 4, 5, 9, 10, 14]; // C lydian over a C2 drone: suspended, glassy, the raised fourth
 const midi = (semi: number, octave: number) => D2 * Math.pow(2, (octave - 2) + semi / 12);
 
 export class Music {
@@ -33,6 +35,7 @@ export class Music {
   /** The drowned city: a rain-and-water bed, a sodium hum, drips, and the score moved to its own key and modes. */
   constructor(private readonly biome: 'forest' | 'city' | 'caverns' = 'forest') {}
   private get city(): boolean { return this.biome === 'city'; }
+  private get caves(): boolean { return this.biome === 'caverns'; }
 
   /** The effects bus for one-shot sounds (sfx.ts), or null before the first user gesture. */
   effectsBus(): { ctx: AudioContext; out: AudioNode } | null { return this.ctx ? { ctx: this.ctx, out: this.fx } : null; }
@@ -83,7 +86,7 @@ export class Music {
     const drift = ctx.createOscillator(); drift.frequency.value = 0.031;
     const driftAmt = ctx.createGain(); driftAmt.gain.value = 9;
     drift.connect(driftAmt);
-    const root = this.city ? D2 * 0.75 : D2; // the city's drone sits a fourth below (A1)
+    const root = this.city ? D2 * 0.75 : this.caves ? D2 * Math.pow(2, -2 / 12) : D2; // the city's drone a fourth below (A1); the caverns' a tone below (C2)
     for (const [f, a] of [[root, 0.09], [root * 1.5, 0.05]] as const) {
       const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
       driftAmt.connect(o.detune);
@@ -131,6 +134,44 @@ export class Music {
       drip();
     }
 
+    if (this.caves) {
+      // Resonance: the wind through two narrow cave modes that wander slowly, and a deep rumble under everything.
+      for (const [f, q, a, r] of [[112, 28, 0.5, 0.021], [237, 34, 0.35, 0.017], [530, 40, 0.18, 0.029]] as const) {
+        const bpr = ctx.createBiquadFilter(); bpr.type = 'bandpass'; bpr.frequency.value = f; bpr.Q.value = q;
+        const m = ctx.createOscillator(); m.frequency.value = r; const ma = ctx.createGain(); ma.gain.value = f * 0.06;
+        m.connect(ma); ma.connect(bpr.frequency); m.start();
+        const g = ctx.createGain(); g.gain.value = a;
+        wind.connect(bpr); bpr.connect(g); g.connect(this.musicBus); g.connect(verb);
+      }
+      const rumble = ctx.createBufferSource(); rumble.buffer = noiseBuf; rumble.loop = true; rumble.playbackRate.value = 0.35;
+      const lpr = ctx.createBiquadFilter(); lpr.type = 'lowpass'; lpr.frequency.value = 70;
+      const rgn = ctx.createGain(); rgn.gain.value = 0.12;
+      rumble.connect(lpr); lpr.connect(rgn); rgn.connect(this.musicBus); rumble.start();
+      wg.gain.value = 0.025; // less open-air wind
+      // Drips into still pools, far apart, each with a long tail in the vault.
+      const drip = () => {
+        if (!this.ctx) return;
+        const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.setValueAtTime(1400 + Math.random() * 1800, t); o.frequency.exponentialRampToValueAtTime(500 + Math.random() * 400, t + 0.06);
+        g.gain.setValueAtTime(0.015 + Math.random() * 0.03, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+        o.connect(g); g.connect(verb); g.connect(this.musicBus); o.start(t); o.stop(t + 0.13);
+        window.setTimeout(drip, 500 + Math.random() * 3500);
+      };
+      drip();
+      // Crystal tones: struck-glass partials (inharmonic), from the scale, more often as the caverns wake.
+      const ring = () => {
+        if (!this.ctx) return;
+        const t = ctx.currentTime, f = midi(CAVE_SCALE[Math.floor(Math.random() * CAVE_SCALE.length)], 5 + Math.floor(Math.random() * 2));
+        for (const [k, a, d] of [[1, 0.02, 4], [2.76, 0.008, 2.2], [5.4, 0.004, 1.1]] as const) {
+          const o = ctx.createOscillator(); o.frequency.value = f * k; const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(a * (0.5 + this.lum), t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+          o.connect(g); g.connect(verb); g.connect(this.musicBus); o.start(t); o.stop(t + d + 0.05);
+        }
+        window.setTimeout(ring, (2 + Math.random() * 6) * 1000 * (1.3 - 0.8 * this.lum));
+      };
+      window.setTimeout(ring, 1500);
+    }
+
     // Voices added as Luminance rises: each fades in over its threshold band.
     const voice = (thr: number, type: OscillatorType, f: number, level: number) => {
       const g = ctx.createGain(); g.gain.value = 0;
@@ -138,10 +179,18 @@ export class Music {
       o.connect(g); g.connect(this.musicBus); g.connect(verb); o.start();
       this.voiceGains.push({ thr, gain: g, level });
     };
-    voice(0.2, 'sine', midi(0, 3), 0.05);   // D3 octave shimmer
-    voice(0.2, 'sine', midi(7, 3), 0.03);   // A3
-    voice(0.45, 'triangle', midi(3, 4), 0.03); // F4
-    voice(0.7, 'sine', midi(10, 4), 0.025);  // C5 bright
+    if (this.caves) { // the caverns' layers: a lydian chord built up as the crystals wake
+      voice(0.15, 'sine', midi(-2, 3), 0.05);    // C3
+      voice(0.3, 'sine', midi(5, 3), 0.03);      // G3
+      voice(0.5, 'triangle', midi(2, 4), 0.025); // E4
+      voice(0.7, 'sine', midi(4, 4), 0.022);     // F#4, the raised fourth
+      voice(0.88, 'sine', midi(9, 5), 0.014);    // B5 glint
+    } else {
+      voice(0.2, 'sine', midi(0, 3), 0.05);   // D3 octave shimmer
+      voice(0.2, 'sine', midi(7, 3), 0.03);   // A3
+      voice(0.45, 'triangle', midi(3, 4), 0.03); // F4
+      voice(0.7, 'sine', midi(10, 4), 0.025);  // C5 bright
+    }
   }
 
   /** Scheduled soft tones: sparse, long, reverberant. Rarer when the world is dark. */
@@ -149,11 +198,11 @@ export class Music {
     if (!this.ctx) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
-    const scale = this.city ? CITY_SCALE : SCALE;
+    const scale = this.city ? CITY_SCALE : this.caves ? CAVE_SCALE : SCALE;
     const pick = scale[Math.floor(Math.random() * scale.length)];
     const oct = 3 + Math.floor(Math.random() * 2);
     const o = ctx.createOscillator();
-    o.type = this.city ? (Math.random() < 0.7 ? 'sine' : 'square') : Math.random() < 0.5 ? 'sine' : 'triangle';
+    o.type = this.city ? (Math.random() < 0.7 ? 'sine' : 'square') : this.caves ? 'sine' : Math.random() < 0.5 ? 'sine' : 'triangle';
     o.frequency.value = midi(pick, oct);
     const g = ctx.createGain();
     const peak = 0.035 + 0.03 * this.lum;
