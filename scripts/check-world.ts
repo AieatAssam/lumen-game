@@ -120,3 +120,20 @@ console.log('check-world: arena flat, open and walkable on 200 seeds');
   assert.equal(wellLevel(again.powers, (id) => again.level(id)), 3, 'the well at full strength after the round trip');
   console.log('check-world: city -> caverns transition, save round trip (arc, Gravity Well and their upgrades), distinct cavern ids');
 }
+// The caverns' end climbs into the storm peaks with Flare Dash, Arc and Gravity Well held; the save round-trips it.
+{
+  const p = new Progression();
+  p.enterCaverns(); p.collect(60); p.upgrades.wellRadius = 1; p.checkpoint = 400;
+  p.enterPeaks();
+  assert.equal(p.biome, 'peaks'); assert.ok(['dash', 'arc', 'well'].every((k) => p.powers.has(k)), 'the peaks hold dash, Arc and Gravity Well');
+  assert.equal(p.checkpoint, undefined, 'the peaks start at their own start');
+  p.checkpoint = 333;
+  const back = Progression.fromJSON(JSON.parse(JSON.stringify(p.toJSON())) as ProgressionJSON);
+  assert.equal(back.biome, 'peaks'); assert.equal(back.checkpoint, 333); assert.equal(back.level('wellRadius'), 1); assert.ok(back.powers.has('well'));
+  for (const seed of [1, 7, 99]) {
+    const ids = new Set<string>(), others = new Set<string>();
+    for (let i = 0; i < 44; i++) { for (const l of new LevelData(seed, 'peaks').chunk(i).landmarks) ids.add(l.id); for (const b of ['forest', 'city', 'caverns'] as const) for (const l of new LevelData(seed, b).chunk(i).landmarks) others.add(l.id); }
+    assert.ok(ids.size > 0 && [...ids].every((id) => !others.has(id) && id.includes(':peaks:')), `seed ${seed}: peak landmark ids are their own`);
+  }
+  console.log('check-world: caverns -> peaks transition, save round trip (well and its upgrade), distinct peak ids');
+}

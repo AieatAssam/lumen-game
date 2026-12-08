@@ -80,8 +80,8 @@ export interface ChunkData {
 
 export interface Arena { x0: number; x1: number; floor: number }
 /** Which biome a level belongs to. The forest is biome 1; the drowned city follows its boss. */
-export type Biome = 'forest' | 'city' | 'caverns';
-export const BIOMES: Biome[] = ['forest', 'city', 'caverns'];
+export type Biome = 'forest' | 'city' | 'caverns' | 'peaks';
+export const BIOMES: Biome[] = ['forest', 'city', 'caverns', 'peaks'];
 
 function hash(seed: number, i: number, salt = 0): number {
   let h = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(i + 0x632be5ab, 0xc2b2ae35) ^ Math.imul(salt + 1, 0x27d4eb2f);

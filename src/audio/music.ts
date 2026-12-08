@@ -33,7 +33,7 @@ export class Music {
   private lum = 0;
   private settings: Settings = loadSettings();
   /** The drowned city: a rain-and-water bed, a sodium hum, drips, and the score moved to its own key and modes. */
-  constructor(private readonly biome: 'forest' | 'city' | 'caverns' = 'forest') {}
+  constructor(private readonly biome: 'forest' | 'city' | 'caverns' | 'peaks' = 'forest') {}
   private get city(): boolean { return this.biome === 'city'; }
   private get caves(): boolean { return this.biome === 'caverns'; }
 

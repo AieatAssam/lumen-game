@@ -66,6 +66,7 @@ const saved = q.get('biome') ? null : loadSave();
 const progression = saved ?? new Progression(); // motes, upgrades and powers: see the motes section below
 if (q.get('biome') === 'city') progression.enterCity();
 if (q.get('biome') === 'caverns') { progression.enterCity(); progression.enterCaverns(); }
+if (q.get('biome') === 'peaks') progression.enterPeaks();
 const biome: Biome = progression.biome;
 const music = new Music(biome);
 const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(progression.toJSON())); } catch { /* storage blocked: play on unsaved */ } };
@@ -185,7 +186,7 @@ boss.onDeath = (x, y) => {
   motes.spawnDrop(x, y, 12);
   if (biome === 'forest') { progression.powers.add('dash'); game.dashUnlocked = true; }
   else if (biome === 'city') { progression.powers.add('arc'); applyArc(); }
-  else { progression.powers.add('well'); applyArc(); }
+  else if (biome === 'caverns') { progression.powers.add('well'); applyArc(); }
   bossDeadT = 0;
   save();
 };
@@ -199,7 +200,7 @@ const arcBolts = biome !== 'forest' ? new ArcBolts(scene) : null;
 function applyArc(): void { game.arcLevel = arcLevel(progression.powers, (id) => progression.level(id)); game.wellLevel = wellLevel(progression.powers, (id) => progression.level(id)); }
 if (q.get('well')) { progression.powers.add('well'); for (let k = 1; k < Number(q.get('well')); k++) progression.upgrades[k === 1 ? 'wellRadius' : 'wellShield'] = 1; }
 // Gravity Well: its core, debris and light exist only in the caverns (other biomes' light count is unchanged).
-const wellFx = biome === 'caverns' ? new WellFx(scene, game.phys, fx, world.ground) : null;
+const wellFx = biome === 'caverns' || biome === 'peaks' ? new WellFx(scene, game.phys, fx, world.ground) : null;
 game.onWell = (kind, x, y) => {
   const o = music.effectsBus();
   if (kind === 'cast') { wellFx?.cast(x, y, game.well!.r); if (o) sfxWellCast(o, WELL.hold); seen.add('well'); return; }
@@ -274,7 +275,7 @@ const menu = new Menu(ft, ui, music, {
   resume: () => { menu.close(); gate = true; },
   quit: () => location.reload(),
 }, () => live.device);
-const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : biome === 'caverns' ? 'Deep under the city the crystals sleep. Wake them.' : undefined);
+const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : biome === 'caverns' ? 'Deep under the city the crystals sleep. Wake them.' : biome === 'peaks' ? 'Above the clouds the beacons are cold. Light them through the storm.' : undefined);
 const moteCounter = new MoteCounter(ft);
 // ?motes=N: start with N motes banked (debug and demos: a pickup's effect on Luminance is steepest mid-curve).
 if (q.get('motes')) progression.collect(Math.max(0, Number(q.get('motes')) || 0));
@@ -298,7 +299,7 @@ let interactKey = false, padY = false;
 addEventListener('keydown', (e) => { if (e.code === 'KeyE' && !e.repeat) interactKey = true; });
 world.player.radiusK = applyUpgrades(progression);
 // The city follows the forest: its lessons are already learned, only Arc is still to come.
-const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' ? ['arc'] : [])] : []);
+const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' ? ['well'] : [])] : []);
 if (screenParam) menu.show(screenParam as 'main');
 else if (started) menu.close();
 else menu.show('main');
@@ -505,13 +506,14 @@ function frame(): void {
   if (bossDeadT >= 0 && running) {
     if (bossDeadT === 0) shrinePlace(boss.s.x);
     bossDeadT += dt;
-    if (!endLabel && bossDeadT > 2.5) endLabel = new FireLabel(biome === 'forest' ? 'The ash forest burns again' : biome === 'city' ? 'The city remembers its lights' : 'The caverns ring with light', Math.min(52, Math.max(24, window.innerHeight * 0.05)), styleForLuminance(Math.max(0.6, luminance)));
+    if (!endLabel && bossDeadT > 2.5) endLabel = new FireLabel(biome === 'forest' ? 'The ash forest burns again' : biome === 'city' ? 'The city remembers its lights' : biome === 'caverns' ? 'The caverns ring with light' : 'The storm answers your light', Math.min(52, Math.max(24, window.innerHeight * 0.05)), styleForLuminance(Math.max(0.6, luminance)));
   }
   // Forest finished: past the risen shrine, walking on to the end of the arena leads into the drowned city. The run is
   // saved in the city and the page reloads behind the veil (the city is a different world to build).
   // The city's end leads down into the crystal caverns the same way.
-  if (biome !== 'caverns' && bossDeadT > 4 && running && game.x > arena.x1 - 4 && !leaving) {
-    leaving = true; if (biome === 'forest') progression.enterCity(); else progression.enterCaverns(); save();
+  // The caverns' end climbs out into the storm peaks.
+  if (biome !== 'peaks' && bossDeadT > 4 && running && game.x > arena.x1 - 4 && !leaving) {
+    leaving = true; if (biome === 'forest') progression.enterCity(); else if (biome === 'city') progression.enterCaverns(); else progression.enterPeaks(); save();
     veil.style.transition = 'opacity 1.2s ease-in'; veil.style.opacity = '1';
     setTimeout(() => { location.href = `${location.pathname}?seed=${seed}&menu=0`; }, 1300);
   }
