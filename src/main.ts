@@ -70,7 +70,7 @@ const setTier = tierSetting();
 const tier: Tier = urlTier ?? (setTier !== 'auto' ? setTier : autoTier() ?? 'high');
 const quality = QUALITY[tier];
 runtime.tier = tier;
-const tierFrom = urlTier ? 'url' : setTier !== 'auto' ? 'settings' : autoTier() ? 'auto' : 'auto, testing';
+let tierFrom = urlTier ? 'url' : setTier !== 'auto' ? 'settings' : autoTier() ? 'auto' : 'auto, testing';
 waterQuality.ssr = quality.ssr;
 const fxMode = q.get('fx');
 // The run: a saved one (localStorage) if there is one, else a fresh forest run. ?biome=city starts a fresh run in the
@@ -478,7 +478,7 @@ function loadBenchFrame(dtMs: number): void {
   const p50 = [...loadTimes].sort((a, b) => a - b)[45];
   const pick: Tier = p50 <= TARGET_MS * 1.3 ? 'high' : p50 <= TARGET_MS * 2.2 ? 'medium' : 'low';
   console.info(`Lumen load benchmark: p50 ${p50.toFixed(1)} ms on high: ${pick}`);
-  setAutoTier(pick);
+  setAutoTier(pick); tierFrom = 'auto';
   if (pick !== tier) location.reload(); else dynres.enabled = dynOn;
 }
 
