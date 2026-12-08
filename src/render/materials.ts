@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { noiseGLSL } from '../shaders/noise.glsl';
 
+export const RELIT_SLOTS = 8;
+
 // Uniforms shared by every procedural material, so the world can change as the player relights it.
 export const worldUniforms = {
   uSeedOffset: { value: new THREE.Vector3() },
@@ -9,6 +11,8 @@ export const worldUniforms = {
   uSoot: { value: 0.85 },
   uGlow: { value: 1.0 },
   uEmberColor: { value: new THREE.Color(1.0, 0.28, 0.04).multiplyScalar(6) },
+  /** Relit landmarks near the camera: xyz the fire, w its strength 0..1 (0: unused). See render/relight.ts. */
+  uRelit: { value: Array.from({ length: RELIT_SLOTS }, () => new THREE.Vector4()) },
 };
 
 export type SurfaceKind = 'bark' | 'ash' | 'rock' | 'char';
@@ -84,6 +88,7 @@ ${noiseGLSL}
 uniform vec3 uSeedOffset;
 uniform float uTime, uWetness, uSoot, uGlow, uBump;
 uniform vec3 uEmberColor;
+uniform vec4 uRelit[${RELIT_SLOTS}];
 varying vec3 vLWorld;
 varying vec3 vLNormal;
 // Triplanar FBM: three axis-aligned slices of the 3D noise blended by the normal.
@@ -91,6 +96,35 @@ float triFbm(vec3 p, vec3 n, int oct) {
   vec3 w = pow(abs(n), vec3(4.0)); w /= (w.x + w.y + w.z);
   return w.x * fbm(vec3(p.yz, 17.3), oct) + w.y * fbm(vec3(p.zx, 41.7), oct) + w.z * fbm(vec3(p.xy, 73.1), oct);
 }
+// The strongest relit fire reaching p (0..1) and the vector to it.
+float relitAt(vec3 p, out vec3 toL) {
+  float k = 0.0; toL = vec3(0.0, 1.0, 0.0);
+  for (int i = 0; i < ${RELIT_SLOTS}; i++) {
+    vec4 r = uRelit[i];
+    if (r.w <= 0.0) continue;
+    vec3 d = r.xyz - p;
+    float f = r.w * smoothstep(8.0, 1.5, length(d));
+    if (f > k) { k = f; toL = d; }
+  }
+  return k;
+}
+`;
+
+// After a relight the soot lifts, warm colour returns, moss and grass come back on surfaces that face up, and the
+// fire lights its surroundings: a diffuse term from the fire point as emission (no real light per prop).
+const RELIT = /* glsl */ `
+  {
+    vec3 toL; float rl = relitAt(vLWorld, toL);
+    if (rl > 0.001) {
+      vec3 lifted = lAlbedo * vec3(2.4, 1.9, 1.45) + vec3(0.035, 0.024, 0.014);
+      float grow = smoothstep(0.5, 0.85, N.y) * smoothstep(-0.05, 0.35, fbm(P * 0.9 + 21.0, 2) + 0.25 * snoise(P * 6.0));
+      vec3 green = vec3(0.05, 0.11, 0.025) * (0.75 + 0.5 * snoise(P * 9.0));
+      lAlbedo = mix(lAlbedo, mix(lifted, green, grow * smoothstep(0.3, 0.9, rl)), rl);
+      float dist = max(length(toL), 1.1); // the bowl itself is not lit white
+      float face = 0.35 + 0.65 * max(0.0, dot(N, toL / max(dist, 1e-3)));
+      lEmit += lAlbedo * vec3(1.0, 0.5, 0.2) * (7.0 * rl * face / (1.0 + dist * dist));
+    }
+  }
 `;
 
 /** Per-material uniforms for 'char' (creatures): seam heat, dissolve amount and the height it starts from, spine bend. */
@@ -124,6 +158,7 @@ export function proceduralMaterial(kind: SurfaceKind, bump = 0.02, params: THREE
         vec3 P = vLWorld + uSeedOffset; vec3 N = normalize(vLNormal);
         float lH = 0.0; vec3 lAlbedo = vec3(0.5); float lRough = 1.0; vec3 lEmit = vec3(0.0);
         ${SURFACES[kind]}
+        ${kind === 'char' ? '' : RELIT}
         diffuseColor.rgb *= lAlbedo;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * lRough;')
       .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>

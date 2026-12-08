@@ -23,13 +23,15 @@ import { buildShrine } from './render/shrine';
 import { MoteCounter } from './ui/moteCounter';
 import { COMBAT } from './game/combat';
 import { Crawlers } from './game/crawler';
+import { relightNear, RELIGHT_MOTES } from './game/relight';
+import { RelightFx, firePoint } from './render/relight';
 
 // URL: ?seed=<int>&luminance=<0..1>&still=1 (still freezes shader time), ?demo=run-jump|wall|ledge (scripted input,
 // skips the menu), ?tier=high|medium|low (particle capacity), ?fx=sparks|embers|smoke|shockwave|all|stress (scripted effects,
 // skips the menu), ?menu=0 (start playing), ?screen=main|pause|controls|settings (open a menu for capture), ?overlay=1 (F3 debug overlay),
 // ?at=<metres> (start that far along the level from the usual start, on the nearest safe ground; for screenshots),
 // ?glide=<m/s> (the camera travels along the level at that speed, the player left behind: streaming checks),
-// ?bench=stream (with glide: per-frame cost while chunks stream, against the same frames standing still).
+// ?relit=all (every landmark already relit: before/after captures), ?bench=stream (with glide: per-frame cost while chunks stream, against the same frames standing still).
 const music = new Music();
 const q = new URLSearchParams(location.search);
 const seed = Number.parseInt(q.get('seed') ?? '1', 10) || 1;
@@ -215,6 +217,7 @@ const hitP = spawnParams();
 // Progression and motes: level motes are placed by the generator (deterministic per seed) and spawn when near;
 // collected ids are kept, so they stay gone. Enemies drop two motes on death.
 const motes = new Motes(fx, scene);
+const relightFx = new RelightFx(fx);
 const levelMotes: { id: string; x: number; y: number }[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) for (const x of world.level.chunk(i).motes) levelMotes.push({ id: `m${x.toFixed(2)}`, x, y: world.level.height(x) + 1.1 });
 let fxNext = 0.4;
@@ -387,6 +390,18 @@ function frame(): void {
       world.player.flashAt(game.x, game.y + 0.4, 12);
     });
   }
+  // Relighting: passing close (or dashing through) relights a landmark for good; it drops its motes once.
+  if (running) relightNear(stream.landmarks.values(), game.x, game.dashing, progression.relit, (id) => {
+    const l = stream.landmarks.get(id)!;
+    relightFx.ignite(l);
+    const p = firePoint(l, tmpV);
+    motes.spawnDrop(game.x + (p.x - game.x) * 0.5, Math.max(game.y, p.y - 0.6), RELIGHT_MOTES);
+    world.player.flashAt(p.x, p.y, 30);
+    const o = music.effectsBus(); if (o) sfxDash(o);
+    seen.add('relight');
+  });
+  if (q.get('relit') === 'all') for (const id of stream.landmarks.keys()) progression.relit.add(id); // debug: before/after captures
+  relightFx.update(dt, t, stream.landmarks, progression.relit, camera.position.x);
   trail.active = started;
   const dashing = running && game.dashing;
   for (const e of [dashTrail, dashSparks, dashEmbers]) { e.active = dashing; e.p.x = game.x - game.dashDir * 0.3; e.p.y = game.y + 0.35; e.p.z = 0; }
