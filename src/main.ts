@@ -28,7 +28,9 @@ import { Crawlers } from './game/crawler';
 const music = new Music();
 const q = new URLSearchParams(location.search);
 const seed = Number.parseInt(q.get('seed') ?? '1', 10) || 1;
-const luminance = THREE.MathUtils.clamp(Number.parseFloat(q.get('luminance') ?? '0.5') || 0, 0, 1);
+// ?luminance=<0..1> is a debug override (no easing). Otherwise Luminance eases toward the progression's value.
+const lumOverride = q.get('luminance') !== null ? THREE.MathUtils.clamp(Number.parseFloat(q.get('luminance') ?? '') || 0, 0, 1) : null;
+let luminance = lumOverride ?? 0;
 const still = q.get('still') === '1';
 const off = new Set((q.get('off') ?? '').split(','));
 const demo = q.get('demo') && DEMOS[q.get('demo')!] ? q.get('demo')! : null;
@@ -242,6 +244,23 @@ let cpuMs = 0, drawCalls = 0;
 addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && started && !menu.open) menu.show('pause');
 });
+// Everything Luminance drives: the player light (intensity, radius, colour), the mote trail, bloom, the grade's
+// saturation (rebuilt only when it moves by 0.02), the world's glow, the music. Called only while the value changes.
+let applied = -1, satApplied = -1;
+function applyLuminance(l: number): void {
+  luminance = applied = l;
+  world.player.setLuminance(l);
+  worldUniforms.uGlow.value = 0.6 + 1.2 * l;
+  post.bloom.intensity = 0.7 + 0.9 * l;
+  const sat = 0.8 + 0.55 * l;
+  if (Math.abs(sat - satApplied) > 0.02) { post.setSaturation(sat); satApplied = sat; }
+  trail.rate = 3 + 70 * l;
+  trail.p.temperature = 1500 + 2900 * Math.pow(l, 0.9) + 600;
+  trail.p.brightness = 4 + 26 * l;
+  trail.p.life = 1.6 + 1.6 * l;
+  music.setLuminance(l);
+  menu.setLuminance(l);
+}
 function frame(): void {
   const f0 = performance.now();
   timer.update();
@@ -309,6 +328,12 @@ function frame(): void {
   // The boss arena is reserved for Milestone 4c: reaching it ends the level for now.
   if (running && !endLabel && game.x > world.level.arena.x0 + 4) endLabel = new FireLabel('To be continued', Math.min(46, Math.max(22, window.innerHeight * 0.045)), styleForLuminance(luminance));
   if (endLabel) { endAlpha = Math.min(1, endAlpha + dt * 0.5); endLabel.alpha = endAlpha; ft.add(endLabel, window.innerWidth / 2, window.innerHeight * 0.3); }
+  // Luminance eases toward the progression's value over about a second; the debug override snaps.
+  {
+    const target = lumOverride ?? progression.luminance;
+    const next = applied < 0 || lumOverride !== null ? target : luminance + (target - luminance) * (1 - Math.exp(-dt / 0.33));
+    if (applied < 0 || Math.abs(next - applied) > 0.002) applyLuminance(next);
+  }
   trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
   if (running) {
     for (const m of levelMotes) if (Math.abs(m.x - game.x) < 36 && !progression.taken.has(m.id)) motes.spawnLevel(m.id, m.x, m.y);

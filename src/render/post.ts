@@ -161,6 +161,8 @@ export interface PostChain {
   bloom: BloomEffect;
   grain: GrainEffect;
   impacts: Impacts;
+  /** Live grade saturation: rebuilds the grade LUT (cheap, call only while easing). */
+  setSaturation: (s: number) => void;
   /** Passes by name, for debug toggling (?off=ssao,dof,...). */
   passes: Record<'normal' | 'ssao' | 'vol' | 'dof' | 'particles' | 'bloom' | 'grade' | 'impact', { enabled: boolean }>;
 }
@@ -209,12 +211,14 @@ export function createPost(
   // 7-8. Tone mapping, grade, vignette, grain; chromatic aberration on impacts only (first, so it reads the HDR input).
   const grain = new GrainEffect(0.06);
   const ca = new ImpactCAEffect();
+  const lut = new LUT3DEffect(ashForestLUT(saturation), { tetrahedralInterpolation: true });
   const gradePass = new EffectPass(camera, ca,
     new ToneMappingEffect({ mode: ToneMappingMode.AGX }),
-    new LUT3DEffect(ashForestLUT(saturation), { tetrahedralInterpolation: true }),
+    lut,
     new VignetteEffect({ offset: 0.25, darkness: 0.62 }),
     grain,
   );
   composer.addPass(gradePass);
-  return { composer, bloom, grain, impacts: new Impacts(ripple, ripplePass, ca), passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, impact: ripplePass, bloom: bloomPass, grade: gradePass } };
+  const setSaturation = (s: number) => lut.setLUT(ashForestLUT(s));
+  return { composer, bloom, grain, impacts: new Impacts(ripple, ripplePass, ca), setSaturation, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, impact: ripplePass, bloom: bloomPass, grade: gradePass } };
 }
