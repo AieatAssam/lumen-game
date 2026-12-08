@@ -17,8 +17,11 @@ const still = q.get('still') === '1';
 const off = new Set((q.get('off') ?? '').split(','));
 const demo = q.get('demo') && DEMOS[q.get('demo')!] ? q.get('demo')! : null;
 
-declare global { interface Window { __lumen: { ready: boolean; frameMs: number; time: number } } }
-window.__lumen = { ready: false, frameMs: 0, time: 0 };
+declare global { interface Window { __lumen: { ready: boolean; frameMs: number; time: number; target: number; px: number; py: number } } }
+// ?step=1: the simulation only advances to window.__lumen.target (set by capture scripts), so frame strips
+// sample exact, consecutive simulation times regardless of how slowly the headless browser renders.
+const stepMode = q.get('step') === '1';
+window.__lumen = { ready: false, frameMs: 0, time: 0, target: 0, px: 0.5, py: 0.5 };
 
 await initRapier();
 
@@ -83,8 +86,8 @@ let frames = 0;
 let cpuMs = 0, drawCalls = 0;
 function frame(): void {
   timer.update();
-  const dt = timer.getDelta();
-  const t = still ? 0 : timer.getElapsed();
+  const dt = stepMode ? Math.max(0, window.__lumen.target - game.simTime + 1e-6) : timer.getDelta();
+  const t = still ? 0 : stepMode ? game.simTime : timer.getElapsed();
   worldUniforms.uTime.value = t;
   post.grain.uniforms.get('frameIndex')!.value = still ? 0 : Math.floor(t * 24);
 
@@ -92,6 +95,8 @@ function frame(): void {
   game.render(alpha);
   world.player.updateMatrices();
   window.__lumen.time = game.simTime;
+  const sp = world.player.group.position.clone().setY(world.player.group.position.y + 0.9).project(camera);
+  window.__lumen.px = sp.x * 0.5 + 0.5; window.__lumen.py = 0.5 - sp.y * 0.5;
 
   const t0 = performance.now();
   renderer.info.reset();
