@@ -15,9 +15,9 @@ import { worldUniforms } from './materials';
 // and before bloom: particles do their own defocus (sprite grows by the circle of confusion), their own fog
 // (analytic transmittance matching the volumetric pass), soft depth fade, and emit HDR light into bloom.
 
-export type FxType = 'ember' | 'spark' | 'ash' | 'smoke' | 'mote' | 'dust' | 'ring' | 'rain' | 'splash';
-const TYPE_ID: Record<FxType, number> = { ember: 1, spark: 2, ash: 3, smoke: 4, mote: 5, dust: 6, ring: 7, rain: 8, splash: 9 };
-const AMBIENT_TYPES = new Set<FxType>(['ash', 'dust']);
+export type FxType = 'ember' | 'spark' | 'ash' | 'smoke' | 'mote' | 'dust' | 'ring' | 'rain' | 'splash' | 'snow';
+const TYPE_ID: Record<FxType, number> = { ember: 1, spark: 2, ash: 3, smoke: 4, mote: 5, dust: 6, ring: 7, rain: 8, splash: 9, snow: 10 };
+const AMBIENT_TYPES = new Set<FxType>(['ash', 'dust', 'snow']);
 
 export type Tier = 'high' | 'medium' | 'low';
 export const TIER_CAPACITY: Record<Tier, number> = { high: 200_000, medium: 60_000, low: 15_000 };
@@ -175,6 +175,7 @@ void main() {
   else if (t == 6) { k = 2.5; target = air * 0.25 + curl * 0.22; }                          // dust: hangs
   else if (t == 7) { k = 3.2; target = air * 0.2; }                                        // ring: decelerates
   else if (t == 8) { k = 0.9; target = air * 1.6 + vec3(0.0, -8.5, 0.0); }               // rain: terminal fall, slanted by the wind
+  else if (t == 10) { k = 1.6; target = air * 1.15 + curl * 1.4 + vec3(0.0, -0.9, 0.0); }    // snow: driven by the wind, tumbling
   else { k = 0.0; acc.y = -9.8; }                                                           // splash: thrown droplets
   v += (target - v) * (1.0 - exp(-k * uDt)) + acc * uDt;
   vec3 pn = p + v * uDt;
@@ -182,7 +183,7 @@ void main() {
   // Collision against last frame's depth buffer: only inside a thin shell behind the visible surface, so
   // nothing collides with a trunk it merely passes behind. Normal from neighbouring depth taps.
   bool splashNow = false;
-  if (uDepthValid > 0.5 && (t == 1 || t == 2 || t == 3 || t == 8)) {
+  if (uDepthValid > 0.5 && (t == 1 || t == 2 || t == 3 || t == 8 || t == 10)) {
     vec4 cc = uVP * vec4(pn, 1.0);
     if (cc.w > 0.5) {
       vec2 uv = cc.xy / cc.w * 0.5 + 0.5;
@@ -204,7 +205,7 @@ void main() {
     }
   }
   // Ash and dust live in a box that follows the camera: wrap across it instead of respawning.
-  if (t == 3 || t == 6 || t == 8) {
+  if (t == 3 || t == 6 || t == 8 || t == 10) {
     float dx = pn.x - uCamX;
     if (abs(dx) > uWrapHalf) {
       pn.x -= sign(dx) * 2.0 * uWrapHalf;
@@ -275,7 +276,7 @@ void main() {
 
   // Fade in (seconds) and out (fraction of life): nothing pops.
   vec2 fd = t == 1 ? vec2(0.12, 0.35) : t == 2 ? vec2(0.0, 0.5) : t == 3 ? vec2(1.2, 0.12) : t == 4 ? vec2(0.8, 0.6)
-          : t == 5 ? vec2(0.25, 0.6) : t == 6 ? vec2(2.0, 0.25) : t == 7 ? vec2(0.06, 0.7) : t == 8 ? vec2(0.08, 0.02) : vec2(0.0, 0.4);
+          : t == 5 ? vec2(0.25, 0.6) : t == 6 ? vec2(2.0, 0.25) : t == 7 ? vec2(0.06, 0.7) : t == 8 ? vec2(0.08, 0.02) : t == 10 ? vec2(0.5, 0.15) : vec2(0.0, 0.4);
   float fade = (fd.x > 0.0 ? smoothstep(0.0, fd.x, age) : 1.0) * (1.0 - smoothstep(1.0 - fd.y, 1.0, f));
 
   vec3 toCam = cameraPosition - pos;
@@ -296,7 +297,7 @@ void main() {
     vec3 dl = uPlayerPos - pos;
     float d2 = max(dot(dl, dl), t == 3 ? 0.09 : 0.8), dd = sqrt(d2); // smoke and dust: the source has extent
     float win = clamp(1.0 - pow(dd / uPlayerRange, 4.0), 0.0, 1.0);
-    float g = t == 3 ? 0.0 : t == 4 ? 0.4 : t >= 8 ? 0.75 : 0.6;
+    float g = t == 3 ? 0.0 : t == 4 ? 0.4 : t == 10 ? 0.45 : t >= 8 ? 0.75 : 0.6;
     vec3 Ep = uPlayerColor * win * win / d2 * hg(dot(-dl / dd, toCam), g);
     vec3 Em = uMoonColor * moonShadow(pos) * hg(dot(-uMoonDir, toCam), g);
     vec3 Ea = mix(uAmbientDown, uAmbientUp, 0.6);
@@ -309,8 +310,8 @@ void main() {
       float cone = 0.3 + 0.7 * smoothstep(0.2, 0.7, dq.y / qd);
       Ep += uSodium * L.w * clamp(1.0 - pow(qd / 16.0, 4.0), 0.0, 1.0) / q2 * hg(dot(-dq / qd, toCam), g) * cone;
     }
-    float albedo = t == 3 ? 0.08 : t == 4 ? 0.05 : t >= 8 ? 0.9 : 0.15;
-    float op = t == 3 ? 0.95 : t == 4 ? 0.13 : t >= 8 ? 0.22 : 0.6;
+    float albedo = t == 3 ? 0.08 : t == 4 ? 0.05 : t == 10 ? 0.85 : t >= 8 ? 0.9 : 0.15;
+    float op = t == 3 ? 0.95 : t == 4 ? 0.13 : t == 10 ? 0.8 : t >= 8 ? 0.22 : 0.6;
     float a = op * min(bright, 1.0);
     col = vec4(albedo * (Ea + Ep + Em) * 0.3183 * a, a);
   }
@@ -323,7 +324,7 @@ void main() {
 
   vec4 cc = projectionMatrix * viewMatrix * vec4(pos, 1.0);
   if (cc.w < 0.4) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
-  float shutter = t == 2 ? uShutter * 1.4 : t == 8 ? uShutter * 3.0 : t == 3 || t == 4 || t == 6 ? 0.0 : uShutter;
+  float shutter = t == 2 ? uShutter * 1.4 : t == 8 ? uShutter * 3.0 : t == 10 ? uShutter * 0.45 : t == 3 || t == 4 || t == 6 ? 0.0 : uShutter;
   vec4 cp = projectionMatrix * viewMatrix * vec4(pos - vel * shutter, 1.0);
   vec2 sc = cc.xy / cc.w * 0.5 * uRes, sp = cp.xy / max(cp.w, 0.4) * 0.5 * uRes;
   vec2 d = sc - sp;
@@ -331,7 +332,7 @@ void main() {
   float rTrue = size * uProjScale / cc.w;
   float coc = min(uCocScale * abs(cc.w - uFocus) / cc.w, uCocMax);
   if (t == 4) coc *= 0.3;
-  if (t >= 8) coc *= 0.12; // rain stays a streak (a defocused drop is nearly invisible, and its disc costs fill)
+  if (t == 8 || t == 9) coc *= 0.12; // rain stays a streak (a defocused drop is nearly invisible, and its disc costs fill)
   float r = max(sqrt(rTrue * rTrue + coc * coc), uMinPx);
   float area = min(1.0, (rTrue * rTrue) / (r * r));
   float halfL = 0.5 * L;

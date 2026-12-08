@@ -118,7 +118,7 @@ export class Player {
   readonly light: THREE.PointLight;
   /** Short-range light that the cloak does shadow: slits of light on the ground and cloth self-shadowing. */
   readonly leak: THREE.PointLight;
-  private readonly cloth: Cloth;
+  readonly cloth: Cloth;
   private readonly cloakMesh: THREE.Mesh;
   private readonly torso: THREE.Mesh; private readonly neck: THREE.Mesh; private readonly head: THREE.Mesh;
   private readonly thigh: THREE.Mesh[]; private readonly shin: THREE.Mesh[]; private readonly footM: THREE.Mesh[];

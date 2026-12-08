@@ -51,7 +51,7 @@ export function rockGeometry(rng: Rng): THREE.BufferGeometry {
 }
 
 // Far mountain ridge: a curtain of ridged noise with a sloped back.
-function ridgeGeometry(seed: number, z0: number, halfW: number, peak: number): THREE.BufferGeometry {
+export function ridgeGeometry(seed: number, z0: number, halfW: number, peak: number): THREE.BufferGeometry {
   const n = valueNoise2D(seed);
   const nx = 600, nz = 24, depth = peak * 2.5;
   const pos: number[] = [];

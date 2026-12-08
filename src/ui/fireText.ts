@@ -9,10 +9,13 @@ import { noiseGLSL } from '../shaders/noise.glsl';
 export type FireStyle = 'ember' | 'flame' | 'radiance' | 'lightning';
 const STYLE_ID: Record<FireStyle, number> = { ember: 0, flame: 1, radiance: 2, lightning: 3 };
 /** Default style for a luminance value: faint ember, living flame, white-gold radiance. */
+/** The storm peaks (and later the late game) set 'lightning': every label takes the electric treatment. */
+export const textBiome: { style: FireStyle | null } = { style: null };
 export function styleForLuminance(l: number): FireStyle {
   // ?textstyle=ember|flame|radiance|lightning forces one style (for captures of all four).
   const forced = new URLSearchParams(location.search).get('textstyle') as FireStyle | null;
   if (forced && forced in STYLE_ID) return forced;
+  if (textBiome.style) return textBiome.style;
   return l < 0.25 ? 'ember' : l < 0.6 ? 'flame' : 'radiance';
 }
 

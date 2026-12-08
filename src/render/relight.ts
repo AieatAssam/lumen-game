@@ -13,6 +13,7 @@ export function firePoint(l: Landmark, out: THREE.Vector3): THREE.Vector3 {
   if (l.kind === 'brazier') return out.set(l.x, l.y + 1.0, l.z);
   if (l.kind === 'emberTree') return out.set(l.x, l.y + 2.4, l.z);
   if (l.kind === 'crystal') return out.set(l.x, l.y + 1.3, l.z);
+  if (l.kind === 'beacon') return out.set(l.x, l.y + 2.05, l.z);
   if (l.kind === 'streetLamp') return out.set(l.x + 1.15 * Math.cos(l.ry), l.y + 4.82, l.z - 1.15 * Math.sin(l.ry));
   const ry = l.ry;
   return out.set(l.x + 0.48 * Math.cos(ry), l.y + 2.5, l.z - 0.48 * Math.sin(ry));

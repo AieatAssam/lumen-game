@@ -148,6 +148,9 @@ export class Cloth {
     this.dPrev.x = -this.dPrev.x;
   }
 
+  /** World-space wind acceleration along x (m/s²); 0: still air. */
+  wind = 0;
+  private windPhase = 0;
   step(dt: number, body: ClothBody, frame: ClothFrame, ground: Ground, boxes: Box[]): void {
     this.snapPrev.set(this.snapCur);
     const f = frame.facing, cT = Math.cos(frame.turn), sT = Math.sin(frame.turn);
@@ -177,6 +180,15 @@ export class Cloth {
       }
     }
     this.dPrev.copy(dCur);
+    // Wind (the storm peaks): a world-space push along x, fluttering along the cloth and in time, in the local frame.
+    if (this.wind !== 0) {
+      this.windPhase += dt;
+      for (let i = 0; i < this.n; i++) {
+        if (this.pinned[i]) continue;
+        const o = i * 3, w = this.wind * dt * dt * (0.65 + 0.35 * Math.sin(this.windPhase * 6.3 + i * 0.41) * Math.sin(this.windPhase * 2.1 + i * 0.13));
+        X[o] += f * cT * w; X[o + 2] += f * sT * w; X[o + 1] += Math.abs(w) * 0.25;
+      }
+    }
 
     const { ca, cb, cl, ck } = this;
     for (let it = 0; it < ITER; it++) {

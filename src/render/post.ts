@@ -117,6 +117,26 @@ function cavernsLUT(saturation: number, size = 32): LookupTexture {
   return new LookupTexture(data, size);
 }
 
+// Storm-peaks grade: slate-blue shadows, near-neutral cold mid-tones, electric white highlights with a hint of blue,
+// low saturation except the figure's warm light, a firm S-curve and blacks lifted toward slate.
+function peaksLUT(saturation: number, size = 32): LookupTexture {
+  const data = new Float32Array(size * size * size * 4);
+  let i = 0;
+  for (let b = 0; b < size; b++) for (let g = 0; g < size; g++) for (let r = 0; r < size; r++) {
+    let c = [r / (size - 1), g / (size - 1), b / (size - 1)];
+    const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    const warm = Math.max(0, c[0] - c[2]) / Math.max(1e-3, Math.max(c[0], c[1], c[2]));
+    c = c.map((v) => l + (v - l) * saturation * (0.7 + 0.5 * warm));
+    const sh = Math.max(0, 1 - l * 2.5), hi = Math.min(1, Math.max(0, (l - 0.4) / 0.6));
+    const shadowTint = [-0.01, 0.0, 0.02], highTint = [-0.012, 0.0, 0.03];
+    c = c.map((v, k) => v + shadowTint[k] * sh + highTint[k] * hi * (1 - warm));
+    c = c.map((v) => { const x = Math.min(1, Math.max(0, v)); return x + 0.28 * x * (1 - x) * (2 * x - 1); });
+    c = [0.009 + c[0] * 0.985, 0.011 + c[1] * 0.984, 0.016 + c[2] * 0.98];
+    data[i++] = c[0]; data[i++] = c[1]; data[i++] = c[2]; data[i++] = 1;
+  }
+  return new LookupTexture(data, size);
+}
+
 const RIPPLES = 4;
 const RIPPLE_LIFE = 0.45;
 
@@ -220,7 +240,7 @@ export function createPost(
   volumetric: VolumetricPass, particles: Pass, focusDistance: number, exposure: number, lensDirt: number, saturation: number,
   biome: 'forest' | 'city' | 'caverns' | 'peaks' = 'forest', afterRender?: Pass,
 ): PostChain {
-  const gradeLUT = biome === 'city' ? cityLUT : biome === 'caverns' ? cavernsLUT : ashForestLUT;
+  const gradeLUT = biome === 'city' ? cityLUT : biome === 'caverns' ? cavernsLUT : biome === 'peaks' ? peaksLUT : ashForestLUT;
   const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: Number(new URLSearchParams(location.search).get('msaa') ?? 2) });
   composer.addPass(new RenderPass(scene, camera));
   if (afterRender) composer.addPass(afterRender); // the city's water, drawn over this frame's opaque copy

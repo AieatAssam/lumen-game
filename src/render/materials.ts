@@ -30,7 +30,7 @@ export const worldUniforms = {
  * player's caustics. Only the caverns turn it on, so the other biomes' shaders are unchanged. */
 export const materialFlags = { caustics: false };
 
-export type SurfaceKind = 'bark' | 'ash' | 'rock' | 'char' | 'asphalt' | 'facade' | 'metal' | 'lampGlass' | 'cave' | 'crystal';
+export type SurfaceKind = 'bark' | 'ash' | 'rock' | 'char' | 'asphalt' | 'facade' | 'metal' | 'lampGlass' | 'cave' | 'crystal' | 'slate' | 'wood';
 
 // Each surface writes height (for bump), albedo, roughness multiplier and emission from world position P and normal N.
 const SURFACES: Record<SurfaceKind, string> = {
@@ -223,6 +223,40 @@ const SURFACES: Record<SurfaceKind, string> = {
     lRough = 0.05;
     lH = 0.0;
     lEmit = refr * absorb * (1.0 - F) + tint * glow * (0.35 + 0.65 * pow(1.0 - NoV, 1.5));
+  `,
+  // Storm-peak slate: dark blue-grey, layered and split along its bedding, wind-scoured streaks, with snow lying on
+  // whatever faces up enough (drifted thicker in hollows, thinner on the windward lips) and rime on the steep faces.
+  // Lightning (uFlash) briefly lifts the snow's sparkle.
+  slate: /* glsl */ `
+    float n = fbm(P * 0.5, 4);
+    float bed = sin(P.y * 4.2 + n * 3.0 + P.x * 0.35) * 0.5 + 0.5;
+    float d = snoise(P * 3.1);
+    float side = 1.0 - abs(N.y);
+    float scour = fbm(vec3(P.x * 0.25, P.y * 2.4, P.z * 0.25), 2);
+    lH = n * 0.6 + bed * 0.22 * side + d * 0.1;
+    vec3 rockC = mix(vec3(0.028, 0.032, 0.04), vec3(0.085, 0.09, 0.1), smoothstep(-0.5, 0.7, n + 0.3 * scour));
+    rockC *= 0.8 + 0.3 * bed * side;
+    float drift = fbm(P * 0.9 + 9.0, 3);
+    float bands = fbm(vec3(P.x * 0.02, P.y * 0.06, P.z * 0.02), 3); // rock ribs and bands on the big faces
+    float snow = smoothstep(0.45, 0.75, N.y + 0.22 * drift + 0.1 * d - 0.35 * smoothstep(0.0, 0.5, bands) * (1.0 - N.y));
+    float rime = side * smoothstep(0.35, 0.8, scour + 0.3 * d) * 0.35;
+    vec3 snowC = vec3(0.4, 0.43, 0.48) * (0.85 + 0.15 * snoise(P * 7.0));
+    lAlbedo = mix(rockC, snowC, max(snow, rime));
+    float sparkle = pow(max(0.0, snoise(P * 38.0)), 12.0) * snow;
+    lRough = mix(mix(0.8, 0.45, uWetness * side), 0.6 - 0.3 * sparkle, snow);
+    lH += snow * (drift * 0.3 - 0.2);
+    lEmit = vec3(0.7, 0.8, 1.0) * sparkle * 0.04;
+  `,
+  // Weathered timber and rope: grey, split along the grain, frost in the cracks.
+  wood: /* glsl */ `
+    vec3 an = abs(N);
+    float along = an.y > 0.6 ? P.z : P.x;
+    float grain = fbm(vec3(along * 0.5, P.y * 9.0 + P.x * 9.0, P.z * 9.0), 3);
+    float split = pow(max(0.0, 1.0 - abs(snoise(vec3(along * 0.8, P.y * 14.0, P.x * 14.0)))), 18.0);
+    lH = grain * 0.3 - split * 0.5;
+    lAlbedo = vec3(0.07, 0.062, 0.055) * (0.7 + 0.5 * grain) * (1.0 - 0.6 * split);
+    lAlbedo = mix(lAlbedo, vec3(0.5, 0.54, 0.6), smoothstep(0.7, 0.95, N.y) * 0.6 + split * 0.3);
+    lRough = 0.85;
   `,
   rock: /* glsl */ `
     float n = fbm(P * 0.55, 5);

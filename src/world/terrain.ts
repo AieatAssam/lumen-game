@@ -27,6 +27,7 @@ export function makeGround(level: LevelData): Ground {
   const height = (x: number) => level.height(x);
   if (level.biome === 'city') return makeCityGround(level);
   if (level.biome === 'caverns') return makeCavernGround(level);
+  if (level.biome === 'peaks') return makePeaksGround(level);
   const groundY = (x: number, z: number) => {
     const back = Math.max(0, -z - 1.5); // 0 on the play strip
     const front = Math.max(0, z - 2.5);
@@ -89,6 +90,29 @@ function makeCavernGround(level: LevelData): Ground {
     y -= 30 * THREE.MathUtils.smoothstep(back, a - 1.2 + lip, a + 0.6 + lip) * (1 - THREE.MathUtils.smoothstep(back, b - 0.6 + lip, b + 1.4 + lip));
     y += THREE.MathUtils.smoothstep(back, b, 260) * (14 + fbm2(n2, x * 0.01, z * 0.01, 3) * 10);
     y -= front * front * 0.05;
+    return y;
+  };
+  return { height, groundY, killY: (x) => level.killY(x), boxes: [], level };
+}
+
+/** The ridge: the strip's ground, rough snow and rock just behind it, then a cliff into the cloud-filled valley, and
+ * mountains rising beyond. In front it falls away steeply under the lens. */
+function makePeaksGround(level: LevelData): Ground {
+  const base = baseHeight(level.seed, 'peaks');
+  const n2 = valueNoise2D(level.seed ^ 0x7a11);
+  const height = (x: number) => level.height(x);
+  const groundY = (x: number, z: number) => {
+    const back = Math.max(0, -z - 1.5), front = Math.max(0, z - 2.2);
+    const near = back < 6 ? height(x) : 0;
+    let y = back < 6 ? near + (base(x) - near) * THREE.MathUtils.smoothstep(back, 0, 6) : base(x);
+    y += fbm2(n2, x * 0.2, z * 0.2, 4) * (0.2 + Math.min(back, 12) * 0.12) * Math.min(1, back / 2 + 0.1);
+    const lip = 8 + 5 * fbm2(n2, x * 0.03, 7.7, 3);
+    y += THREE.MathUtils.smoothstep(back, 1.5, lip - 2) * 1.2 * (0.5 + fbm2(n2, x * 0.11, 3.3, 2)); // crags along the lip
+    y -= 70 * THREE.MathUtils.smoothstep(back, lip, lip + 16 + 6 * fbm2(n2, x * 0.05, 1.1, 2)); // the cliff
+    // Beyond the valley the far side rises in ridged spurs.
+    const far = THREE.MathUtils.smoothstep(back, 160, 1400);
+    if (far > 0) { const r = 1 - Math.abs(fbm2(n2, x * 0.004 + 50, z * 0.006, 4)); y += far * (r * r * 80 + 5); }
+    y -= front * front * 0.45 + front * 1.2;
     return y;
   };
   return { height, groundY, killY: (x) => level.killY(x), boxes: [], level };
