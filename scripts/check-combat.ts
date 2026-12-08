@@ -1,6 +1,6 @@
 // Assert-based check for combat rules. Run via `npm run check`.
 import assert from 'node:assert/strict';
-import { COMBAT, CRAWLER, hitCrawler, lungeLive, newCrawler, thinkCrawler, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash } from '../src/game/combat.ts';
+import { COMBAT, CRAWLER, SHARD, hitCrawler, lungeLive, newCrawler, thinkCrawler, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash } from '../src/game/combat.ts';
 
 // Damage and invulnerability window.
 {
@@ -139,4 +139,21 @@ console.log('combat: ok');
   assert.equal(arcLevel(new Set(['dash']), () => 1), 0, 'Arc locked until the Undertow dies');
   assert.equal(arcLevel(new Set(['arc']), (id) => (id === 'arcChain' ? 1 : 0)), 2);
   console.log(`check-combat: Arc chains 3, 8, forks ${l3.length} (cap ${ARC.forkCap}); reach and hop limits hold`);
+}
+
+// Shardback: a frontal swing glances off; the dash, Arc, or a blow from behind or while it reels land.
+{
+  const s = newCrawler(1, true); // faces right
+  assert.equal(s.hp, SHARD.hp);
+  assert.equal(hitCrawler(s, 1, -1, 1), 0, 'a swing from the front glances off');
+  assert.equal(s.mode, 'patrol', 'a glancing blow does not stagger');
+  assert.equal(hitCrawler(s, 1, -1, 2, true), 1, 'the dash pierces the carapace');
+  assert.equal(s.mode, 'stagger');
+  assert.equal(hitCrawler(s, 1, -1, 3), 1, 'reeling, its guard is down');
+  s.mode = 'patrol'; s.dir = 1;
+  assert.equal(hitCrawler(s, 1, 1, 4), 1, 'a blow from behind lands');
+  const t = newCrawler(1, true); let tt = 0;
+  for (thinkCrawler(t, 0.01, 1, 0, true); t.mode !== 'lunge' && tt < 5; tt += 0.01) thinkCrawler(t, 0.01, 1, 0, true);
+  assert.ok(tt >= SHARD.notice + SHARD.telegraph - 0.02, 'a longer telegraph than a crawler');
+  console.log(`check-combat: Shardback guards its front (hp ${SHARD.hp}), dash and Arc pierce, telegraph ${SHARD.telegraph}s`);
 }

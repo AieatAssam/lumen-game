@@ -128,7 +128,10 @@ game.onTeleport = (x) => {
 // Crawlers: every crawler of the level (they wake only inside the streamed window); demos place their own.
 const levelCrawlers: number[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) levelCrawlers.push(...world.level.chunk(i).crawlers);
-const crawlers = new Crawlers(scene, game.phys, world.ground, fx, demo ? DEMOS[demo].crawlers ?? [] : fxMode ? [] : levelCrawlers);
+const levelShards: number[] = [];
+for (let i = 0; i < LEVEL_CHUNKS; i++) levelShards.push(...world.level.chunk(i).shards);
+const crawlers = new Crawlers(scene, game.phys, world.ground, fx, demo ? DEMOS[demo].crawlers ?? [] : fxMode ? [] : levelCrawlers,
+  demo || fxMode ? [] : q.get('shard') ? [START_X + Number(q.get('at') || 0) + 4] : levelShards);
 game.enemies = crawlers;
 const levelFlyers: number[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) levelFlyers.push(...world.level.chunk(i).flyers);

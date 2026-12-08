@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier2d-compat';
-import { CRAWLER, hitCrawler, lungeLive, newCrawler, thinkCrawler, type CrawlerMode, type CrawlerState } from './combat';
+import { CRAWLER, SHARD, guarded, hitCrawler, lungeLive, newCrawler, thinkCrawler, type CrawlerMode, type CrawlerState } from './combat';
 import { ENEMY_GROUPS, type Physics } from './physics';
 import { LimbRig, segmentGeometry, type LimbSpec } from '../render/limbRig';
 import { proceduralMaterial, type CharUniforms } from '../render/materials';
@@ -28,6 +28,30 @@ const LIMBS: LimbSpec[] = [
   { ax: -0.22, ay: -0.05, z: farZ, footZ: -spread, l1: 0.4, l2: 0.54, r: 0.05, rest: -0.4, group: 1, bend: -1 },
 ];
 const SEGS = LIMBS.length * 2;
+/** Shardback: the same rig scaled up, under a crystal carapace. */
+const SK = 1.45;
+const SHARD_LIMBS: LimbSpec[] = LIMBS.map((l) => ({ ...l, ax: l.ax * SK, ay: l.ay * SK, z: l.z * SK, footZ: l.footZ * SK, l1: l.l1 * SK, l2: l.l2 * SK, r: l.r * 1.3 }));
+
+/** Crystal spines along a Shardback's back: hex shards leaning back, longest over the thorax. */
+function spineGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const nz = valueNoise2D(0x5a4d);
+  for (let i = 0; i < 11; i++) {
+    const x = -0.62 + i * 0.11, side = (i % 3) - 1;
+    const len = 0.22 + 0.28 * Math.sin(Math.PI * (i + 1) / 12) + 0.08 * nz(i * 3.1, 0.5);
+    const g = new THREE.ConeGeometry(0.06 + 0.03 * Math.sin(i), len, 6, 1);
+    g.translate(0, len / 2, 0);
+    g.rotateX(side * 0.35); g.rotateZ(0.5 + 0.15 * nz(i, 2.2));
+    g.translate(x, 0.16 + 0.12 * Math.sin(Math.PI * (x + 0.8) / 1.4), side * 0.08);
+    parts.push(g.toNonIndexed());
+  }
+  let n = 0; for (const g of parts) n += g.attributes.position.count;
+  const pos = new Float32Array(n * 3); let o = 0;
+  for (const g of parts) { pos.set(g.attributes.position.array as Float32Array, o); o += g.attributes.position.array.length; }
+  const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.computeVertexNormals(); // flat facets
+  return out;
+}
 
 /** One continuous body: abdomen, waist, thorax and head as a smooth union along x, with plates and a ridged back. */
 export function bodyGeometry(): THREE.BufferGeometry {
@@ -58,6 +82,7 @@ export function bodyGeometry(): THREE.BufferGeometry {
   return g;
 }
 
+let SPINES: THREE.BufferGeometry | undefined;
 const sstep = THREE.MathUtils.smoothstep;
 const lerp = THREE.MathUtils.lerp;
 const _p = spawnParams();
@@ -74,22 +99,26 @@ class Crawler {
   x: number; y: number; vx = 0; vy = 0; knock = 0;
   face: number; active = true; deathT = 0; hitFlash = 0;
   private prevMode: CrawlerMode = 'patrol';
-  private readonly pitch = new Spring(); private readonly ride = new Spring(RIDE); private readonly bend = new Spring();
+  private readonly pitch = new Spring(); private readonly ride: Spring; private readonly bend = new Spring();
   private readonly faceS: Spring;
   private rideY = 0; private prevRideY = 0; private prevFace = 1;
   private age = 0;
+  private readonly k: number; private readonly RIDE: number;
+  spines?: THREE.Mesh; glint = 0;
 
-  constructor(readonly home: number, dir: number, ground: Ground, phys: Physics, surface: (x: number, y: number) => number, geo: THREE.BufferGeometry) {
-    this.s = newCrawler(dir);
+  constructor(readonly home: number, dir: number, ground: Ground, phys: Physics, surface: (x: number, y: number) => number, geo: THREE.BufferGeometry, spineMat?: THREE.Material) {
+    this.s = newCrawler(dir, !!spineMat);
+    this.k = spineMat ? SK : 1; this.RIDE = RIDE * this.k; this.ride = new Spring(this.RIDE);
     this.face = dir; this.faceS = new Spring(dir); this.prevFace = dir;
     this.x = home; this.y = ground.height(home) + R;
     this.body = phys.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(this.x, this.y));
     this.collider = phys.world.createCollider(RAPIER.ColliderDesc.ball(R).setCollisionGroups(ENEMY_GROUPS), this.body);
-    this.rig = new LimbRig(LIMBS, surface);
-    this.rideY = this.prevRideY = ground.height(home) + RIDE;
+    this.rig = new LimbRig(spineMat ? SHARD_LIMBS : LIMBS, surface);
+    this.rideY = this.prevRideY = ground.height(home) + this.RIDE;
     this.rig.place(this.x, this.rideY, dir);
     this.mesh = new THREE.Mesh(geo, proceduralMaterial('char', 0.05, { roughness: 1 }, true, this.u));
     this.mesh.castShadow = this.mesh.receiveShadow = true;
+    if (spineMat) { this.spines = new THREE.Mesh(SPINES ??= spineGeometry(), spineMat); this.spines.castShadow = true; this.mesh.add(this.spines); }
     this.age = home * 1.7; // breathing phase differs per crawler
   }
 
@@ -115,11 +144,11 @@ class Crawler {
     this.x += m.x; this.y += m.y;
     this.body.setNextKinematicTranslation({ x: this.x, y: this.y });
 
-    if (lungeLive(s) && Math.abs(px - this.x) < 0.95 && Math.abs(py - (this.y + 0.25)) < 1.05) { s.lungeHit = true; hurt(1, this.x); this.vx = 0; this.knock = -s.dir * 2.5; } // recoils off the blow
+    if (lungeLive(s) && Math.abs(px - this.x) < 0.95 * this.k && Math.abs(py - (this.y + 0.25)) < 1.05 * this.k) { s.lungeHit = true; hurt(1, this.x); this.vx = 0; this.knock = -s.dir * 2.5; } // recoils off the blow
 
     // Pose springs. Telegraph: the front rears and the back arches while it sinks onto its legs; lunge: nose down,
     // stretched; recover: sagging; stagger: thrown back; death: collapses flat.
-    const tm = s.t;
+    const tm = s.t, RIDE = this.RIDE;
     let pitchT = 0, rideT = RIDE, bendT = 0.04 * Math.sin(this.age * 2.4);
     switch (s.mode) {
       case 'notice': pitchT = 0.22 * sstep(tm, 0, 0.15); bendT = 0.1; break;
@@ -138,21 +167,24 @@ class Crawler {
     this.face = face;
 
     const airborne = !kcc.computedGrounded();
-    this.rideY = airborne ? this.y + RIDE - R : lerp(this.rideY, this.rig.groundUnder() + ride, 1 - Math.exp(-18 * dt));
+    this.rideY = airborne ? this.y + this.RIDE - R : lerp(this.rideY, this.rig.groundUnder() + ride, 1 - Math.exp(-18 * dt));
     this.rig.x = this.x; this.rig.y = this.rideY; this.rig.pitch = pitch; this.rig.face = face;
     const sp = Math.abs(this.vx + kx);
     this.rig.stepFeet(dt, this.vx + kx, THREE.MathUtils.clamp(0.3 - sp * 0.035, 0.08, 0.3), 0.08 + 0.02 * sp, 0.16 + 0.035 * sp);
 
     // Seams: a dim smoulder, building through the telegraph (the warning), hottest in the lunge, flaring on a hit.
     this.hitFlash *= Math.exp(-8 * dt);
-    const tele = s.mode === 'telegraph' ? sstep(tm, 0, CRAWLER.telegraph) : 0;
+    const tele = s.mode === 'telegraph' ? sstep(tm, 0, (s.guard ? SHARD : CRAWLER).telegraph) : 0;
     this.u.uHeat.value = 0.18 + 1.6 * tele * tele + (s.mode === 'lunge' ? 1.4 : 0) + this.hitFlash;
+    this.glint *= Math.exp(-10 * dt);
+    if (this.spines) (this.spines.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.6 + 6 * tele * tele + (s.mode === 'lunge' ? 4 : 0) + 8 * this.glint;
 
     if (s.mode === 'dead') {
       this.deathT += dt;
       this.u.uDissolve.value = 1.05 * sstep(this.deathT, 0.08, 0.95);
       this.u.uHeat.value = 3 * Math.exp(-this.deathT * 2);
       this.rig.legScale = 1 - sstep(this.deathT, 0.15, 0.75);
+      this.spines?.scale.setScalar(Math.max(0.001, 1 - sstep(this.deathT, 0.02, 0.35)));
       // Flakes and embers shed from the dissolving body.
       if (this.deathT < 0.9 && Math.round(this.deathT * 60) % 3 === 0) {
         Object.assign(_p, { x: this.x, y: this.rideY + 0.05, z: 0, bx: 0.5, by: 0.15, bz: 0.25, vx: 0, vy: 0.8, vz: 0, velSpread: 0.6, temperature: 0, brightness: 1, life: 4, size: 0.02, resting: false, randomAge: false });
@@ -172,6 +204,10 @@ class Crawler {
     Object.assign(_p, { by: 0.1, vy: 0.5, velSpread: 0.3, temperature: 0, brightness: 0.9, life: 5, size: 0.35 });
     fx.burst('smoke', 10, _p);
     fx.windImpulse(this.x, this.rideY, 0, 3.5, 8);
+    if (this.spines) { // the carapace shatters into crystal light
+      Object.assign(_p, { by: 0.3, vy: 2.2, velSpread: 2.4, temperature: -0.6, brightness: 24, life: 2.4, size: 0.02 });
+      fx.burst('mote', 90, _p);
+    }
   }
 
   /** Hit-stop: hold this tick's pose so render interpolation has nothing to blend. */
@@ -188,11 +224,12 @@ class Crawler {
     this.mesh.position.set(this.rig.lerpX(alpha), ry, 0);
     this.mesh.rotation.set(0, 0, this.rig.lerpPitch(alpha) * Math.sign(fs));
     const breathe = 1 + 0.025 * Math.sin(this.age * 2.4);
-    this.mesh.scale.set(fs, breathe, 1 / Math.sqrt(breathe));
+    this.mesh.scale.set(fs * this.k, breathe * this.k, this.k / Math.sqrt(breathe));
   }
 
-  strike(dmg: number, fromDir: number, id: number): number {
-    const dealt = hitCrawler(this.s, dmg, fromDir, id);
+  strike(dmg: number, fromDir: number, id: number, pierce = false): number {
+    if (this.s.mode !== 'dead' && this.s.lastStrike !== id && guarded(this.s, fromDir, pierce)) { this.glint = 1; this.knock = fromDir * 1.2; }
+    const dealt = hitCrawler(this.s, dmg, fromDir, id, pierce);
     if (dealt > 0) { this.knock = fromDir * (this.s.mode === 'dead' ? 5 : 4.2); this.vy = 2.2; this.hitFlash = 2.5; }
     return dealt;
   }
@@ -210,13 +247,15 @@ export class Crawlers {
   lo = -Infinity; hi = Infinity;
   private on(c: Crawler): boolean { return c.active && c.home >= this.lo && c.home <= this.hi; }
 
-  constructor(scene: THREE.Scene, phys: Physics, ground: Ground, private readonly fx: Particles, xs: number[]) {
+  constructor(scene: THREE.Scene, phys: Physics, ground: Ground, private readonly fx: Particles, xs: number[], shards: number[] = []) {
     const surface = (x: number, y: number) => surfaceAt(ground, x, y - RIDE);
     const geo = bodyGeometry();
     this.kcc = phys.world.createCharacterController(0.02);
     this.kcc.setMaxSlopeClimbAngle(55 * Math.PI / 180);
     this.kcc.enableSnapToGround(0.2);
-    xs.forEach((x, i) => { const c = new Crawler(x, i % 2 ? 1 : -1, ground, phys, surface, geo); this.list.push(c); scene.add(c.mesh); });
+    const spineMat = new THREE.MeshStandardMaterial({ color: 0x6a4cc8, emissive: 0x7a5cff, emissiveIntensity: 0.6, roughness: 0.15, metalness: 0.1, flatShading: true });
+    xs = [...xs, ...shards];
+    xs.forEach((x, i) => { const c = new Crawler(x, i % 2 ? 1 : -1, ground, phys, surface, geo, i >= xs.length - shards.length ? spineMat : undefined); this.list.push(c); scene.add(c.mesh); });
     const legMat = proceduralMaterial('char', 0.03, { roughness: 1 }, true, { uHeat: { value: 0.1 }, uDissolve: { value: 0 }, uDissolveY: { value: 0 }, uBend: { value: 0 } });
     this.legs = new THREE.InstancedMesh(segmentGeometry(), legMat, Math.max(1, xs.length) * SEGS);
     this.legs.count = xs.length * SEGS;
@@ -238,7 +277,7 @@ export class Crawlers {
 
   /** Live targets for an Arc cast. */
   arcTargets(out: { x: number; y: number; hit: (dmg: number, dir: number, id: number) => void }[], onHit: (h: CrawlerHit) => void): void {
-    for (const c of this.list) if (this.on(c) && c.s.mode !== 'dead') out.push({ x: c.x, y: c.y + 0.3, hit: (d, dir, id) => { if (c.strike(d, dir, id) > 0) { this.hit.x = c.x; this.hit.y = c.y + 0.3; this.hit.killed = c.s.mode === 'dead'; onHit(this.hit); } } });
+    for (const c of this.list) if (this.on(c) && c.s.mode !== 'dead') out.push({ x: c.x, y: c.y + 0.3, hit: (d, dir, id) => { if (c.strike(d, dir, id, true) > 0) { this.hit.x = c.x; this.hit.y = c.y + 0.3; this.hit.killed = c.s.mode === 'dead'; onHit(this.hit); } } });
   }
   freeze(): void { for (const c of this.list) if (this.on(c)) c.freeze(); }
 
@@ -246,12 +285,12 @@ export class Crawlers {
    * A strike sweeping play-plane x from xa to xb at height y (swing or dash). Calls onHit for each crawler hit.
    * Returns the number hit.
    */
-  strike(xa: number, xb: number, y: number, dmg: number, fromDir: number, id: number, onHit: (h: CrawlerHit) => void): number {
+  strike(xa: number, xb: number, y: number, dmg: number, fromDir: number, id: number, onHit: (h: CrawlerHit) => void, pierce = false): number {
     const lo = Math.min(xa, xb) - 0.55, hi = Math.max(xa, xb) + 0.55;
     let n = 0;
     for (const c of this.list) {
       if (!this.on(c) || c.x < lo || c.x > hi || Math.abs(c.y + 0.25 - y) > 1.25) continue;
-      if (c.strike(dmg, fromDir, id) > 0) {
+      if (c.strike(dmg, fromDir, id, pierce) > 0) {
         n++;
         this.hit.x = c.x; this.hit.y = c.y + 0.3; this.hit.killed = c.s.mode === 'dead';
         onHit(this.hit);

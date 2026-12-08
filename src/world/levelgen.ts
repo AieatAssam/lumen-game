@@ -69,6 +69,8 @@ export interface ChunkData {
   crawlers: number[];
   /** Flyer beat centres (the city). */
   flyers: number[];
+  /** Shardbacks (the caverns): armoured crawlers. */
+  shards: number[];
   /** Checkpoint x if this chunk holds a rest spot. */
   rest: number | null;
   landmarks: Landmark[];
@@ -112,7 +114,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
   const rng = chunkRng(seed, index, 1);
   const heights = new Float32Array(SAMPLES + 1);
   for (let k = 0; k <= SAMPLES; k++) heights[k] = base(x0 + k * STEP);
-  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], flyers: [], rest: null, landmarks: [], motes: [] };
+  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], flyers: [], shards: [], rest: null, landmarks: [], motes: [] };
   const at = (u: number) => heights[Math.round(u / STEP)];
   const maxIn = (u0: number, u1: number) => { let m = -Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.max(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
   const minIn = (u0: number, u1: number) => { let m = Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.min(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
@@ -308,6 +310,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
       case 'encounter': {
         flatten(A + 2, B - 2, 3);
         crawlers(4 + Math.floor(d * 5 * rng() + 2 * d), A + 2, B - 2); // swarms Arc chains through
+        for (let n = rng() < 0.3 + 0.5 * d ? 2 : 1; n > 0; n--) c.shards.push(x0 + range(rng, A + 3, B - 3));
         for (let n = rng() < 0.4 + 0.4 * d ? 2 : 1; n > 0; n--) c.flyers.push(x0 + range(rng, A + 4, B - 4));
         if (rng() < 0.5) crys(range(rng, A, B));
         break;

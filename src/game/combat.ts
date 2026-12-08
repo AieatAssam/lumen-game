@@ -104,6 +104,9 @@ export const CRAWLER = {
   hp: 3, sight: 8.5, lose: 13, patrolRange: 3.5, patrolSpeed: 0.8, approachSpeed: 2.4, lungeRange: 3.0,
   notice: 0.45, telegraph: 0.6, lunge: 0.34, lungeSpeed: 9.5, recover: 0.85, stagger: 0.42, deathTime: 1.4,
 };
+// Shardback (the crystal caverns): a heavier crawler under a crystal carapace. Its front is guarded: a swing from
+// the side it faces glances off (the dash and Arc pierce it); it telegraphs longer and charges harder.
+export const SHARD = { ...CRAWLER, hp: 5, sight: 9.5, approachSpeed: 2.0, lungeRange: 3.6, telegraph: 0.9, lunge: 0.42, lungeSpeed: 12, recover: 1.1 };
 export type CrawlerMode = 'patrol' | 'notice' | 'approach' | 'telegraph' | 'lunge' | 'recover' | 'stagger' | 'dead';
 export interface CrawlerState {
   mode: CrawlerMode;
@@ -112,10 +115,11 @@ export interface CrawlerState {
   dir: number;        // facing, +1 right
   lungeHit: boolean;  // this lunge already landed
   lastStrike: number; // id of the last swing or dash that hit, so one strike hits once
+  guard?: boolean;    // a Shardback: frontal swings glance off
 }
 
-export function newCrawler(dir = 1): CrawlerState {
-  return { mode: 'patrol', t: 0, hp: CRAWLER.hp, dir, lungeHit: false, lastStrike: -1 };
+export function newCrawler(dir = 1, guard = false): CrawlerState {
+  return { mode: 'patrol', t: 0, hp: guard ? SHARD.hp : CRAWLER.hp, dir, lungeHit: false, lastStrike: -1, guard };
 }
 
 function enter(s: CrawlerState, m: CrawlerMode): void { s.mode = m; s.t = 0; }
@@ -126,7 +130,7 @@ function enter(s: CrawlerState, m: CrawlerMode): void { s.mode = m; s.t = 0; }
  */
 export function thinkCrawler(s: CrawlerState, dt: number, toPlayer: number, fromHome: number, playerAlive: boolean): number {
   s.t += dt;
-  const d = Math.abs(toPlayer), C = CRAWLER;
+  const d = Math.abs(toPlayer), C = s.guard ? SHARD : CRAWLER;
   switch (s.mode) {
     case 'dead': return 0;
     case 'stagger': if (s.t >= C.stagger) enter(s, 'approach'); return 0;
@@ -146,6 +150,11 @@ export function thinkCrawler(s: CrawlerState, dt: number, toPlayer: number, from
   }
 }
 
+/** A Shardback's carapace turns this strike: an unpiercing blow from the side it faces, unless it is reeling. */
+export function guarded(s: CrawlerState, fromDir: number, pierce: boolean): boolean {
+  return !!s.guard && !pierce && fromDir === -s.dir && s.mode !== 'recover' && s.mode !== 'stagger';
+}
+
 /** The lunge can still land this tick. */
 export function lungeLive(s: CrawlerState): boolean { return s.mode === 'lunge' && !s.lungeHit; }
 
@@ -153,9 +162,10 @@ export function lungeLive(s: CrawlerState): boolean { return s.mode === 'lunge' 
  * A strike (swing or dash, identified by strikeId) from direction fromDir (+1: attacker on the left).
  * Returns damage dealt; a strike hits once. Interrupts any action with a stagger; zero hp kills.
  */
-export function hitCrawler(s: CrawlerState, amount: number, fromDir: number, strikeId: number): number {
+export function hitCrawler(s: CrawlerState, amount: number, fromDir: number, strikeId: number, pierce = false): number {
   if (s.mode === 'dead' || s.lastStrike === strikeId || amount <= 0) return 0;
   s.lastStrike = strikeId;
+  if (guarded(s, fromDir, pierce)) return 0;
   const dealt = Math.min(amount, s.hp);
   s.hp -= dealt;
   s.dir = -fromDir || s.dir; // turns to face the attacker
