@@ -36,7 +36,7 @@ export interface SpawnParams {
   bx: number; by: number; bz: number;
   /** Base velocity, m/s, plus a random velocity inside a ball of radius velSpread. */
   vx: number; vy: number; vz: number; velSpread: number;
-  /** Black-body temperature in kelvin (emissive types: ember, spark, mote, ring). */
+  /** Black-body temperature in kelvin (emissive types: ember, spark, mote, ring). Negative: crystal light, -0 violet to -1 cyan. */
   temperature: number;
   /** Emission multiplier (emissive types, log-distributed per particle around it) or opacity (ash, smoke, dust). */
   brightness: number;
@@ -288,7 +288,8 @@ void main() {
     float e = bright * pow(cool, 4.0);
     if (t == 1) e *= 0.75 + 0.25 * sin(uTime * (9.0 + 14.0 * hs.x) + hs.y * 40.0); // flicker
     if (t == 5) e *= 0.6 + 0.4 * sin(uTime * 3.0 + hs.x * 30.0);
-    col = vec4(blackbody(temp * cool) * e, 0.0);
+    // A negative temperature is crystal light, not heat: -0 violet to -1 cyan (the caverns).
+    col = vec4((temp < 0.0 ? mix(vec3(0.6, 0.22, 1.0), vec3(0.12, 0.8, 1.0), min(1.0, -temp)) : blackbody(temp * cool)) * e, 0.0);
   } else {
     // Lit: wrapped-diffuse flakes, forward-scattering smoke and dust. Player point light, moon (shadowed),
     // and a hemisphere ambient.

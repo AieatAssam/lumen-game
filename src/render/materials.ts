@@ -19,9 +19,18 @@ export const worldUniforms = {
   /** Lit street lamps near the camera (xyz the lamp head, w its intensity; 0: unused), for fog and rain. The real
    * PointLights that light surfaces are a pool in world/city.ts; this mirrors them. */
   uLamps: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
+  /** Colour a relit landmark throws on its surroundings (fire; the caverns' crystals ring cyan). */
+  uRelitColor: { value: new THREE.Color(1.0, 0.5, 0.2) },
+  /** Crystal caverns: the player's light focused through the crystals. xyz the light, w strength (0: off). */
+  uCaustic: { value: new THREE.Vector4() },
+  uCausticColor: { value: new THREE.Color(1, 1, 1) },
 };
 
-export type SurfaceKind = 'bark' | 'ash' | 'rock' | 'char' | 'asphalt' | 'facade' | 'metal' | 'lampGlass';
+/** Set before building a biome's materials: every procedural surface (not creatures or crystals) then receives the
+ * player's caustics. Only the caverns turn it on, so the other biomes' shaders are unchanged. */
+export const materialFlags = { caustics: false };
+
+export type SurfaceKind = 'bark' | 'ash' | 'rock' | 'char' | 'asphalt' | 'facade' | 'metal' | 'lampGlass' | 'cave' | 'crystal';
 
 // Each surface writes height (for bump), albedo, roughness multiplier and emission from world position P and normal N.
 const SURFACES: Record<SurfaceKind, string> = {
@@ -162,6 +171,59 @@ const SURFACES: Record<SurfaceKind, string> = {
       lEmit += uEmberColor * 1.6 * smoothstep(uDissolve + 0.12, uDissolve, dn);
     }
   `,
+  // Cave limestone: dark violet-grey, flowstone streaks running down the faces, strata, wet sheen, dust on what faces
+  // up, and thin veins of crystal that glow faintly (more as the world relights).
+  cave: /* glsl */ `
+    float n = fbm(P * 0.45, 4);
+    float d = snoise(P * 2.6);
+    float flow = fbm(vec3(P.x * 1.8, P.y * 0.15, P.z * 1.8), 2);
+    float strata = sin(P.y * 3.1 + n * 4.0) * 0.5 + 0.5;
+    float side = 1.0 - abs(N.y);
+    lH = n * 0.7 + d * 0.12 + flow * 0.3 * side + strata * 0.1;
+    vec3 base = mix(vec3(0.022, 0.019, 0.032), vec3(0.11, 0.1, 0.125), smoothstep(-0.55, 0.7, n + 0.35 * flow));
+    base *= 0.8 + 0.3 * strata * side;
+    base = mix(base, vec3(0.15, 0.14, 0.16), smoothstep(0.6, 0.95, N.y) * smoothstep(-0.1, 0.5, d) * 0.6);
+    float wet = uWetness * smoothstep(0.0, 0.5, flow + side * 0.45 - 0.2);
+    lAlbedo = base * (1.0 - 0.45 * wet);
+    lRough = mix(0.88, 0.12, wet);
+    float vein = pow(max(0.0, 1.0 - abs(snoise(P * 2.1 + 31.0))), 90.0) * smoothstep(0.35, 0.75, snoise(P * 0.22 + 5.0));
+    vec3 vc = mix(vec3(0.5, 0.22, 1.0), vec3(0.15, 0.8, 1.0), smoothstep(-0.3, 0.3, snoise(P * 0.07)));
+    lAlbedo = mix(lAlbedo, vc * 0.25, vein * 0.6);
+    lRough = mix(lRough, 0.1, vein);
+    lEmit = vc * vein * uGlow * 0.12;
+  `,
+  // Crystal: refraction of this frame's opaque copy through the facet (bent by the facet normal, absorbed with the
+  // thickness behind it), split per channel (dispersion), a Fresnel rim, and internal glow: a cloudy core and veins.
+  // Dormant crystals (uDormant 1) stay nearly dark until relit; a relit one rings: bright bands travel out from it.
+  crystal: /* glsl */ `
+    vec3 V = normalize(cameraPosition - vLWorld);
+    float NoV = clamp(abs(dot(N, V)), 0.0, 1.0);
+    float zone = fbm(vec3(vLWorld.x * 0.045, 1.0, vLWorld.z * 0.045), 2) * 0.5 + 0.5;
+    vec3 tint = mix(vec3(0.62, 0.3, 1.0), vec3(0.22, 0.85, 1.0), smoothstep(0.35, 0.65, zone));
+    vec3 nv = normalize((viewMatrix * vec4(N, 0.0)).xyz);
+    vec4 sc = uProj * vec4(-vViewPosition, 1.0);
+    vec2 suv = sc.xy / sc.w * 0.5 + 0.5;
+    float thick = clamp(texture2D(tScene, suv).a - vViewPosition.z, 0.0, 4.0);
+    vec2 off = nv.xy * (0.35 + 0.25 * thick) / max(vViewPosition.z, 1.0);
+    vec3 refr = vec3(
+      texture2D(tScene, clamp(suv + off * 0.8, vec2(0.001), vec2(0.999))).r,
+      texture2D(tScene, clamp(suv + off, vec2(0.001), vec2(0.999))).g,
+      texture2D(tScene, clamp(suv + off * 1.22, vec2(0.001), vec2(0.999))).b);
+    vec3 absorb = mix(vec3(1.0), tint, 0.55) * exp(-thick * 0.35 * (1.0 - tint));
+    float cloud = fbm(P * 1.4 + vec3(0.0, uTime * 0.04, 0.0), 3) * 0.5 + 0.5;
+    float veins = pow(max(0.0, 1.0 - abs(snoise(P * vec3(2.2, 0.7, 2.2)))), 7.0);
+    vec3 toL; float rl = relitAt(vLWorld, toL);
+    float dl = length(toL);
+    float ring = rl * (0.55 + 0.45 * sin(dl * 7.0 - uTime * 6.0)) ;
+    float core = cloud * cloud * cloud * 2.5;
+    float glow = mix(0.015 + 0.09 * uGlow, 0.003, uDormant) * (0.15 + core) + veins * mix(0.08 * uGlow, 0.008, uDormant);
+    glow += rl * (1.6 * (0.4 + cloud) + 2.5 * veins) + ring * 1.2;
+    float F = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);
+    lAlbedo = tint * 0.02;
+    lRough = 0.05;
+    lH = 0.0;
+    lEmit = refr * absorb * (1.0 - F) + tint * glow * (0.35 + 0.65 * pow(1.0 - NoV, 1.5));
+  `,
   rock: /* glsl */ `
     float n = fbm(P * 0.55, 5);
     float d = triFbm(P * 3.2, N, 3);
@@ -182,6 +244,9 @@ uniform float uTime, uWetness, uSoot, uGlow, uBump;
 uniform vec3 uEmberColor, uSodium;
 uniform float uWindows;
 uniform vec4 uRelit[${RELIT_SLOTS}];
+uniform vec3 uRelitColor;
+uniform vec4 uCaustic;
+uniform vec3 uCausticColor;
 varying vec3 vLWorld;
 varying vec3 vLNormal;
 // Triplanar FBM: three axis-aligned slices of the 3D noise blended by the normal.
@@ -215,7 +280,30 @@ const RELIT = /* glsl */ `
       lAlbedo = mix(lAlbedo, mix(lifted, green, grow * smoothstep(0.3, 0.9, rl)), rl);
       float dist = max(length(toL), 1.1); // the bowl itself is not lit white
       float face = 0.35 + 0.65 * max(0.0, dot(N, toL / max(dist, 1e-3)));
-      lEmit += lAlbedo * vec3(1.0, 0.5, 0.2) * (7.0 * rl * face / (1.0 + dist * dist));
+      lEmit += lAlbedo * uRelitColor * (7.0 * rl * face / (1.0 + dist * dist));
+    }
+  }
+`;
+
+// Caustics (the caverns): the player's light focused through the crystals, as a dispersed network of bright lines
+// projected from the light. The pattern is a function of the direction from the light, so it sweeps across surfaces
+// as the figure moves and grows as Luminance raises uCaustic.w.
+const CAUSTIC = /* glsl */ `
+  {
+    vec3 cd = vLWorld - uCaustic.xyz;
+    float cdist = length(cd);
+    if (uCaustic.w > 0.0 && cdist < 11.0) {
+      vec3 dir = cd / max(cdist, 1e-3);
+      float facing = max(0.0, -dot(N, dir)) * 0.8 + 0.2;
+      vec3 q = dir * 6.5 + vec3(0.0, uTime * 0.06, uTime * 0.045);
+      vec3 cc;
+      for (int k = 0; k < 3; k++) {
+        vec3 qk = q * (1.0 + 0.014 * float(k));
+        float a = max(0.0, 1.0 - abs(snoise(qk))), b = max(0.0, 1.0 - abs(snoise(qk * 1.9 + 4.1)));
+        cc[k] = pow(a, 16.0) * 1.8 + pow(b, 22.0) * 1.2;
+      }
+      float fall = uCaustic.w * facing / (1.0 + cdist * cdist * 0.3) * smoothstep(11.0, 3.5, cdist);
+      lEmit += (lAlbedo * 3.0 + 0.01) * cc * uCausticColor * fall;
     }
   }
 `;
@@ -227,10 +315,11 @@ export interface CharUniforms { uHeat: { value: number }; uDissolve: { value: nu
  * objectSpace: noise follows the mesh (moving creatures) instead of the world. char: this material's creature uniforms;
  * uBend bends the mesh's local x axis into an arc (a spine) in the vertex shader.
  */
-export function proceduralMaterial(kind: SurfaceKind, bump = 0.02, params: THREE.MeshStandardMaterialParameters = {}, objectSpace = false, char?: CharUniforms): THREE.MeshStandardMaterial {
+export function proceduralMaterial(kind: SurfaceKind, bump = 0.02, params: THREE.MeshStandardMaterialParameters = {}, objectSpace = false, char?: CharUniforms, extra?: Record<string, { value: unknown }>): THREE.MeshStandardMaterial {
+  const caustic = materialFlags.caustics && kind !== 'char' && kind !== 'crystal';
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, ...params });
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, worldUniforms, { uBump: { value: bump } }, char ?? {});
+    Object.assign(shader.uniforms, worldUniforms, { uBump: { value: bump } }, char ?? {}, extra ?? {});
     if (char) shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float uBend;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.y -= uBend * transformed.x * transformed.x;');
@@ -246,12 +335,13 @@ export function proceduralMaterial(kind: SurfaceKind, bump = 0.02, params: THREE
         vLWorld = ${objectSpace ? 'lw.xyz' : '(modelMatrix * lw).xyz'};
         vLNormal = normalize(mat3(modelMatrix) * ln);`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${HEADER}${kind === 'char' ? 'uniform float uHeat, uDissolve, uDissolveY;' : ''}`)
+      .replace('#include <common>', `#include <common>\n${HEADER}${kind === 'char' ? 'uniform float uHeat, uDissolve, uDissolveY;' : ''}${kind === 'crystal' ? 'uniform sampler2D tScene;\nuniform mat4 uProj;\nuniform float uDormant;' : ''}`)
       .replace('#include <map_fragment>', /* glsl */ `
         vec3 P = vLWorld + uSeedOffset; vec3 N = normalize(vLNormal);
         float lH = 0.0; vec3 lAlbedo = vec3(0.5); float lRough = 1.0; vec3 lEmit = vec3(0.0);
         ${SURFACES[kind]}
-        ${kind === 'char' ? '' : RELIT}
+        ${kind === 'char' || kind === 'crystal' ? '' : RELIT}
+        ${caustic ? CAUSTIC : ''}
         diffuseColor.rgb *= lAlbedo;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * lRough;')
       .replace('#include <normal_fragment_maps>', /* glsl */ `#include <normal_fragment_maps>
@@ -266,6 +356,6 @@ export function proceduralMaterial(kind: SurfaceKind, bump = 0.02, params: THREE
         }`)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += lEmit;');
   };
-  m.customProgramCacheKey = () => `lumen-${kind}-${objectSpace}-${!!char}`;
+  m.customProgramCacheKey = () => `lumen-${kind}-${objectSpace}-${!!char}-${caustic}`;
   return m;
 }

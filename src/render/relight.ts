@@ -12,6 +12,7 @@ const FLAMES = 5;
 export function firePoint(l: Landmark, out: THREE.Vector3): THREE.Vector3 {
   if (l.kind === 'brazier') return out.set(l.x, l.y + 1.0, l.z);
   if (l.kind === 'emberTree') return out.set(l.x, l.y + 2.4, l.z);
+  if (l.kind === 'crystal') return out.set(l.x, l.y + 1.3, l.z);
   if (l.kind === 'streetLamp') return out.set(l.x + 1.15 * Math.cos(l.ry), l.y + 4.82, l.z - 1.15 * Math.sin(l.ry));
   const ry = l.ry;
   return out.set(l.x + 0.48 * Math.cos(ry), l.y + 2.5, l.z - 0.48 * Math.sin(ry));
@@ -34,6 +35,11 @@ export class RelightFx {
   ignite(l: Landmark): void {
     this.age.set(l.id, 0);
     const p = firePoint(l, this.v);
+    if (l.kind === 'crystal') { // the crystal wakes: a ring of cold light and a shower of glints
+      this.fx.burst('mote', 90, spawnParams({ x: p.x, y: p.y, z: p.z, bx: 0.4, by: 0.6, bz: 0.3, vy: 0.6, velSpread: 2.2, temperature: -0.8, brightness: 30, life: 1.6, size: 0.01 }));
+      this.fx.shockwave(p.x, p.y - 1, p.z, 0.5);
+      return;
+    }
     if (l.kind === 'streetLamp') { // the lamp strikes: a shower of sparks from the head, and it hums on
       this.fx.burst('spark', 140, spawnParams({ x: p.x, y: p.y - 0.1, z: p.z, bx: 0.15, by: 0.05, bz: 0.1, vy: -0.5, velSpread: 3, temperature: 2600, brightness: 50, life: 1.2, size: 0.006 }));
       this.fx.shockwave(p.x, p.y, p.z, 0.4);
@@ -58,7 +64,7 @@ export class RelightFx {
       const flicker = 0.88 + 0.08 * Math.sin(t * 9.1 + i * 2.3) + 0.04 * Math.sin(t * 23.7 + i);
       const p = firePoint(e.l, this.v);
       slots[i].set(p.x, p.y, p.z, grow * flicker);
-      if (i < FLAMES && e.l.kind === 'streetLamp') { this.flames[i].active = this.cores[i].active = false; continue; }
+      if (i < FLAMES && (e.l.kind === 'streetLamp' || e.l.kind === 'crystal')) { this.flames[i].active = this.cores[i].active = false; continue; }
       if (i < FLAMES) {
         const big = e.l.kind === 'emberTree' ? 1.6 : 1;
         for (const em of [this.flames[i], this.cores[i]]) { em.p.x = p.x; em.p.y = p.y - 0.05; em.p.z = p.z; em.active = true; }

@@ -132,7 +132,9 @@ class Patch {
  * landmark kinds included), the block geometry, and the per-chunk dressing jobs. */
 export interface Dressing {
   ground: THREE.Material; blocks: THREE.Material;
-  bands: { key: string; geo: THREE.BufferGeometry; mat: THREE.Material; cap: number; shadows: boolean }[];
+  bands: { key: string; geo: THREE.BufferGeometry; mat: THREE.Material; cap: number; shadows: boolean; overlay?: boolean }[];
+  /** Where overlay bands go instead of the stream's group (the caverns' crystals, drawn by a pass after the opaque frame). */
+  overlay?: THREE.Group;
   blockGeometry(boxes: ChunkData['boxes'], groundY: (x: number, z: number) => number, seed: number, d: ChunkData): Generator<void, THREE.BufferGeometry | undefined>;
   /** Near dressing of one chunk; landmarks are placed by the stream itself. */
   near(d: ChunkData, ctx: NearCtx): Generator<void>;
@@ -174,7 +176,7 @@ export class LevelStream {
   constructor(private readonly level: LevelData, private readonly ground: Ground, private readonly phys: Physics, private readonly a: Dressing) {
     const span = (b: number, f: number) => Math.ceil((b + f) / CHUNK) + 2;
     for (let i = 0; i < span(NEAR_BEHIND, NEAR_AHEAD); i++) { const p = new Patch(a.ground); this.pool.push(p); this.group.add(p.mesh); }
-    for (const b of a.bands) { const band = new Band(b.geo, b.mat, b.cap, b.shadows); this.bands.set(b.key, band); this.group.add(band.mesh); }
+    for (const b of a.bands) { const band = new Band(b.geo, b.mat, b.cap, b.shadows); this.bands.set(b.key, band); (b.overlay && a.overlay ? a.overlay : this.group).add(band.mesh); }
   }
 
   get liveNear(): number { return [...this.near.values()].filter((c) => c.ready).length; }

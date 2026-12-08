@@ -34,7 +34,7 @@ export interface AshForest extends World {
 }
 
 // Displaced icosphere rock. Vertices are merged first so displacement keeps the surface closed.
-function rockGeometry(rng: Rng): THREE.BufferGeometry {
+export function rockGeometry(rng: Rng): THREE.BufferGeometry {
   const g = mergeVertices(new THREE.IcosahedronGeometry(1, 4));
   const n = valueNoise2D(Math.floor(rng() * 1e9));
   const p = g.attributes.position as THREE.BufferAttribute;

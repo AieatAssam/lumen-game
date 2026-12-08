@@ -97,6 +97,26 @@ function cityLUT(saturation: number, size = 32): LookupTexture {
   return new LookupTexture(data, size);
 }
 
+// Crystal-caverns grade: deep violet shadows, cyan-white highlights, a cool mid-tone, a firm S-curve and blacks lifted
+// toward indigo.
+function cavernsLUT(saturation: number, size = 32): LookupTexture {
+  const data = new Float32Array(size * size * size * 4);
+  let i = 0;
+  for (let b = 0; b < size; b++) for (let g = 0; g < size; g++) for (let r = 0; r < size; r++) {
+    let c = [r / (size - 1), g / (size - 1), b / (size - 1)];
+    const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    const warm = Math.max(0, c[0] - c[2]) / Math.max(1e-3, Math.max(c[0], c[1], c[2])); // the figure's own warm light
+    c = c.map((v) => l + (v - l) * saturation * 1.1);
+    const sh = Math.max(0, 1 - l * 2.4), hi = Math.min(1, Math.max(0, (l - 0.3) / 0.7));
+    const shadowTint = [0.012, -0.012, 0.03], highTint = [-0.035, 0.018, 0.04];
+    c = c.map((v, k) => v + shadowTint[k] * sh + highTint[k] * hi * (1 - 0.7 * warm));
+    c = c.map((v) => { const x = Math.min(1, Math.max(0, v)); return x + 0.26 * x * (1 - x) * (2 * x - 1); });
+    c = [0.009 + c[0] * 0.986, 0.006 + c[1] * 0.988, 0.017 + c[2] * 0.978];
+    data[i++] = c[0]; data[i++] = c[1]; data[i++] = c[2]; data[i++] = 1;
+  }
+  return new LookupTexture(data, size);
+}
+
 const RIPPLES = 4;
 const RIPPLE_LIFE = 0.45;
 
@@ -192,7 +212,7 @@ export function createPost(
   volumetric: VolumetricPass, particles: Pass, focusDistance: number, exposure: number, lensDirt: number, saturation: number,
   biome: 'forest' | 'city' | 'caverns' = 'forest', afterRender?: Pass,
 ): PostChain {
-  const gradeLUT = biome === 'city' ? cityLUT : ashForestLUT;
+  const gradeLUT = biome === 'city' ? cityLUT : biome === 'caverns' ? cavernsLUT : ashForestLUT;
   const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: Number(new URLSearchParams(location.search).get('msaa') ?? 2) });
   composer.addPass(new RenderPass(scene, camera));
   if (afterRender) composer.addPass(afterRender); // the city's water, drawn over this frame's opaque copy

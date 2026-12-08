@@ -26,6 +26,7 @@ export function makeGround(level: LevelData): Ground {
   const base = baseHeight(seed);
   const height = (x: number) => level.height(x);
   if (level.biome === 'city') return makeCityGround(level);
+  if (level.biome === 'caverns') return makeCavernGround(level);
   const groundY = (x: number, z: number) => {
     const back = Math.max(0, -z - 1.5); // 0 on the play strip
     const front = Math.max(0, z - 2.5);
@@ -63,6 +64,31 @@ function makeCityGround(level: LevelData): Ground {
     const bank = THREE.MathUtils.smoothstep(back, 24, 37);
     y = y + (SEA_Y - 1.5 - y) * bank;                                       // down into the flood
     y -= front * front * 0.04;
+    return y;
+  };
+  return { height, groundY, killY: (x) => level.killY(x), boxes: [], level };
+}
+
+/** Cavern floor behind the play strip: the strip's ground blending into the seed's own floor, a crevasse falling away
+ * 8-20 m behind it (crystals glow at its foot), and the far floor rising toward the cavern's back wall. */
+export function cavernChasm(x: number, n2: (x: number, y: number) => number): [number, number] {
+  const c = 13 + 3.5 * fbm2(n2, x * 0.02, 3.1, 2), w = 3.2 + 1.6 * fbm2(n2, x * 0.05, 8.7, 2);
+  return [c - w, c + w];
+}
+function makeCavernGround(level: LevelData): Ground {
+  const base = baseHeight(level.seed, 'caverns');
+  const n2 = valueNoise2D(level.seed ^ 0x7a11);
+  const height = (x: number) => level.height(x);
+  const groundY = (x: number, z: number) => {
+    const back = Math.max(0, -z - 1.5), front = Math.max(0, z - 2.5);
+    const near = back < 6 ? height(x) : 0;
+    let y = back < 6 ? near + (base(x) - near) * THREE.MathUtils.smoothstep(back, 0, 6) : base(x);
+    y += fbm2(n2, x * 0.15, z * 0.15, 4) * (0.25 + Math.min(back, 20) * 0.05) * Math.min(1, back / 2 + 0.1);
+    const [a, b] = cavernChasm(x, n2);
+    const lip = fbm2(n2, x * 0.4, z * 0.4, 2) * 0.6;
+    y -= 30 * THREE.MathUtils.smoothstep(back, a - 1.2 + lip, a + 0.6 + lip) * (1 - THREE.MathUtils.smoothstep(back, b - 0.6 + lip, b + 1.4 + lip));
+    y += THREE.MathUtils.smoothstep(back, b, 260) * (14 + fbm2(n2, x * 0.01, z * 0.01, 3) * 10);
+    y -= front * front * 0.05;
     return y;
   };
   return { height, groundY, killY: (x) => level.killY(x), boxes: [], level };

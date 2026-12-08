@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ashForestFx, buildAshForest, CAMERA_DISTANCE, followMoon, streamLevel, type AshForest, type World } from './world/ashForest';
 import { buildCity, cityFx, setCityRenderer, type City } from './world/city';
+import { buildCaverns, cavernFx, type Caverns } from './world/caverns';
 import { WaterPass } from './render/water';
 import { LevelData, START_X, LEVEL_CHUNKS, type Biome } from './world/levelgen';
 import { Particles, spawnParams, TIER_CAPACITY, type Tier } from './render/particles';
@@ -83,22 +84,22 @@ renderer.info.autoReset = false;
 document.body.appendChild(renderer.domElement);
 
 if (biome === 'city') setCityRenderer(renderer);
-const world: World = biome === 'city' ? buildCity(seed) : buildAshForest(seed, biome);
+const world: World = biome === 'city' ? buildCity(seed) : biome === 'caverns' ? buildCaverns(seed, renderer) : buildAshForest(seed, biome);
 world.player.setLuminance(luminance);
 worldUniforms.uGlow.value = 0.6 + 1.2 * luminance; // embers and cracks flare as the world relights
 const { camera, scene } = world;
 
-const FOG = biome === 'city' ? { ground: 0.011, haze: 0.0013 } : { ground: 0.008, haze: 0.0009 };
+const FOG = biome === 'city' ? { ground: 0.011, haze: 0.0013 } : biome === 'caverns' ? { ground: 0.012, haze: 0.0016 } : { ground: 0.008, haze: 0.0009 };
 const volumetric = new VolumetricPass(camera, world.moon, world.player.light, world.player.leak, {
-  ...FOG, ambient: biome === 'city' ? new THREE.Color(0.0011, 0.0019, 0.002) : new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 140, moonScatter: biome === 'city' ? 1.6 : 4,
+  ...FOG, ambient: biome === 'city' ? new THREE.Color(0.0011, 0.0019, 0.002) : biome === 'caverns' ? new THREE.Color(0.0012, 0.0008, 0.0024) : new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 140, moonScatter: biome === 'city' ? 1.6 : biome === 'caverns' ? 3 : 4,
 }, worldUniforms.uSeedOffset.value, worldUniforms.uTime);
 // SSAOEffect fills its noise texture with Math.random; seed it so the same seed gives the same frame.
 const mathRandom = Math.random;
 Math.random = mulberry32(seed ^ 0x55a0);
 const fx = new Particles(renderer, { tier, seed, camera, playerLight: world.player.light, moon: world.moon, fog: FOG, focus: CAMERA_DISTANCE });
-const post = createPost(renderer, scene, camera, volumetric, fx, CAMERA_DISTANCE, 1.0, Number(q.get('dirt') ?? (biome === 'city' ? 0.07 : 0.2)),
+const post = createPost(renderer, scene, camera, volumetric, fx, CAMERA_DISTANCE, 1.0, Number(q.get('dirt') ?? (biome === 'forest' ? 0.2 : 0.07)),
   0.8 + 0.55 * luminance, // luminance brings colour back into the world
-  biome, biome === 'city' ? new WaterPass(scene, camera, (world as City).water) : undefined);
+  biome, biome === 'city' ? new WaterPass(scene, camera, (world as City).water) : biome === 'caverns' ? new WaterPass(scene, camera, [(world as Caverns).crystals]) : undefined);
 Math.random = mathRandom;
 post.bloom.intensity = 0.7 + 0.9 * luminance;
 // Debug: ?off=ssao,vol,dof,bloom,grade disables passes; ?volonly=1 shows only fog in-scatter.
@@ -307,7 +308,7 @@ addEventListener('keydown', (e) => {
 });
 
 // Particles: the forest's embers, smoke, ash and dust; the player's trail of motes; scripted debug effects.
-const forestFx = biome === 'city' ? cityFx(fx, world as City, stream, progression.relit) : ashForestFx(fx, world as AshForest, stream);
+const forestFx = biome === 'city' ? cityFx(fx, world as City, stream, progression.relit) : biome === 'caverns' ? cavernFx(fx, world as Caverns, stream, progression.relit) : ashForestFx(fx, world as AshForest, stream);
 const trailTemp = 1500 + 2900 * Math.pow(luminance, 0.9) + 600;
 const trail = fx.emitter('mote', spawnParams({ bx: 0.22, by: 0.45, bz: 0.15, vy: 0.2, velSpread: 0.35, temperature: trailTemp, brightness: 4 + 26 * luminance, life: 1.6 + 1.6 * luminance, size: 0.007 }), 3 + 70 * luminance);
 const fxP = spawnParams();
@@ -465,6 +466,8 @@ function frame(): void {
   }, luminance, window.innerWidth, window.innerHeight, startX, running);
   moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
   world.player.updateMatrices();
+  // The caverns: the figure's light focused through the crystals, throwing caustics that grow with Luminance.
+  if (biome === 'caverns') worldUniforms.uCaustic.value.set(world.player.group.position.x, world.player.group.position.y + 0.9, 0.25, 0.35 + 3.2 * luminance);
   // Level streaming: chunk sets follow the camera; geometry builds in a slice of each frame (all at once in step mode,
   // so captures are deterministic). Crawlers wake only inside the loaded window; the moon's shadow follows.
   const w0 = performance.now();
