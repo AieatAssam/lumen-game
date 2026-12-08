@@ -169,7 +169,7 @@ function ringMaterial(): THREE.ShaderMaterial {
       uniform float uTime; varying vec2 vP;
       void main() {
         float r = length(vP), a = atan(vP.y, vP.x);
-        float band = smoothstep(0.55, 0.62, r) * smoothstep(1.0, 0.7, r);
+        float band = smoothstep(0.55, 0.62, r) * (1.0 - smoothstep(0.7, 1.0, r));
         float dust = fbm(vec3(cos(a - uTime * 0.25) * 2.0, sin(a - uTime * 0.25) * 2.0, r * 6.0), 3) * 0.5 + 0.5;
         float hot = exp(-(r - 0.62) * 14.0);
         gl_FragColor = vec4(vec3(1.0, 0.72, 0.38) * band * dust * (0.1 + 0.9 * hot) * 0.35, 1.0);

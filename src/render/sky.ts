@@ -53,7 +53,7 @@ export function createSky(moonDir: THREE.Vector3, seedOffset: { value: THREE.Vec
           vec2 q = vec2(dot(d - uMoonDir, up), dot(d - uMoonDir, cross(up, uMoonDir))) / mr;
           float mu = sqrt(max(1.0 - dot(q, q), 0.0));
           float maria = 0.75 + 0.25 * fbm(vec3(q * 2.5, 4.0), 4);
-          col += moonC * 9.0 * (0.4 + 0.6 * mu) * maria * smoothstep(1.0, 0.97, length(q));
+          col += moonC * 9.0 * (0.4 + 0.6 * mu) * maria * (1.0 - smoothstep(0.97, 1.0, length(q)));
         }
 
         // Cloud deck: projected noise, silver-lit near the moon, fire-lit from below near the horizon.
@@ -116,7 +116,7 @@ export function createCitySky(moonDir: THREE.Vector3, seedOffset: { value: THREE
           col = mix(col, base * (0.7 + 0.5 * c2), cov * 0.95 * smoothstep(-0.05, 0.05, h));
         }
         // Rain curtains: soft vertical bands toward the horizon.
-        float curtain = smoothstep(0.25, 0.0, h) * (0.5 + 0.5 * fbm(vec3(az * 14.0, uTime * 0.05, 1.0), 2));
+        float curtain = (1.0 - smoothstep(0.0, 0.25, h)) * (0.5 + 0.5 * fbm(vec3(az * 14.0, uTime * 0.05, 1.0), 2));
         col = mix(col, hor * 1.2 + vec3(0.02, 0.01, 0.003) * glow, curtain * 0.35);
         gl_FragColor = vec4(col, 1.0);
       }`,

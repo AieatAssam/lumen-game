@@ -52,8 +52,8 @@ const ARC_FRAG = /* glsl */ `
     float r = length(vP);
     float behind = a - uHead;              // the trail lies above the head (where it has been)
     float trail = behind < 0.0 ? smoothstep(-0.12, 0.0, behind) : exp(-behind * 3.6);
-    float band = smoothstep(0.62, 0.92, r) * smoothstep(1.1, 0.95, r);
-    float core = exp(-pow((r - 0.96) * 30.0, 2.0));
+    float band = smoothstep(0.62, 0.92, r) * (1.0 - smoothstep(0.95, 1.1, r));
+    float rc = (r - 0.96) * 30.0; float core = exp(-rc * rc);
     float head = exp(-behind * 9.0) * step(0.0, behind);
     gl_FragColor = vec4(uColor * trail * (band * 0.12 + core * (1.6 + 3.0 * head)) * uFade, 1.0);
   }`;

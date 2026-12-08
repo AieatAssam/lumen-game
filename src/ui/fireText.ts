@@ -65,7 +65,7 @@ void main() {
     coreAmt = 1.2; haloAmt = 1.5; flameAmt = 0.2; shimmer = 0.6;
   } else {                       // lightning: cold blue-white, crackling branches in the letters
     float step12 = floor(t * 12.0);
-    bolt = smoothstep(0.035, 0.0, abs(fbm2(vec3(vUv.x * 7.0, vUv.y * 6.0 + step12 * 0.37, step12 * 0.11))));
+    bolt = (1.0 - smoothstep(0.0, 0.035, abs(fbm2(vec3(vUv.x * 7.0, vUv.y * 6.0 + step12 * 0.37, step12 * 0.11)))));
     hot = vec3(0.95, 0.99, 1.0); mid = vec3(0.4, 0.78, 1.0); edge = vec3(0.1, 0.28, 0.9);
     coreAmt = 1.0 + 2.0 * bolt; haloAmt = 1.0; flameAmt = 1.2;
     flick = 1.0 + 0.25 * step(0.6, hash(vec2(step12, 1.0)));
@@ -79,7 +79,7 @@ void main() {
   vec2 id = floor(g);
   float h = hash(id);
   vec2 f = fract(g) - vec2(hash(id + 3.1), 0.5);
-  float spark = step(0.95, h) * smoothstep(0.12, 0.0, length(f * vec2(1.0, 0.6))) * small;
+  float spark = step(0.95, h) * (1.0 - smoothstep(0.0, 0.12, length(f * vec2(1.0, 0.6)))) * small;
 
   vec3 base = mix(edge, mid, clamp(halo, 0.0, 1.0)) * halo * haloAmt * 0.7;
   vec3 fl = mix(edge, mid, clamp(tongue, 0.0, 1.0)) * tongue * flameAmt;

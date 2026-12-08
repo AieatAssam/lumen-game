@@ -71,7 +71,7 @@ const SURFACES: Record<SurfaceKind, string> = {
     vec3 tone = which < 0.4 ? vec3(0.11, 0.11, 0.105) : which < 0.62 ? vec3(0.1, 0.055, 0.04) : vec3(0.19, 0.18, 0.16);
     vec3 render = tone * (0.55 + 0.6 * smoothstep(-0.6, 0.7, n));
     render *= 0.65 + 0.35 * smoothstep(-0.6, 0.6, streak);
-    render = mix(render, vec3(0.025, 0.04, 0.032), smoothstep(0.4, -1.4, vLWorld.y) * 0.85); // flood line and algae
+    render = mix(render, vec3(0.025, 0.04, 0.032), (1.0 - smoothstep(-1.4, 0.4, vLWorld.y)) * 0.85); // flood line and algae
     vec3 an = abs(N);
     float side = an.x > an.z ? 1.0 : 0.0;
     float u = side > 0.5 ? vLWorld.z : vLWorld.x;
@@ -99,7 +99,7 @@ const SURFACES: Record<SurfaceKind, string> = {
     lit = min(lit, 1.0) * (0.85 + 0.15 * sin(uTime * (h2 > 0.93 ? 30.0 : 0.5) + h * 50.0)) * (1.0 - mull);
     vec3 lamp = h2 < 0.7 ? uSodium * vec3(1.0, 1.15, 1.4) * 0.8 : vec3(0.16, 0.3, 0.28);
     float roomDepth = 0.45 + 0.55 * smoothstep(0.25, 0.8, cf.y) * (0.6 + 0.4 * snoise(vec3(ci * 3.0, 1.0)));
-    float blind = step(0.6, fract(h2 * 3.0)) * smoothstep(0.62, 0.6, cf.y - h * 0.3);
+    float blind = step(0.6, fract(h2 * 3.0)) * (1.0 - smoothstep(0.6, 0.62, cf.y - h * 0.3));
     lH = n * 0.25 + fine * 0.04 - win * 0.9 + frame * 0.5 + mull * 0.4 + band * 0.5 + pil * 0.35;
     vec3 wall = render * (1.0 - 0.45 * grime) * (1.0 + 0.25 * band);
     vec3 glassC = mix(vec3(0.012, 0.014, 0.016), vec3(0.002), broken);
@@ -120,7 +120,7 @@ const SURFACES: Record<SurfaceKind, string> = {
     vec3 toL; float rl = relitAt(vLWorld, toL);
     lAlbedo = vec3(0.02);
     lRough = 0.1;
-    lEmit = uSodium * 14.0 * smoothstep(0.05, 0.5, rl) * smoothstep(0.9, 0.2, length(toL));
+    lEmit = uSodium * 14.0 * smoothstep(0.05, 0.5, rl) * (1.0 - smoothstep(0.2, 0.9, length(toL)));
   `,
   ash: /* glsl */ `
     float big = fbm(P * 0.18, 3);
@@ -133,11 +133,11 @@ const SURFACES: Record<SurfaceKind, string> = {
     vec3 charcoal = vec3(0.028, 0.024, 0.021);
     vec3 ashC = vec3(0.13, 0.116, 0.1) * (0.8 + 0.2 * fine);
     lAlbedo = mix(charcoal * (0.7 + 0.6 * mid), ashC, cover * (1.0 - chunks));
-    float wet = uWetness * smoothstep(-0.1, -0.45, big) * (1.0 - cover);
+    float wet = uWetness * (1.0 - smoothstep(-0.45, -0.1, big)) * (1.0 - cover);
     lAlbedo *= 1.0 - 0.55 * wet;
     lRough = mix(0.97, 0.22, wet);
     float e = smoothstep(0.9, 0.97, snoise(P * 1.7 + 13.0) * 0.5 + 0.5) * (1.0 - cover) * smoothstep(0.2, 0.6, fine * 0.5 + 0.5);
-    lEmit = uEmberColor * e * uGlow * 0.35 * smoothstep(3.0, 0.5, vLWorld.z); // no ember bokeh in the lower foreground
+    lEmit = uEmberColor * e * uGlow * 0.35 * (1.0 - smoothstep(0.5, 3.0, vLWorld.z)); // no ember bokeh in the lower foreground
   `,
   bark: /* glsl */ `
     float n = fbm(P * vec3(5.0, 0.7, 5.0), 4);
@@ -150,7 +150,7 @@ const SURFACES: Record<SurfaceKind, string> = {
     lAlbedo = mix(grey * (0.6 + 0.4 * n), charred, clamp(uSoot + 0.35 * n + 0.15, 0.0, 1.0));
     lAlbedo *= 1.0 - 0.6 * cracks;
     lRough = 0.9 - 0.35 * smoothstep(0.2, 0.7, n);
-    float low = smoothstep(2.2, -0.5, vLWorld.y);
+    float low = (1.0 - smoothstep(-0.5, 2.2, vLWorld.y));
     float patchy = smoothstep(0.4, 0.75, fbm(P * 0.35 + 3.0, 2));
     lEmit = uEmberColor * cracks * low * patchy * uGlow * (0.6 + 0.4 * snoise(P * 2.0));
   `,
@@ -332,7 +332,7 @@ float relitAt(vec3 p, out vec3 toL) {
     vec4 r = uRelit[i];
     if (r.w <= 0.0) continue;
     vec3 d = r.xyz - p;
-    float f = r.w * smoothstep(8.0, 1.5, length(d));
+    float f = r.w * (1.0 - smoothstep(1.5, 8.0, length(d)));
     if (f > k) { k = f; toL = d; }
   }
   return k;
@@ -373,7 +373,7 @@ const CAUSTIC = /* glsl */ `
         float a = max(0.0, 1.0 - abs(snoise(qk))), b = max(0.0, 1.0 - abs(snoise(qk * 1.9 + 4.1)));
         cc[k] = pow(a, 16.0) * 1.8 + pow(b, 22.0) * 1.2;
       }
-      float fall = uCaustic.w * facing / (1.0 + cdist * cdist * 0.3) * smoothstep(11.0, 3.5, cdist);
+      float fall = uCaustic.w * facing / (1.0 + cdist * cdist * 0.3) * (1.0 - smoothstep(3.5, 11.0, cdist));
       lEmit += (lAlbedo * 3.0 + 0.01) * cc * uCausticColor * fall;
     }
   }

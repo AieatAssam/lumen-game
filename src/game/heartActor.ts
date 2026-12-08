@@ -36,7 +36,7 @@ uniform float uT; uniform float uFill; varying vec2 vUv;
 void main() {
   vec2 d = vUv - 0.5; float r = length(d) * 2.0, a = atan(d.y, d.x);
   float rays = 0.6 + 0.4 * sin(a * 9.0 + uT * 0.7) * sin(a * 5.0 - uT * 1.1);
-  float f = smoothstep(1.0, 0.38, r) * exp(-(r - 0.38) * (5.0 - 3.0 * uFill)) * rays;
+  float f = (1.0 - smoothstep(0.38, 1.0, r)) * exp(-(r - 0.38) * (5.0 - 3.0 * uFill)) * rays;
   vec3 c = mix(vec3(1.2, 0.18, 0.02), vec3(3.5, 3.0, 2.4), uFill);
   gl_FragColor = vec4(c * f * (0.25 + 0.75 * uFill * uFill), 1.0);
 }`;

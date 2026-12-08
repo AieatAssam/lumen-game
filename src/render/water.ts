@@ -84,7 +84,7 @@ export function waterMaterial(swell: number): THREE.MeshStandardMaterial {
             float ph = fract(uTime * 1.1 + rh);
             vec2 dc = fract(rc + float(k) * 0.5) - 0.5 - (vec2(fract(rh * 7.3), fract(rh * 3.1)) - 0.5) * 0.5;
             float rr = length(dc);
-            float wave = cos(rr * 55.0 - ph * 18.0) * exp(-rr * 7.0) * (1.0 - ph) * smoothstep(0.0, 0.04, ph) * smoothstep(0.45, 0.2, rr);
+            float wave = cos(rr * 55.0 - ph * 18.0) * exp(-rr * 7.0) * (1.0 - ph) * smoothstep(0.0, 0.04, ph) * (1.0 - smoothstep(0.2, 0.45, rr));
             wn.xz += dc / max(rr, 1e-3) * wave * 0.22;
           }
           wn = normalize(wn);
@@ -136,7 +136,7 @@ export function waterMaterial(swell: number): THREE.MeshStandardMaterial {
         {
           // Foam: a broken band where the water is shallow (against the ground, a kerb or a wall).
           float fn = fbm(vec3(vWPos.xz * 3.0, uTime * 0.25), 3) * 0.5 + 0.5;
-          foam = smoothstep(0.16, 0.0, vDepth + (fn - 0.5) * 0.12) * smoothstep(0.35, 0.65, fn + 0.3);
+          foam = (1.0 - smoothstep(0.0, 0.16, vDepth + (fn - 0.5) * 0.12)) * smoothstep(0.35, 0.65, fn + 0.3);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.35, 0.4, 0.4), foam);
         }`);
   };

@@ -25,7 +25,7 @@ class LensEffect extends Effect {
       void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
         vec2 a = vec2(uv.x * 1.777, uv.y);
         float smudge = smoothstep(-0.1, 0.8, fbm(vec3(a * 2.2, 3.0), 5));
-        float wipe = smoothstep(0.35, 0.0, abs(a.y - 0.35 * a.x - 0.1 + 0.08 * snoise(vec3(a * 3.0, 9.0)))) * 0.6;
+        float wipe = (1.0 - smoothstep(0.0, 0.35, abs(a.y - 0.35 * a.x - 0.1 + 0.08 * snoise(vec3(a * 3.0, 9.0))))) * 0.6;
         float d = 0.25 + smudge + wipe + speck(a, 18.0, 1.0) * 2.0 + speck(a, 41.0, 5.0) * 1.2;
         vec3 bloom = texture(tBloom, uv).rgb;
         outputColor = vec4((inputColor.rgb + bloom * d * dirtAmount) * exposure, inputColor.a);
@@ -181,7 +181,7 @@ class RippleEffect extends Effect {
       void mainUv(inout vec2 uv) {
         vec2 off = vec2(0.0);
         if (uHaze.x > 1e-4) { // heat haze: rising, wavering shimmer, strongest low in the frame where the molten light is
-          float w = uHaze.x * (0.35 + 0.65 * smoothstep(0.75, 0.0, uv.y));
+          float w = uHaze.x * (0.35 + 0.65 * (1.0 - smoothstep(0.0, 0.75, uv.y)));
           vec2 q = vec2(uv.x * uAspect * 38.0, uv.y * 26.0 - uHaze.y * 2.2);
           off += w * vec2(sin(q.y * 1.3 + sin(q.x * 0.7 + uHaze.y * 1.1) * 2.0), cos(q.x * 0.9 + q.y * 0.6 + uHaze.y * 1.7)) * 0.0018;
         }

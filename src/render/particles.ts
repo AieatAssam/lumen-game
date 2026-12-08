@@ -191,7 +191,9 @@ void main() {
         float sdep = linearDepth(texture(tDepth, uv).r);
         if (cc.w > sdep && cc.w < sdep + 0.45) {
           vec3 w0 = worldAt(uv), wx = worldAt(uv + vec2(uTexel.x * 3.0, 0.0)), wy = worldAt(uv + vec2(0.0, uTexel.y * 3.0));
-          vec3 n = normalize(cross(wx - w0, wy - w0));
+          vec3 nc = cross(wx - w0, wy - w0);
+          float nl = length(nc);
+          vec3 n = nl > 1e-8 ? nc / nl : vec3(0.0, 1.0, 0.0); // coincident depth samples: no normal to reflect from, take up
           if (dot(n, uCamPos - w0) < 0.0) n = -n;
           if (t == 8) splashNow = true;
           float vn = dot(v, n);

@@ -6,7 +6,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "screenshot": "node scripts/screenshot.mjs",
-    "check": "node --experimental-strip-types scripts/check-controller.ts && node --experimental-strip-types scripts/check-combat.ts && node --experimental-strip-types scripts/check-level.ts && node --experimental-strip-types scripts/check-level-physics.ts && node --experimental-strip-types scripts/check-progression.ts && node --experimental-strip-types scripts/check-boss.ts && node --experimental-strip-types scripts/check-quality.ts && node --experimental-strip-types scripts/check-review.ts && node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/check-world.ts && node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/check-review-game.ts"
+    "check": "node scripts/check-glsl.mjs && node --experimental-strip-types scripts/check-controller.ts && node --experimental-strip-types scripts/check-combat.ts && node --experimental-strip-types scripts/check-level.ts && node --experimental-strip-types scripts/check-level-physics.ts && node --experimental-strip-types scripts/check-progression.ts && node --experimental-strip-types scripts/check-boss.ts && node --experimental-strip-types scripts/check-quality.ts && node --experimental-strip-types scripts/check-review.ts && node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/check-world.ts && node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/check-review-game.ts"
   },
   "type": "module",
   "dependencies": {
