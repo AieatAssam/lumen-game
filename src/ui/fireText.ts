@@ -188,7 +188,14 @@ export class FireText {
       void main() { float r = length((vUv - uCentre) * vec2(1.6, 1.0)); gl_FragColor = vec4(0.0, 0.0, 0.0, uDim * mix(0.9, 0.55, smoothstep(0.15, 0.9, r))); }`,
     transparent: true, depthTest: false, depthWrite: false,
   }));
-  constructor() { this.backdrop.renderOrder = -1; this.backdrop.visible = false; this.scene.add(this.backdrop); }
+  // One label that never goes, drawn at zero alpha: while a material uses them the label programs are kept, so the
+  // next label after the last one was removed does not recompile them mid-play (a ~60 ms stall).
+  private readonly keep = new FireLabel('.', 12, 'ember');
+  private warm = false;
+  constructor() {
+    this.backdrop.renderOrder = -1; this.backdrop.visible = false; this.scene.add(this.backdrop);
+    this.keep.alpha = 0; this.scene.add(this.keep.under, this.keep.mesh);
+  }
 
   /** Scene dimming behind menus, 0..1, darkest around (cx, cy) in 0..1 screen units (y down). */
   setDim(d: number, cx = 0.5, cy = 0.5): void {
@@ -220,7 +227,10 @@ export class FireText {
   render(renderer: THREE.WebGLRenderer): void {
     const prev = renderer.autoClear;
     renderer.autoClear = false;
+    const bd = this.backdrop.visible;
+    if (!this.warm) this.backdrop.visible = true; // the first frame compiles the menu backdrop too (at its current dim)
     renderer.render(this.scene, this.camera);
+    if (!this.warm) { this.backdrop.visible = bd; this.warm = true; }
     renderer.autoClear = prev;
   }
 }

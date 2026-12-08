@@ -442,11 +442,10 @@ music.setLuminance(luminance);
 // in the scene is drawn (shown, unculled, with its shadows) into the composer's buffer, then put back as it was.
 function prewarmHidden(): void {
   const changed: [THREE.Object3D, boolean, boolean][] = [];
-  scene.traverse((o) => { changed.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
+  // Lights stay as they are: a hidden light shown would compile a light-count variant play never uses.
+  scene.traverse((o) => { if ((o as THREE.Light).isLight) return; changed.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
   renderer.shadowMap.needsUpdate = true;
-  renderer.setRenderTarget(post.composer.inputBuffer);
-  renderer.render(scene, camera);
-  renderer.setRenderTarget(null);
+  post.composer.render(); // the whole chain: the normal pass's variants too
   for (const [o, v, f] of changed) { o.visible = v; o.frustumCulled = f; }
   renderer.shadowMap.needsUpdate = true;
 }
@@ -479,13 +478,16 @@ function loadBenchFrame(dtMs: number): void {
   const pick: Tier = p50 <= TARGET_MS * 1.3 ? 'high' : p50 <= TARGET_MS * 2.2 ? 'medium' : 'low';
   console.info(`Lumen load benchmark: p50 ${p50.toFixed(1)} ms on high: ${pick}`);
   setAutoTier(pick); tierFrom = 'auto';
-  if (pick !== tier) location.reload(); else dynres.enabled = dynOn;
+  // Restart on the lower tier only if the pick was stored (blocked storage would restart forever): else stay, with
+  // dynamic resolution doing what it can.
+  if (pick !== tier && autoTier() === pick) location.reload(); else dynres.enabled = dynOn;
 }
 
 function resize(): void {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  post.pinSSAO(window.innerWidth, window.innerHeight);
   post.composer.setSize(window.innerWidth, window.innerHeight);
   ft.resize(window.innerWidth, window.innerHeight);
   menu.resize(window.innerWidth, window.innerHeight);
@@ -878,12 +880,13 @@ function gpuMs(fn: () => void): number {
   if (!ext) return -1;
   const qs: WebGLQuery[] = [];
   for (let i = 0; i < 30; i++) { const qq = gl.createQuery()!; gl.beginQuery(ext.TIME_ELAPSED_EXT, qq); fn(); gl.endQuery(ext.TIME_ELAPSED_EXT); qs.push(qq); }
+  renderer.setRenderTarget(null); // read back from the canvas (fn may leave a float target bound)
   const px = new Uint8Array(4);
   gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
   let sum = 0, got = 0;
   for (const qq of qs) {
     // Results arrive asynchronously; in the benchmark we can afford to spin briefly.
-    for (let k = 0; k < 2000 && !gl.getQueryParameter(qq, gl.QUERY_RESULT_AVAILABLE); k++) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    for (let k = 0; k < (got ? 2000 : 50) && !gl.getQueryParameter(qq, gl.QUERY_RESULT_AVAILABLE); k++) // no result at all: give up soon gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
     if (gl.getQueryParameter(qq, gl.QUERY_RESULT_AVAILABLE)) { sum += gl.getQueryParameter(qq, gl.QUERY_RESULT) / 1e6; got++; }
     gl.deleteQuery(qq);
   }
@@ -1027,7 +1030,7 @@ function benchmark(): void {
   // scripts/bench.mjs: the pass breakdown on demand (after the script has stepped the sim to the moment it wants),
   // with fight=true holding the impact passes on and a shockwave and sparks burst every block.
   window.__lumen.benchMeshes = benchMeshes;
-  (window.__lumen as unknown as Record<string, unknown>).dbg = { scene, renderer, post, camera, THREE }; // for ad-hoc A/B scripts
+  (window.__lumen as unknown as Record<string, unknown>).dbg = { scene, renderer, post, camera, THREE, ft, fx }; // for ad-hoc A/B scripts
   window.__lumen.bench = (fight, quick = false) => {
     benchFight = fight;
     if (fight) { post.impacts.hit(0.5, 0.5, 1); post.impacts.update(0, camera.aspect, true); fx.shockwave(game.x + 2, game.y, 0, 1); }

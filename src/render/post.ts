@@ -325,6 +325,9 @@ export interface PostChain {
   setSaturation: (s: number) => void;
   /** Time Dilation treatment: strength 0..1, onset ring progress 0..1, figure at screen uv (y up). */
   dilation: (k: number, ring: number, u: number, v: number, aspect: number) => void;
+  /** SSAO bakes its radius in pixels into a define: its buffer follows the window (call on window resize), not the
+   * dynamic render scale, so a scale step does not recompile it. */
+  pinSSAO: (width: number, height: number) => void;
   /** Call once per frame before rendering: feeds the motion blur this frame's and last frame's camera. */
   motion: (camera: THREE.Camera, force?: boolean) => void;
   /** Passes by name, for debug toggling (?off=ssao,dof,...). */
@@ -376,6 +379,7 @@ export function createPost(
   const vp = new THREE.Matrix4(), prevVP = new THREE.Matrix4(), mbInv = mb.uniforms.get('uInvVP')!.value as THREE.Matrix4, mbPrev = mb.uniforms.get('uPrevVP')!.value as THREE.Matrix4;
   let mbFirst = true;
   const motion = (cam: THREE.Camera, force = false) => {
+    cam.updateMatrixWorld(); // before the composer renders: this frame's view, not last frame's
     vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     let moved = 0;
     for (let i = 0; i < 16; i++) moved = Math.max(moved, Math.abs(vp.elements[i] - prevVP.elements[i]));
@@ -423,5 +427,5 @@ export function createPost(
     for (let j = 0; j < liveData.length; j++) liveData[j] = a[j] + (b[j] - a[j]) * f;
     live.needsUpdate = true;
   };
-  return { composer, bloom, grain, impacts: new Impacts(ripple, ripplePass, ca), setSaturation, dilation, motion, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, motion: mbPass, water: afterRender ?? { enabled: false }, fxaa: fxaaPass, impact: ripplePass, bloom: bloomPass, grade: gradePass } };
+  return { composer, bloom, grain, impacts: new Impacts(ripple, ripplePass, ca), setSaturation, dilation, motion, pinSSAO: (w, h) => { ssao.resolution.preferredWidth = Math.round(w / 2); ssao.resolution.preferredHeight = Math.round(h / 2); }, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, motion: mbPass, water: afterRender ?? { enabled: false }, fxaa: fxaaPass, impact: ripplePass, bloom: bloomPass, grade: gradePass } };
 }
