@@ -1,13 +1,16 @@
 import { FireText, FireLabel, styleForLuminance, type FireStyle } from './fireText';
 import { BINDINGS, keyName, padName, type GameAction, type MenuAction, type Device } from '../game/input';
 import type { Music } from '../audio/music';
+import type { ShrineRow } from '../game/upgrades';
 
 // Menus over the live scene. Layout is fire text in WebGL; transparent <button>s sit on the same rectangles,
 // so mouse and touch work and screen readers see real controls. Keyboard and gamepad go through handle().
 
-export type Screen = 'main' | 'pause' | 'controls' | 'settings';
+export type Screen = 'main' | 'pause' | 'controls' | 'settings' | 'shrine';
 interface Item { text: () => string; act: () => void; enabled?: () => boolean; adjust?: (d: number) => void }
-export interface MenuHooks { newGame(): void; resume(): void; quit(): void }
+/** Shrine hooks: the upgrade rows, the mote count, and a purchase (the menu rebuilds after it). */
+export interface ShrineHooks { rows(): ShrineRow[]; motes(): number; buy(id: string): void }
+export interface MenuHooks { newGame(): void; resume(): void; quit(): void; shrine?: ShrineHooks }
 
 export const SAVE_FLAG = 'lumen.save';
 
@@ -81,7 +84,7 @@ export class Menu {
       case 'confirm': if (item && (!item.enabled || item.enabled())) { this.music.tick(); item.act(); } return;
       case 'back':
         if (this.stack.length) this.back();
-        else if (this.screen === 'pause') this.hooks.resume();
+        else if (this.screen === 'pause' || this.screen === 'shrine') this.hooks.resume();
         return;
     }
   }
@@ -103,6 +106,13 @@ export class Menu {
         { text: () => 'Quit to menu', act: () => this.hooks.quit() },
       ];
       case 'controls': return [back];
+      case 'shrine': {
+        const sh = this.hooks.shrine!;
+        return [
+          ...sh.rows().map((r): Item => ({ text: () => r.text, enabled: () => r.buyable, act: () => { sh.buy(r.id); this.build(); } })),
+          { text: () => 'Leave the shrine', act: () => this.hooks.resume() },
+        ];
+      }
       case 'settings': return [
         {
           text: () => `Music   ${Math.round(s.music * 100)}%`,
@@ -129,7 +139,7 @@ export class Menu {
 
   /** Controls as a table. Actions and keys come from BINDINGS, so the screen cannot drift from input.ts. */
   private controlsTable(w: number, h: number, px: number): void {
-    const names: Record<GameAction, string> = { left: 'Move left', right: 'Move right', jump: 'Jump', attack: 'Attack', dash: 'Flare Dash', pause: 'Pause' };
+    const names: Record<GameAction, string> = { left: 'Move left', right: 'Move right', jump: 'Jump', attack: 'Attack', dash: 'Flare Dash', interact: 'Interact', pause: 'Pause' };
     const cols = [0.06, 0.4, 0.7].map((f) => w * f);
     const rows: string[][] = [['Action', 'Keyboard', 'Gamepad']];
     for (const a of Object.keys(BINDINGS) as GameAction[]) {
@@ -167,16 +177,18 @@ export class Menu {
       const px = Math.min(168, Math.max(46, w * 0.16));
       this.addLabel('LUMEN', px, w / 2, h * 0.3, s, 1);
     } else {
-      const title = { pause: 'PAUSED', controls: 'CONTROLS', settings: 'SETTINGS' }[this.screen!] ?? '';
+      const title = { pause: 'PAUSED', controls: 'CONTROLS', settings: 'SETTINGS', shrine: 'SHRINE' }[this.screen!] ?? '';
       this.addLabel(title, Math.min(72, Math.max(28, small * 0.07)), w / 2, h * 0.14, s, 1);
     }
     this.shade.style.display = 'block';
     if (this.screen === 'controls') this.controlsTable(w, h, Math.min(24, Math.max(14, w * 0.03)));
     this.items = this.itemsFor(this.screen!);
     this.sel = Math.max(0, Math.min(this.sel, this.items.length - 1));
-    const spacing = Math.min(74, Math.max(46, h * 0.085));
     const itemPx = Math.min(36, Math.max(20, small * 0.045));
-    const top = this.screen === 'controls' ? h * 0.8 : this.screen === 'main' ? h * 0.5 : h * 0.4;
+    const top = this.screen === 'controls' ? h * 0.8 : this.screen === 'main' ? h * 0.5 : this.screen === 'shrine' ? h * 0.34 : h * 0.4;
+    // The shrine's list tightens to fit the screen, so a phone shows every upgrade.
+    const spacing = this.screen === 'shrine' ? Math.min(60, Math.max(34, (h * 0.93 - top) / this.items.length)) : Math.min(74, Math.max(46, h * 0.085));
+    if (this.screen === 'shrine') this.addLabel(`${this.hooks.shrine!.motes()} motes`, Math.min(30, Math.max(18, small * 0.04)), w / 2, h * 0.23, 'radiance', 0.95);
     this.items.forEach((item, i) => {
       const enabled = !item.enabled || item.enabled();
       const y = top + i * spacing;

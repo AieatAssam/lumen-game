@@ -40,3 +40,35 @@ assert.ok(luminanceFor(LUM_MOTES * 0.25) < 0.25, 'slow at first: a quarter of th
 
 // Every upgrade has a positive cost per level.
 for (const u of UPGRADES) for (const c of u.costs) assert.ok(c > 0, u.id);
+
+// Upgrades reach the real gameplay values, from base, and the dash chain follows the rules in combat.
+import { COMBAT, newCombatState, tickCombat, tryDash } from '../src/game/combat.ts';
+import { applyUpgrades, shrineRows } from '../src/game/upgrades.ts';
+{
+  const base = { damage: COMBAT.attackDamage, cd: COMBAT.attackCooldown, hp: COMBAT.maxHealth };
+  const p = new Progression();
+  p.collect(500);
+  p.buy('damage'); p.buy('cooldown'); p.buy('energy'); p.buy('radius');
+  assert.equal(applyUpgrades(p), 1.2, 'radius +20 % at level 1');
+  assert.equal(COMBAT.attackDamage, base.damage + 1);
+  assert.equal(COMBAT.maxHealth, base.hp + 1);
+  assert.ok(COMBAT.attackCooldown < base.cd, 'cooldown shorter');
+  assert.equal(applyUpgrades(p), 1.2, 'applying twice does not stack');
+  assert.equal(COMBAT.attackDamage, base.damage + 1);
+  assert.equal(shrineRows(p).find((r) => r.id === 'dashChain')!.buyable, false, 'locked without the dash');
+
+  // Chain: three dashes, the third ends the chain with the full cooldown.
+  p.buy('dashLong'); p.buy('dashChain'); applyUpgrades(p);
+  assert.equal(COMBAT.dashChain, 3);
+  const s = newCombatState();
+  assert.equal(tryDash(s, true), true, 'first dash');
+  assert.equal(tryDash(s, true), false, 'no dash during the streak');
+  for (let t = 0; t < COMBAT.dashTime; t += 1 / 60) tickCombat(s, 1 / 60);
+  assert.equal(tryDash(s, true), true, 'second dash in the chain window');
+  for (let t = 0; t < COMBAT.dashTime; t += 1 / 60) tickCombat(s, 1 / 60);
+  assert.equal(tryDash(s, true), true, 'third dash');
+  for (let t = 0; t < COMBAT.dashTime; t += 1 / 60) tickCombat(s, 1 / 60);
+  assert.equal(tryDash(s, true), false, 'chain spent: cooldown');
+  // Restore the base values for anything else that runs in this process.
+  applyUpgrades(new Progression());
+}

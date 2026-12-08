@@ -17,6 +17,9 @@ import { Music } from './audio/music';
 import { sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt } from './audio/sfx';
 import { Progression } from './game/progression';
 import { Motes } from './render/motes';
+import { applyUpgrades, shrineRows } from './game/upgrades';
+import { buildShrine } from './render/shrine';
+import { COMBAT } from './game/combat';
 import { Crawlers } from './game/crawler';
 
 // URL: ?seed=<int>&luminance=<0..1>&still=1 (still freezes shader time), ?demo=run-jump|wall|ledge (scripted input,
@@ -136,11 +139,33 @@ ui.style.cssText = 'position:fixed;inset:0;pointer-events:none;';
 document.body.appendChild(ui);
 let started = !!demo || !!fxMode || q.get('menu') === '0';
 const menu = new Menu(ft, ui, music, {
+  shrine: {
+    rows: () => shrineRows(progression),
+    motes: () => progression.motes,
+    buy: (id) => {
+      if (!progression.buy(id)) return;
+      world.player.radiusK = applyUpgrades(progression);
+      world.player.setLuminance(luminance);
+      if (id === 'energy') game.combat.hp = Math.min(COMBAT.maxHealth, game.combat.hp + 1);
+    },
+  },
   newGame: () => { started = true; menu.close(); gate = true; localStorage.setItem(SAVE_FLAG, '1'); },
   resume: () => { menu.close(); gate = true; },
   quit: () => location.reload(),
 }, () => live.device);
 const promptHUD = new PromptHUD(ft);
+const progression = new Progression(); // motes, upgrades and powers: see the motes section below
+// Shrines: at every rest spot and before the boss arena. Shown only near the body. Interact (E, or Y) at one opens its menu.
+const shrineXs = [...world.level.restSpots().map((r) => r - 2.4), world.level.arena.x0 - 3];
+const shrines = shrineXs.map((x) => {
+  const g = buildShrine(world.assets.blockRock);
+  g.position.set(x, world.ground.height(x) - 0.05, -0.6);
+  scene.add(g);
+  return { x, g };
+});
+let interactKey = false, padY = false;
+addEventListener('keydown', (e) => { if (e.code === 'KeyE' && !e.repeat) interactKey = true; });
+world.player.radiusK = applyUpgrades(progression);
 const seen = new Set<string>();
 if (screenParam) menu.show(screenParam as 'main');
 else if (started) menu.close();
@@ -185,7 +210,6 @@ for (const e of [dashTrail, dashSparks, dashEmbers]) e.active = false;
 const hitP = spawnParams();
 // Progression and motes: level motes are placed by the generator (deterministic per seed) and spawn when near;
 // collected ids are kept, so they stay gone. Enemies drop two motes on death.
-const progression = new Progression();
 const motes = new Motes(fx, scene);
 const levelMotes: { id: string; x: number; y: number }[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) for (const x of world.level.chunk(i).motes) levelMotes.push({ id: `m${x.toFixed(2)}`, x, y: world.level.height(x) + 1.1 });
@@ -333,6 +357,15 @@ function frame(): void {
     const target = lumOverride ?? progression.luminance;
     const next = applied < 0 || lumOverride !== null ? target : luminance + (target - luminance) * (1 - Math.exp(-dt / 0.33));
     if (applied < 0 || Math.abs(next - applied) > 0.002) applyLuminance(next);
+  }
+  // Shrine: near one, interact opens its menu (the simulation pauses while the menu is open).
+  const padPressed = navigator.getGamepads?.()[0]?.buttons[3]?.pressed ?? false;
+  const wantInteract = interactKey || (padPressed && !padY);
+  padY = padPressed; interactKey = false;
+  let near = false;
+  for (const sh of shrines) {
+    sh.g.visible = Math.abs(sh.x - game.x) < 90;
+    if (running && wantInteract && !near && Math.abs(sh.x - game.x) < 1.8) { near = true; menu.show('shrine'); }
   }
   trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
   if (running) {

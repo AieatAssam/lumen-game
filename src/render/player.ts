@@ -460,6 +460,9 @@ export class Player {
     this.coreUniforms.uInvGroup.value.copy(this.group.matrixWorld).invert();
   }
 
+  /** Light radius multiplier from the shrine's upgrades. */
+  radiusK = 1;
+
   setLuminance(l: number): void {
     const lum = THREE.MathUtils.clamp(l, 0, 1);
     // Ember red at a spark, through gold, to a warm white: never the cold white that greys the world.
@@ -467,7 +470,7 @@ export class Player {
     this.light.color.copy(kelvin(temp, this.tmp));
     this.lightBase = 4 + 260 * Math.pow(lum, 1.5);
     this.light.intensity = this.lightBase * this.dimK;
-    this.light.distance = 6 + 44 * lum;
+    this.light.distance = (6 + 44 * lum) * this.radiusK;
     this.light.shadow.camera.far = this.light.distance;
     this.leak.color.copy(this.light.color);
     this.leak.intensity = this.light.intensity * 0.5;

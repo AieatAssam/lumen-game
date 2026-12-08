@@ -20,7 +20,11 @@ export const COMBAT = {
   /** Seconds at the start of a dash spent gathering (anticipation) before the streak. */
   dashWindup: 0.05,
   dashDamage: 2,
+  /** Dashes in one chain: 1 is a single dash; the Flare Dash chain upgrade sets 3. */
+  dashChain: 1,
 };
+/** Seconds after a chained dash's streak in which the next dash may start. */
+export const CHAIN_WINDOW = 0.3;
 
 export interface CombatState {
   hp: number;
@@ -29,10 +33,11 @@ export interface CombatState {
   attackT: number;  // seconds left in the current attack (0 = idle)
   dashCd: number;
   dashT: number;    // seconds left in the current dash (0 = not dashing)
+  dashUses: number; // dashes in the current chain (0 when the chain has ended)
 }
 
 export function newCombatState(): CombatState {
-  return { hp: COMBAT.maxHealth, invuln: 0, attackCd: 0, attackT: 0, dashCd: 0, dashT: 0 };
+  return { hp: COMBAT.maxHealth, invuln: 0, attackCd: 0, attackT: 0, dashCd: 0, dashT: 0, dashUses: 0 };
 }
 
 export function resetCombat(s: CombatState): void {
@@ -46,6 +51,7 @@ export function tickCombat(s: CombatState, dt: number): void {
   s.attackT = Math.max(0, s.attackT - dt);
   s.dashCd = Math.max(0, s.dashCd - dt);
   s.dashT = Math.max(0, s.dashT - dt);
+  if (s.dashCd === 0) s.dashUses = 0; // the chain ends when its window closes
 }
 
 /** Starts an attack if off cooldown and not already attacking. Returns true when it started. */
@@ -58,10 +64,15 @@ export function tryAttack(s: CombatState): boolean {
 
 /** Starts a dash if unlocked, off cooldown and not already dashing. Invulnerable while dashing. */
 export function tryDash(s: CombatState, unlocked = DASH_UNLOCKED): boolean {
-  if (!unlocked || s.dashCd > 0 || s.dashT > 0) return false;
+  if (!unlocked || s.dashT > 0) return false;
+  // A chain continues in the window just after a streak; otherwise a dash waits out the full cooldown.
+  const chaining = s.dashUses > 0 && s.dashUses < COMBAT.dashChain && s.dashCd <= CHAIN_WINDOW;
+  if (s.dashCd > 0 && !chaining) return false;
   s.dashT = COMBAT.dashTime;
-  s.dashCd = COMBAT.dashCooldown;
   s.invuln = Math.max(s.invuln, COMBAT.dashTime);
+  s.dashUses++;
+  if (s.dashUses < COMBAT.dashChain) s.dashCd = COMBAT.dashTime + CHAIN_WINDOW;
+  else { s.dashCd = COMBAT.dashCooldown; s.dashUses = 0; }
   return true;
 }
 

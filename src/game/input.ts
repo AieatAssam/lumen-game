@@ -2,7 +2,7 @@
 // Touch arrives in Milestone 6.
 export interface RawInput { move: number; jump: boolean; attack: boolean; dash: boolean }
 
-export type GameAction = 'left' | 'right' | 'jump' | 'attack' | 'dash' | 'pause';
+export type GameAction = 'left' | 'right' | 'jump' | 'attack' | 'dash' | 'interact' | 'pause';
 export type MenuAction = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back';
 export type Device = 'keyboard' | 'gamepad';
 
@@ -13,6 +13,7 @@ export const BINDINGS: Record<GameAction, { keys: string[]; pad: number[]; name:
   jump: { keys: ['Space', 'ArrowUp', 'KeyW', 'KeyZ', 'KeyK'], pad: [0], name: 'Jump (hold for higher; wall slide, then jump off a wall)' },
   attack: { keys: ['KeyJ', 'KeyX'], pad: [2], name: 'Attack (light pulse in the facing direction)' },
   dash: { keys: ['ShiftLeft', 'KeyC', 'ShiftRight', 'KeyL'], pad: [5, 7], name: 'Flare Dash (invulnerable streak through enemies)' },
+  interact: { keys: ['KeyE'], pad: [3], name: 'Interact (at a shrine)' },
   pause: { keys: ['Escape'], pad: [9], name: 'Pause' },
 };
 
