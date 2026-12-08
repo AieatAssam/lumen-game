@@ -79,7 +79,17 @@ camera.fov = 18 / Math.max(1, Number(q.get('zoom') ?? 1) || 1);
 const startX = demo && q.get('at') === null ? DEMOS[demo].startX : safeStart(START_X + (Number(q.get('at')) || 0));
 const game = new Game(world.ground, world.player, camera, startX);
 const stream = streamLevel(world, game.phys, startX);
-game.onTeleport = (x) => { stream.update(x); stream.flush(); };
+// Respawn far away: the light goes out at once, the checkpoint's chunks build behind the dark in larger slices, and
+// the light comes back when they are done, so the build never shows as a stall.
+const veil = Object.assign(document.createElement('div'), { style: 'position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity 0.6s ease-out' });
+document.body.appendChild(veil);
+let veiled = false;
+game.onTeleport = (x) => {
+  stream.update(x);
+  if (stepMode) { stream.flush(); return; }
+  if (glide >= 0) return; // the camera is gliding, not following the body: nothing to hide
+  veiled = true; veil.style.transition = 'none'; veil.style.opacity = '1';
+};
 // Crawlers: every crawler of the level (they wake only inside the streamed window); demos place their own.
 const levelCrawlers: number[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) levelCrawlers.push(...world.level.chunk(i).crawlers);
@@ -282,7 +292,8 @@ function frame(): void {
   // so captures are deterministic). Crawlers wake only inside the loaded window; the moon's shadow follows.
   const w0 = performance.now();
   stream.update(camera.position.x);
-  stream.work(stepMode ? Infinity : undefined);
+  stream.work(stepMode ? Infinity : veiled ? 10 : undefined);
+  if (veiled && stream.pending === 0) { veiled = false; veil.style.transition = 'opacity 0.6s ease-out'; veil.style.opacity = '0'; }
   followMoon(world, camera.position.x);
   [crawlers.lo, crawlers.hi] = stream.activeRange();
   forestFx.update(camera.position.x, camera.position.y);
