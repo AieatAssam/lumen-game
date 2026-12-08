@@ -159,7 +159,10 @@ void main() {
   }
   vec4 v = acc / max(wsum, 1e-6);
   vec4 c = texture(tInput, vUv);
-  outColor = vec4(mix(c.rgb * v.a, vec3(0.0), uVolOnly) + v.rgb, c.a);
+  // A light touching a surface can overflow half float (Inf); bloom would smear it into a black frame. Clamp here.
+  vec3 cc = min(c.rgb, vec3(3e4));
+  if (any(isnan(cc))) cc = vec3(0.0);
+  outColor = vec4(mix(cc * v.a, vec3(0.0), uVolOnly) + v.rgb, c.a);
 }`;
 
 // Tileable 3-octave value-noise FBM baked into a 64^3 texture once at load: the march then pays one

@@ -36,7 +36,7 @@ const CORE_FRAG = /* glsl */ `
     float f = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0);
     float body = smoothstep(0.0, 1.0, f);
     float flow = fbm(vL * vec3(9.0, 2.2, 9.0) + vec3(0.0, -uTime * 0.7, 0.0), 4) * 0.5 + 0.5;
-    float veins = pow(1.0 - abs(snoise(vL * vec3(11.0, 3.0, 11.0) + vec3(0.0, -uTime, 0.0))), 12.0);
+    float veins = pow(max(0.0, 1.0 - abs(snoise(vL * vec3(11.0, 3.0, 11.0) + vec3(0.0, -uTime, 0.0)))), 12.0);
     float hot = exp(-length((vL - vec3(0.0, 1.22, 0.04)) * vec3(1.0, 0.6, 1.0)) * 5.0);
     float e = pow(body, 2.5) * (0.1 + 1.2 * flow * flow + 1.6 * veins) + hot * body * 2.5;
     vec3 c = mix(uEdge, uHot, clamp(hot * 2.0 + veins * 0.5, 0.0, 1.0));
@@ -51,7 +51,7 @@ const ARC_FRAG = /* glsl */ `
     float a = atan(vP.y, vP.x);            // radians, the head sweeps from ARC_A0 down to ARC_A1
     float r = length(vP);
     float behind = a - uHead;              // the trail lies above the head (where it has been)
-    float trail = behind < 0.0 ? smoothstep(-0.12, 0.0, behind) : exp(-behind * 2.2);
+    float trail = behind < 0.0 ? smoothstep(-0.12, 0.0, behind) : exp(-behind * 3.6);
     float band = smoothstep(0.62, 0.92, r) * smoothstep(1.1, 0.95, r);
     float core = exp(-pow((r - 0.96) * 30.0, 2.0));
     float head = exp(-behind * 9.0) * step(0.0, behind);
@@ -317,7 +317,7 @@ export class Player {
       if (this.dashAge > COMBAT.dashTime + 0.3) this.dashAge = -1;
     }
     const dashing = this.dashAge >= 0 && this.dashAge < COMBAT.dashTime;
-    const glow = dashing && this.dashAge >= COMBAT.dashWindup ? 2.2 : 1;
+    const glow = dashing && this.dashAge >= COMBAT.dashWindup ? 1.4 : 1;
     this.light.intensity = this.lightBase * this.dimK * glow; this.leak.intensity = this.light.intensity * 0.5;
     p.armL = sp.armL.step(aL, armK, armC, dt); p.armR = sp.armR.step(aR, armK, armC, dt);
     this.flashAge += dt; this.flash.intensity = this.flashPeak * Math.exp(-this.flashAge * 16);
@@ -326,7 +326,7 @@ export class Player {
     {
       const t = this.atkAge - COMBAT.attackStrike;
       this.arcU.uHead.value = mix(ARC_A0, ARC_A1, sstep(t, 0, 0.075));
-      this.arcU.uFade.value = this.atkAge < COMBAT.attackTime + 0.1 ? sstep(t, -0.02, 0.01) * Math.exp(-Math.max(0, t - 0.06) * 14) : 0;
+      this.arcU.uFade.value = this.atkAge < COMBAT.attackTime + 0.1 ? sstep(t, -0.02, 0.01) * Math.exp(-Math.max(0, t - 0.05) * 22) : 0;
       this.arcPrevX = this.arcX; this.arcPrevY = this.arcY;
       this.arcX = p.rx + this.facing * 0.05; this.arcY = p.ry - CHAR_FOOT + 1.3;
       this.arcFace = this.facing;

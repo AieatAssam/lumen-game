@@ -51,7 +51,7 @@ const SURFACES: Record<SurfaceKind, string> = {
   // plates (uHeat), and a crumbling dissolve with hot edges (uDissolve). Sampled in rest space so it does not swim.
   char: /* glsl */ `
     float plates = fbm(P * 2.6, 3);
-    float seam = pow(1.0 - abs(snoise(P * vec3(5.0, 3.6, 5.0) + 3.0)), 60.0) * smoothstep(0.0, 0.6, snoise(P * 1.6 + 7.0)) * (0.4 + 0.6 * smoothstep(-0.3, 0.6, snoise(P * 9.0)));
+    float seam = pow(max(0.0, 1.0 - abs(snoise(P * vec3(5.0, 3.6, 5.0) + 3.0))), 60.0) * smoothstep(0.0, 0.6, snoise(P * 1.6 + 7.0)) * (0.4 + 0.6 * smoothstep(-0.3, 0.6, snoise(P * 9.0)));
     float fine = snoise(P * 14.0);
     lH = plates * 0.45 - seam * 0.7 + fine * 0.05;
     vec3 soot = vec3(0.018, 0.016, 0.015) * (0.8 + 0.4 * plates);
@@ -134,7 +134,8 @@ export function proceduralMaterial(kind: SurfaceKind, bump = 0.02, params: THREE
           vec3 r1 = cross(sy, normal), r2 = cross(normal, sx);
           float det = dot(sx, r1) * faceDirection;
           vec3 grad = sign(det) * (hx * r1 + hy * r2);
-          normal = normalize(abs(det) * normal - grad);
+          vec3 nb = abs(det) * normal - grad;
+          if (dot(nb, nb) > 1e-24) normal = normalize(nb); // degenerate derivatives on thin geometry: keep the normal (a NaN here became Inf specular)
         }`)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += lEmit;');
   };
