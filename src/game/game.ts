@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Player } from '../render/player';
 import { LEVEL, type Ground } from '../world/terrain';
 import { newMoveState, stepController, TUNING, type Events, type Input, type MoveState } from './controller';
-import { CHAR_FOOT, Physics } from './physics';
+import { CHAR_FOOT, moveBody, Physics } from './physics';
 import type { RawInput } from './input';
 import { COMBAT, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
 import type { Crawlers, CrawlerHit } from './crawler';
@@ -70,10 +70,16 @@ export class Game {
   /** Facing for attacks and dashes: the last direction of travel. */
   get facing(): number { return this.player.facing; }
 
-  private readonly startX: number;
+  /** Where a death or a fall respawns: the last rest spot reached (or the start). */
+  checkpoint: number;
+  private readonly rests: number[];
+  /** Called when a rest spot becomes the checkpoint, and before a respawn moves the body (the stream loads it first). */
+  onCheckpoint?: (x: number) => void;
+  onTeleport?: (x: number) => void;
   constructor(private readonly ground: Ground, private readonly player: Player, private readonly camera: THREE.PerspectiveCamera, startX: number) {
-    this.startX = startX;
-    this.phys = new Physics(ground, startX);
+    this.phys = new Physics(startX, ground.height(startX));
+    this.checkpoint = startX;
+    this.rests = ground.level.restSpots();
     player.reset(startX);
     this.x = this.prevX = startX;
     this.y = this.prevY = ground.height(startX) + CHAR_FOOT;
@@ -140,14 +146,11 @@ export class Game {
       if (!this.enemies?.strike(sx, ex, this.y + 0.2, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit))
         this.player.flashAt(this.x + f * 1.0, this.y + 0.5, 25); // a miss still lights the arc
     }
-    const r = this.phys.move(this.x, this.y, (this.move.vx + kx) * DT, this.move.vy * DT);
-    // Motion blocked by a wall or a floor/ceiling kills velocity in that axis, so the controller does not build
-    // up against them. Climbing a slope also shortens the horizontal step; that must not count as blocked, or
-    // the run stalls at a crawl on every hill.
-    const reqX = this.move.vx * DT, reqY = this.move.vy * DT;
-    if (this.phys.contacts.wall !== 0 && Math.abs(r.vx) < Math.abs(reqX) - 1e-5) this.move.vx = r.vx / DT;
-    if (reqY !== 0 && r.vy * Math.sign(reqY) < Math.abs(reqY) - 1e-5) this.move.vy = Math.sign(reqY) > 0 ? Math.max(0, r.vy / DT) : Math.min(0, r.vy / DT);
+    const r = moveBody(this.phys, this.x, this.y, this.move, kx, DT);
     this.x = r.x; this.y = r.y;
+    // Falling into a pit kills; reaching a rest spot on foot makes it the checkpoint.
+    if (this.y - CHAR_FOOT < this.ground.killY(this.x)) { this.die(); this.tick++; return; }
+    if (this.move.grounded) for (const rx of this.rests) if (rx > this.checkpoint && Math.abs(this.x - rx) < 1.5) { this.checkpoint = rx; this.onCheckpoint?.(rx); }
     if (dashing && COMBAT.dashTime - this.combat.dashT >= COMBAT.dashWindup)
       this.enemies?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit);
     this.enemies?.step(DT, this.x, this.y, this.combat.hp > 0, this.hurtFn);
@@ -172,9 +175,14 @@ export class Game {
     if (this.combat.hp <= 0) this.respawn();
   }
 
-  /** Back to the start with full health and a short invulnerability window. */
+  /** A fall into a pit: same as dying in a fight. */
+  die(): void { this.impact(this.x, this.y, 0.6, 'hurt'); this.onHurt?.(); this.respawn(); }
+
+  /** Back to the checkpoint with full health and a short invulnerability window. */
   respawn(): void {
-    const x = this.startX, y = this.ground.height(x) + CHAR_FOOT;
+    const x = this.checkpoint, y = this.ground.height(x) + CHAR_FOOT;
+    this.onTeleport?.(x);
+    this.player.reset(x);
     this.phys.teleport(x, y);
     this.x = this.prevX = x; this.y = this.prevY = y;
     this.camX = this.prevCamX = x; this.camY = this.prevCamY = this.ground.height(x) + 1.7;

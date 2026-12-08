@@ -1,0 +1,285 @@
+// The ash-forest level as pure data: a run of chunks, each generated from (seed, chunk index) alone, so any chunk
+// can be built in any order and always comes out the same. Terrain is a seeded base height (the Milestone 1 ground)
+// plus per-section edits that return to zero on flat pads at both chunk ends, so neighbouring chunks always meet.
+// Obstacles stay inside the movement envelope (envelope.ts) for run, jump and wall jump, with margins; Flare Dash
+// is never required. scripts/check-level.ts proves it by search over many seeds.
+// Pure and erasable TypeScript (no three, no Rapier): Node runs it under type stripping.
+import { fbm2, mulberry32, valueNoise2D, type Rng } from '../rng.ts';
+import { CRAWLER } from '../game/combat.ts';
+import { ENVELOPE } from './envelope.ts';
+
+/** Terrain sample spacing (m), chunk length (m), samples per chunk. */
+export const STEP = 0.25;
+export const CHUNK = 32;
+export const SAMPLES = CHUNK / STEP;
+/** Level extent: chunk 0 starts at LEVEL_X0. The first TUTORIAL_CHUNKS reproduce the Milestone 2 test strip;
+ * the last ARENA_CHUNKS are the boss arena. */
+export const LEVEL_X0 = -96;
+export const LEVEL_CHUNKS = 44;
+export const TUTORIAL_CHUNKS = 9;
+export const ARENA_CHUNKS = 2;
+export const LEVEL_X1 = LEVEL_X0 + LEVEL_CHUNKS * CHUNK;
+export const START_X = 0;
+/** Flat run-up at both ends of every generated chunk: no obstacle crosses a seam. */
+const PAD = 4;
+/** Pits drop this far below the lower rim; falling 4 m into one kills. */
+const PIT_DEPTH = 14, PIT_KILL = 10;
+
+/** Generator limits, from the envelope with margins (the verifier uses the raw controller, so it tests with headroom). */
+export const LIMITS = {
+  gapMin: 1.0,
+  gapMax: Math.floor((ENVELOPE.flatReach - 0.35) * 0.78 / STEP) * STEP,          // ≈ 1.75 m of 2.8 m reach
+  stepMax: Math.floor(ENVELOPE.heldApex * 0.6 / 0.05) * 0.05,                    // ≈ 1.45 m of 2.42 m apex
+  chimneyMin: Math.max(1.4, ENVELOPE.chimneyMin + 0.4),                          // widths with ≥ 1.6 m gain per kick
+  chimneyMax: Math.min(2.4, ENVELOPE.chimneyMax - 0.45),
+  wallMin: ENVELOPE.heldApex + 1.0,                                               // walls that need wall jumps
+  wallMax: ENVELOPE.heldApex + 3.4,
+  headroom: 2.1,                                                                  // under overhangs and in caves
+};
+
+/** Axis-aligned block on the play plane: centre (cx, cy), half extents (hx, hy). */
+export type BoxKind = 'wall' | 'step' | 'overhang' | 'ceiling' | 'end';
+export interface Box { cx: number; cy: number; hx: number; hy: number; kind: BoxKind }
+/** Objects 4b relights. Inert for now. `id` is stable: `${chunk}:${k}`. */
+export type LandmarkKind = 'brazier' | 'lamp' | 'emberTree';
+export interface Landmark { id: string; kind: LandmarkKind; x: number; y: number; z: number }
+export interface Pit { x0: number; x1: number; floor: number; ember: boolean }
+export type Section = 'tutorial' | 'rolling' | 'gap' | 'steps' | 'shaft' | 'cave' | 'encounter' | 'rest' | 'arena';
+
+export interface ChunkData {
+  index: number; x0: number; x1: number; section: Section; difficulty: number;
+  /** Play-plane height at x0 + k * STEP, k = 0..SAMPLES. Both end samples equal the neighbours'. */
+  heights: Float32Array;
+  boxes: Box[]; pits: Pit[];
+  /** x spans taken by obstacles (boxes, pits): crawlers keep clear of them. */
+  features: [number, number][];
+  /** Crawler patrol centres. */
+  crawlers: number[];
+  /** Checkpoint x if this chunk holds a rest spot. */
+  rest: number | null;
+  landmarks: Landmark[];
+}
+
+export interface Arena { x0: number; x1: number; floor: number }
+
+function hash(seed: number, i: number, salt = 0): number {
+  let h = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(i + 0x632be5ab, 0xc2b2ae35) ^ Math.imul(salt + 1, 0x27d4eb2f);
+  h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+  h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+/** RNG for one chunk and purpose: depends on (seed, chunk, salt) only. */
+export const chunkRng = (seed: number, i: number, salt = 0): Rng => mulberry32(hash(seed, i, salt));
+
+/** The Milestone 1 ground: gentle rolling ash, from the seed alone. */
+export function baseHeight(seed: number): (x: number) => number {
+  const n = valueNoise2D(seed ^ 0x51ed);
+  return (x: number) => fbm2(n, x * 0.045, 0.5, 4) * 3.2 + fbm2(n, x * 0.4, 9.5, 2) * 0.25;
+}
+
+const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+const range = (r: Rng, a: number, b: number) => a + (b - a) * r();
+const snap = (v: number) => Math.round(v / STEP) * STEP;
+
+/** Box from its x span and y span. */
+const box = (x0: number, x1: number, y0: number, y1: number, kind: BoxKind): Box => ({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, hx: (x1 - x0) / 2, hy: (y1 - y0) / 2, kind });
+
+/** Builds one chunk. Pure: the result depends only on (seed, index). */
+export function generateChunk(seed: number, index: number): ChunkData {
+  const base = baseHeight(seed);
+  const x0 = LEVEL_X0 + index * CHUNK, x1 = x0 + CHUNK;
+  const rng = chunkRng(seed, index, 1);
+  const heights = new Float32Array(SAMPLES + 1);
+  for (let k = 0; k <= SAMPLES; k++) heights[k] = base(x0 + k * STEP);
+  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], rest: null, landmarks: [] };
+  const at = (u: number) => heights[Math.round(u / STEP)];
+  const maxIn = (u0: number, u1: number) => { let m = -Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.max(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
+  const minIn = (u0: number, u1: number) => { let m = Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.min(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
+  const feature = (u0: number, u1: number) => c.features.push([x0 + u0, x0 + u1]);
+  const landmark = (kind: LandmarkKind, u: number, z: number) => c.landmarks.push({ id: `${index}:${c.landmarks.length}`, kind, x: x0 + u, y: at(u), z });
+  // Flattens [u0, u1] to the height at its middle, easing over `ease` metres on each side (inside the chunk).
+  const flatten = (u0: number, u1: number, ease: number, level = at((u0 + u1) / 2)) => {
+    for (let k = 0; k <= SAMPLES; k++) {
+      const u = k * STEP;
+      const w = Math.min(smooth((u - (u0 - ease)) / ease), smooth(((u1 + ease) - u) / ease));
+      heights[k] += (level - heights[k]) * w;
+    }
+  };
+  const pit = (u0: number, w: number) => {
+    const floor = Math.min(at(u0), at(u0 + w)) - PIT_DEPTH;
+    for (let k = Math.round(u0 / STEP) + 1; k < Math.round((u0 + w) / STEP); k++) heights[k] = floor;
+    c.pits.push({ x0: x0 + u0, x1: x0 + u0 + w, floor, ember: rng() < 0.5 });
+    feature(u0, u0 + w);
+  };
+  // Crawlers in [u0, u1], kept clear of every obstacle by their patrol range plus room to fight.
+  const crawlers = (n: number, u0: number, u1: number) => {
+    const clear = CRAWLER.patrolRange + 3;
+    for (let tries = 0; tries < 20 && n > 0; tries++) {
+      const u = range(rng, u0, u1), x = x0 + u;
+      if (c.features.some(([a, b]) => x > a - clear && x < b + clear)) continue;
+      if (c.crawlers.some((o) => Math.abs(o - x) < 2.5)) continue;
+      c.crawlers.push(x); n--;
+    }
+  };
+
+  if (index === 0) { // level start: a cliff the player cannot leave by
+    c.section = 'tutorial';
+    c.boxes.push(box(x0 - 1, x0, at(0) - 20, at(0) + 40, 'end'));
+  }
+  if (index < TUTORIAL_CHUNKS) {
+    // The Milestone 2 test strip on the seed's own ground: the stump at x 2.3, the crawlers at 33, 42, 127, 146,
+    // a wall at x 70 (now the far face of a wall-jump shaft under an overhang) and a ledge at x 100-112.
+    c.section = 'tutorial';
+    const inC = (x: number) => x >= x0 && x < x1;
+    for (const x of [33, 42, 127, 146]) if (inC(x)) c.crawlers.push(x);
+    if (inC(START_X)) { c.rest = START_X; landmark('brazier', START_X - 9 - x0, -1.4); }
+    if (inC(176)) { c.rest = 176; flatten(176 - x0 - 4, 176 - x0 + 4, 3); landmark('brazier', 176 - x0 + 1.5, -1.3); }
+    if (inC(70)) {
+      const top = base(70) + 4.2, wf = 69.5, w = 2.0;
+      c.boxes.push(box(wf, 70.5, top - 6, top, 'wall'));
+      const o1 = wf - w, o0 = o1 - 5, clr = maxIn(o0 - x0, wf - x0) + LIMITS.headroom;
+      c.boxes.push(box(o0, o1, clr, top + 0.8, 'overhang'));
+      feature(o0 - x0, 70.5 - x0);
+    }
+    if (inC(106)) {
+      // The strip's ledge height, capped so it stays a single jump from the ground in front of it on every seed.
+      const top = Math.min(Math.max(base(100), base(106), base(112)) + 1.4, minIn(96 - x0, 100 - x0) + LIMITS.stepMax);
+      c.boxes.push(box(100, 112, -12, top, 'step'));
+      feature(100 - x0, 112 - x0);
+    }
+    return c;
+  }
+
+  const g = index - TUTORIAL_CHUNKS, gens = LEVEL_CHUNKS - ARENA_CHUNKS - TUTORIAL_CHUNKS;
+  const d = c.difficulty = Math.min(1, g / (gens - 1));
+  if (index >= LEVEL_CHUNKS - ARENA_CHUNKS) {
+    // Boss arena: one flat floor across both chunks, reached by a ramp in the first; a cliff closes the end.
+    c.section = 'arena';
+    const level = base(LEVEL_X1 - ARENA_CHUNKS * CHUNK + 10);
+    if (index === LEVEL_CHUNKS - ARENA_CHUNKS) flatten(10, CHUNK + 10, 8, level); else flatten(-10, CHUNK, 1e-3, level);
+    if (index === LEVEL_CHUNKS - 1) c.boxes.push(box(x1 - 1, x1 + 1, level - 20, level + 40, 'end'));
+    return c;
+  }
+
+  // Generated sections. A rest spot every sixth chunk; the rest are drawn with weights that shift toward harder
+  // sections as difficulty rises.
+  let section: Section;
+  if (g % 6 === 3) section = 'rest';
+  else {
+    const w: [Section, number][] = [['rolling', 1.2 - 0.6 * d], ['encounter', 0.8 + 0.6 * d], ['gap', 1 + 0.5 * d], ['steps', 1], ['shaft', 0.5 + 0.8 * d], ['cave', 0.7]];
+    let t = rng() * w.reduce((s, [, v]) => s + v, 0);
+    section = w[w.length - 1][0];
+    for (const [s, v] of w) { if ((t -= v) < 0) { section = s; break; } }
+  }
+  c.section = section;
+  const A = PAD, B = CHUNK - PAD; // section span in chunk coordinates
+
+  switch (section) {
+    case 'rolling': {
+      // A broad swell or dip on the base ground; slope stays well under the 50° the body can climb.
+      const amp = range(rng, -1.6, 1.6);
+      for (let k = 0; k <= SAMPLES; k++) { const u = k * STEP; if (u > A && u < B) heights[k] += amp * Math.sin(Math.PI * (u - A) / (B - A)) ** 2; }
+      if (rng() < 0.3 + 0.5 * d) crawlers(1, A + 4, B - 4);
+      if (rng() < 0.5) landmark('lamp', range(rng, A, B), -range(rng, 1.8, 2.6));
+      break;
+    }
+    case 'encounter': {
+      flatten(A + 3, B - 3, 3);
+      crawlers(2 + Math.floor(d * 2.4 * rng() + d), A + 3, B - 3);
+      if (rng() < 0.6) landmark('emberTree', range(rng, A, B), -range(rng, 5, 9));
+      break;
+    }
+    case 'gap': {
+      const two = rng() < 0.25 + 0.5 * d;
+      const width = () => snap(LIMITS.gapMin + (LIMITS.gapMax - LIMITS.gapMin) * Math.min(1, (0.3 + 0.7 * d) * range(rng, 0.7, 1.05)));
+      if (two) { const w1 = width(), w2 = width(); pit(snap(range(rng, 8, 10)), w1); pit(snap(range(rng, 18, 20)), w2); }
+      else pit(snap(range(rng, 12, 18)), width());
+      if (rng() < 0.4) landmark('lamp', range(rng, A, B), -range(rng, 1.8, 2.6));
+      break;
+    }
+    case 'steps': {
+      // Two or three blocks stepping up, a plateau, then a drop back to the ground on the far side.
+      const n = 2 + (rng() < 0.3 + 0.4 * d ? 1 : 0);
+      let u = snap(range(rng, A + 2, A + 4)), prev = minIn(u - 2.5, u);
+      const u0 = u;
+      for (let i = 0; i < n; i++) {
+        const wd = snap(i === n - 1 ? range(rng, 3.5, 6) : range(rng, 2.5, 3.5));
+        const rise = range(rng, 0.7, 0.85 + (LIMITS.stepMax - 0.85) * (0.4 + 0.6 * d));
+        const top = Math.max(prev + rise, maxIn(u, u + wd) + 0.5);
+        if (top - prev > LIMITS.stepMax || u + wd > B) break;
+        c.boxes.push(box(x0 + u, x0 + u + wd, minIn(u, u + wd) - 2, top, 'step'));
+        prev = top; u += wd;
+      }
+      feature(u0, u);
+      break;
+    }
+    case 'shaft': {
+      // Walk in under an overhang into a shaft; kick between the overhang's face and the cliff face up onto the cliff
+      // top; the cliff drops back to the ground on its far side.
+      const w = snap(range(rng, LIMITS.chimneyMin, LIMITS.chimneyMax));
+      const H = range(rng, LIMITS.wallMin, LIMITS.wallMin + (LIMITS.wallMax - LIMITS.wallMin) * (0.3 + 0.7 * d));
+      const ov = snap(range(rng, 3, 5.5)), bw = snap(range(rng, 3, 5));
+      const wf = snap(Math.min(B - bw, A + 1 + ov + w + range(rng, 0, 3)));
+      const top = maxIn(wf - w - 1, wf + bw) + H;
+      c.boxes.push(box(x0 + wf, x0 + wf + bw, minIn(wf, wf + bw) - 2, top, 'wall'));
+      const o1 = wf - w, o0 = o1 - ov;
+      c.boxes.push(box(x0 + o0, x0 + o1, maxIn(o0 - 0.5, wf) + LIMITS.headroom, top + 0.8, 'overhang'));
+      feature(o0, wf + bw);
+      break;
+    }
+    case 'cave': {
+      // A short cave: a rock roof over the path, low enough to feel, high enough to jump in.
+      const u0 = snap(range(rng, A + 1, A + 5)), u1 = snap(Math.min(B - 1, u0 + range(rng, 10, 17)));
+      flatten(u0, u1, 2.5);
+      const clr = LIMITS.headroom + range(rng, 0.35, 0.9) * (1 - 0.5 * d);
+      const bottom = maxIn(u0 - 0.5, u1 + 0.5) + clr;
+      c.boxes.push(box(x0 + u0, x0 + u1, bottom, bottom + range(rng, 3.5, 6), 'ceiling'));
+      feature(u0, u1);
+      break;
+    }
+    case 'rest': {
+      const u = snap(range(rng, 12, 20));
+      flatten(u - 5, u + 5, 3);
+      c.rest = x0 + u;
+      landmark('brazier', u + 1.5, -1.3);
+      break;
+    }
+  }
+  return c;
+}
+
+/** The whole level of one seed: chunks generated on demand and kept, plus queries over the play plane. */
+export class LevelData {
+  readonly seed: number;
+  private readonly cache = new Map<number, ChunkData>();
+  readonly arena: Arena;
+  constructor(seed: number) {
+    this.seed = seed;
+    const a = this.chunk(LEVEL_CHUNKS - 1);
+    this.arena = { x0: LEVEL_X1 - ARENA_CHUNKS * CHUNK + 10, x1: LEVEL_X1 - 1, floor: a.heights[0] };
+  }
+  chunk(i: number): ChunkData {
+    let c = this.cache.get(i);
+    if (!c) { c = generateChunk(this.seed, i); this.cache.set(i, c); }
+    return c;
+  }
+  static indexAt(x: number): number { return Math.min(LEVEL_CHUNKS - 1, Math.max(0, Math.floor((x - LEVEL_X0) / CHUNK))); }
+  /** Play-plane height (pit floors included), linear between samples. Beyond the level: the end samples. */
+  height(x: number): number {
+    const c = this.chunk(LevelData.indexAt(x));
+    const f = Math.min(SAMPLES, Math.max(0, (x - c.x0) / STEP)), k = Math.min(SAMPLES - 1, Math.floor(f));
+    return c.heights[k] + (c.heights[k + 1] - c.heights[k]) * (f - k);
+  }
+  /** Feet below this die: inside a pit, PIT_KILL under its rims; elsewhere far below the ground. */
+  killY(x: number): number {
+    const c = this.chunk(LevelData.indexAt(x));
+    for (const p of c.pits) if (x > p.x0 && x < p.x1) return p.floor + PIT_DEPTH - PIT_KILL;
+    return this.height(x) - 30;
+  }
+  /** Checkpoints in order. */
+  restSpots(): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < LEVEL_CHUNKS; i++) { const r = this.chunk(i).rest; if (r !== null) out.push(r); }
+    return out;
+  }
+}

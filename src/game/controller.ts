@@ -1,6 +1,12 @@
 // Pure platformer controller: no Rapier, no three. The physics layer supplies contacts and moves the body.
 // Units: metres and seconds. Erasable TypeScript only, so scripts/check-controller.ts runs under Node's type stripping.
 
+/** Character capsule (Rapier, physics.ts): half height of the straight part and radius. */
+export const CHAR_HALF_HEIGHT = 0.42;
+export const CHAR_RADIUS = 0.2;
+/** Distance from the body centre down to the soles. */
+export const CHAR_FOOT = CHAR_HALF_HEIGHT + CHAR_RADIUS;
+
 export interface Input { move: number; jumpPressed: boolean; jumpHeld: boolean; attack?: boolean }
 /** Wall contact: -1 wall on the left, +1 wall on the right, 0 none. */
 export interface Contacts { grounded: boolean; wall: -1 | 0 | 1 }

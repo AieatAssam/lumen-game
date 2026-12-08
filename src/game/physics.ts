@@ -1,16 +1,12 @@
 import RAPIER from '@dimforge/rapier2d-compat';
-import { LEVEL, type Ground } from '../world/terrain';
-import { levelBoxes } from '../world/level';
-import type { Contacts } from './controller';
+import { CHAR_FOOT, CHAR_HALF_HEIGHT, CHAR_RADIUS, type Contacts, type MoveState } from './controller.ts';
 
-// Rapier 2D on the play plane. Terrain is a polyline sampled from the same height function the mesh uses.
+// Rapier 2D on the play plane. Terrain arrives per chunk as a polyline sampled from the level's height function
+// (the same samples the mesh uses) plus cuboids for blocks; chunks add and remove their colliders as they stream.
 // The character is a kinematic capsule driven by Rapier's character controller, so it slides, climbs
-// small steps and reports ground and wall contacts.
+// small steps and reports ground and wall contacts. No three imports: scripts run this under Node.
 
-export const CHAR_HALF_HEIGHT = 0.42;
-export const CHAR_RADIUS = 0.2;
-/** Distance from the body centre down to the soles. */
-export const CHAR_FOOT = CHAR_HALF_HEIGHT + CHAR_RADIUS;
+export { CHAR_FOOT, CHAR_HALF_HEIGHT, CHAR_RADIUS };
 
 /** Collision groups, (memberships << 16) | filter. The player and enemies collide with terrain, never with each other. */
 export const PLAYER_GROUPS = 0x0001_0001;
@@ -28,11 +24,10 @@ export class Physics {
   /** Contacts from the last move, for the controller's next step. */
   contacts: Contacts = { grounded: false, wall: 0 };
 
-  constructor(ground: Ground, startX: number) {
+  constructor(startX: number, startFeetY: number) {
     this.world = new RAPIER.World({ x: 0, y: 0 }); // gravity is the controller's job
-    this.addTerrain(ground);
     this.body = this.world.createRigidBody(
-      RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(startX, ground.height(startX) + CHAR_FOOT));
+      RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(startX, startFeetY + CHAR_FOOT));
     this.collider = this.world.createCollider(RAPIER.ColliderDesc.capsule(CHAR_HALF_HEIGHT, CHAR_RADIUS).setCollisionGroups(PLAYER_GROUPS), this.body);
     this.kcc = this.world.createCharacterController(0.02);
     this.kcc.setMaxSlopeClimbAngle(50 * Math.PI / 180);
@@ -42,21 +37,21 @@ export class Physics {
     this.world.step();
   }
 
-  private addTerrain(ground: Ground): void {
-    const x0 = LEVEL.x0 - 40, x1 = LEVEL.x1 + 40, n = Math.round((x1 - x0) / 0.25);
-    const verts = new Float32Array((n + 1) * 2), idx = new Uint32Array(n * 2);
+  /** Terrain polyline through (x0 + k * step, heights[k]). */
+  addTerrain(x0: number, step: number, heights: ArrayLike<number>): RAPIER.Collider {
+    const n = heights.length - 1, verts = new Float32Array((n + 1) * 2), idx = new Uint32Array(n * 2);
     for (let i = 0; i <= n; i++) {
-      const x = x0 + i * 0.25;
-      verts[i * 2] = x; verts[i * 2 + 1] = ground.height(x);
+      verts[i * 2] = x0 + i * step; verts[i * 2 + 1] = heights[i];
       if (i < n) { idx[i * 2] = i; idx[i * 2 + 1] = i + 1; }
     }
-    this.world.createCollider(RAPIER.ColliderDesc.polyline(verts, idx));
-    for (const b of levelBoxes(ground)) this.box(b.cx, b.cy, b.hx, b.hy);
+    return this.world.createCollider(RAPIER.ColliderDesc.polyline(verts, idx));
   }
 
-  private box(cx: number, cy: number, hx: number, hy: number): void {
-    this.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy).setTranslation(cx, cy));
+  addBox(cx: number, cy: number, hx: number, hy: number): RAPIER.Collider {
+    return this.world.createCollider(RAPIER.ColliderDesc.cuboid(hx, hy).setTranslation(cx, cy));
   }
+
+  remove(c: RAPIER.Collider): void { this.world.removeCollider(c, false); }
 
   /** Moves the character by the desired delta, updates contacts. Returns the actual position. */
   /** Moves the body instantly (respawn). Contacts are refreshed on the next move. */
@@ -78,4 +73,17 @@ export class Physics {
     this.contacts = { grounded: this.kcc.computedGrounded(), wall };
     return { x: nx, y: ny, vx: m.x, vy: m.y };
   }
+}
+
+/**
+ * One tick of body motion at the controller's velocity (plus a sideways push): moves through Rapier, then kills the
+ * velocity a wall, floor or ceiling blocked, so the controller does not build up against them. Climbing a slope also
+ * shortens the horizontal step; that must not count as blocked, or the run stalls at a crawl on every hill.
+ */
+export function moveBody(phys: Physics, x: number, y: number, m: MoveState, pushX: number, dt: number): { x: number; y: number } {
+  const r = phys.move(x, y, (m.vx + pushX) * dt, m.vy * dt);
+  const reqX = m.vx * dt, reqY = m.vy * dt;
+  if (phys.contacts.wall !== 0 && Math.abs(r.vx) < Math.abs(reqX) - 1e-5) m.vx = r.vx / dt;
+  if (reqY !== 0 && r.vy * Math.sign(reqY) < Math.abs(reqY) - 1e-5) m.vy = Math.sign(reqY) > 0 ? Math.max(0, r.vy / dt) : Math.min(0, r.vy / dt);
+  return r;
 }

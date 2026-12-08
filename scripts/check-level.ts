@@ -1,0 +1,317 @@
+// Completability and determinism of the generated ash-forest level (src/world/levelgen.ts). Run: npm run check.
+//
+// For each seed the whole level is assembled from its chunks and searched as a graph:
+//  - nodes are standable surfaces (runs of terrain or block tops the body can walk along) and wall contacts
+//    (a block face at a height, 0.25 m steps);
+//  - edges come from flights of the real controller (stepController, TUNING) launched from points near every surface
+//    end, in both directions, with run-up only where the surface allows it, and a fixed set of inputs (jump held for
+//    1, 5, 12 ticks or throughout; steering forward or not), plus walking off edges, sliding down walls, and wall jumps
+//    off every wall contact. The body is the capsule's bounding box, slightly widened; a ceiling bump stops the rise;
+//    landing with the centre beyond a block's edge, or touching a terrain face, gives up that flight. No coyote time,
+//    no dash. Every simplification can only lose paths, never invent them.
+// The level passes if the arena is reachable from the start and every reachable node can still reach the arena
+// without dying (no pocket, no dead end). Fails print the seed and the position.
+import assert from 'node:assert/strict';
+import { CHAR_FOOT, CHAR_RADIUS, newMoveState, stepController, TUNING, type MoveState } from '../src/game/controller.ts';
+import { CRAWLER } from '../src/game/combat.ts';
+import { ENVELOPE, SIM_DT } from '../src/world/envelope.ts';
+import { baseHeight, CHUNK, generateChunk, LEVEL_CHUNKS, LEVEL_X0, LevelData, LIMITS, type ChunkData, SAMPLES, START_X, STEP, type Box } from '../src/world/levelgen.ts';
+
+const SEEDS = Number(process.env.SEEDS ?? 200);
+const BW = CHAR_RADIUS + 0.02;  // body half width, widened
+const FOOT = CHAR_FOOT;          // centre to soles, and to the top of the head
+const CLEAR = 2 * FOOT + 0.06;   // headroom a standing body needs
+const STEP_UP = 0.28;            // largest rise the body walks up between samples (50° slope limit over 0.25 m)
+
+interface Surface { x0: number; x1: number; y: (x: number) => number; box: number }
+interface Policy { v0: number; move: number; hold: number }
+
+function verify(lv: LevelData): { ok: true; nodes: number; flights: number } | { ok: false; why: string } {
+  const seed = lv.seed;
+  const N = LEVEL_CHUNKS * SAMPLES + 1;
+  const H = new Float64Array(N), KILL = new Float64Array(N);
+  const boxes: Box[] = [];
+  for (let i = 0; i < LEVEL_CHUNKS; i++) {
+    const c = lv.chunk(i);
+    if (i > 0) assert.equal(c.heights[0], lv.chunk(i - 1).heights[SAMPLES], `seed ${seed}: seam at chunk ${i} does not meet`);
+    for (let k = 0; k <= SAMPLES; k++) { H[i * SAMPLES + k] = c.heights[k]; KILL[i * SAMPLES + k] = lv.killY(c.x0 + k * STEP); }
+    boxes.push(...c.boxes);
+  }
+  const X1 = LEVEL_X0 + (N - 1) * STEP;
+  const hAt = (x: number) => { const f = Math.min(N - 1.001, Math.max(0, (x - LEVEL_X0) / STEP)), k = Math.floor(f); return H[k] + (H[k + 1] - H[k]) * (f - k); };
+  const killAt = (x: number) => KILL[Math.min(N - 1, Math.max(0, Math.round((x - LEVEL_X0) / STEP)))];
+  const tMax = (xa: number, xb: number) => {
+    let m = Math.max(hAt(xa), hAt(xb));
+    for (let k = Math.ceil((xa - LEVEL_X0) / STEP); k <= Math.floor((xb - LEVEL_X0) / STEP); k++) if (k >= 0 && k < N) m = Math.max(m, H[k]);
+    return m;
+  };
+  // Boxes bucketed per 2 m.
+  const CELL = 2, cells: number[][] = Array.from({ length: Math.ceil((X1 - LEVEL_X0) / CELL) + 4 }, () => []);
+  const cellOf = (x: number) => Math.min(cells.length - 1, Math.max(0, Math.floor((x - LEVEL_X0) / CELL) + 2));
+  boxes.forEach((b, i) => { for (let c = cellOf(b.cx - b.hx - 1); c <= cellOf(b.cx + b.hx + 1); c++) cells[c].push(i); });
+  const seen = new Set<number>();
+  const overlap = (xa: number, xb: number, ya: number, yb: number): number => {
+    for (let c = cellOf(xa); c <= cellOf(xb); c++) for (const i of cells[c]) {
+      const b = boxes[i];
+      if (xb > b.cx - b.hx && xa < b.cx + b.hx && yb > b.cy - b.hy && ya < b.cy + b.hy) return i;
+    }
+    return -1;
+  };
+
+  // Surfaces: terrain samples first, then block tops; each split wherever a block leaves too little headroom.
+  const surfaces: Surface[] = [];
+  const surfAtSample = new Int32Array(N).fill(-1);
+  const terrainOk = (k: number) => {
+    const x = LEVEL_X0 + k * STEP, t = H[k];
+    return t > KILL[k] + 0.5 && overlap(x - BW, x + BW, t + 0.02, t + CLEAR) < 0;
+  };
+  for (let k = 0; k < N;) {
+    if (!terrainOk(k)) { k++; continue; }
+    let e = k;
+    while (e + 1 < N && terrainOk(e + 1) && Math.abs(H[e + 1] - H[e]) <= STEP_UP) e++;
+    for (let j = k; j <= e; j++) surfAtSample[j] = surfaces.length;
+    surfaces.push({ x0: LEVEL_X0 + k * STEP, x1: LEVEL_X0 + e * STEP, y: hAt, box: -1 });
+    k = e + 1;
+  }
+  const boxSurfs: number[][] = boxes.map(() => []);
+  boxes.forEach((b, i) => {
+    if (b.kind === 'end') return;
+    const top = b.cy + b.hy, ok = (x: number) => hAt(x) < top - 0.05 && overlap(x - BW, x + BW, top + 0.02, top + CLEAR) < 0;
+    const xs: number[] = [];
+    for (let x = b.cx - b.hx + 0.05; x <= b.cx + b.hx - 0.05 + 1e-9; x += STEP / 2) xs.push(x);
+    xs.push(b.cx + b.hx - 0.05);
+    for (let j = 0; j < xs.length;) {
+      if (!ok(xs[j])) { j++; continue; }
+      let e = j;
+      while (e + 1 < xs.length && ok(xs[e + 1])) e++;
+      boxSurfs[i].push(surfaces.length);
+      surfaces.push({ x0: xs[j], x1: xs[e], y: () => top, box: i });
+      j = e + 1;
+    }
+  });
+
+  // Nodes: surfaces 0..S-1, then wall contacts.
+  const wallKey = new Map<string, number>();
+  const wallInfo: { b: number; side: number; y: number }[] = [];
+  const wallNode = (b: number, side: number, y: number) => {
+    const yq = Math.round(y / 0.25) * 0.25, key = `${b}:${side}:${yq}`;
+    let id = wallKey.get(key);
+    if (id === undefined) { id = surfaces.length + wallInfo.length; wallKey.set(key, id); wallInfo.push({ b, side, y }); } // y: the first arrival's exact height, a real reachable state
+    return id;
+  };
+  const surfaceAt = (x: number, feet: number, box: number): number => {
+    if (box >= 0) { for (const s of boxSurfs[box]) if (x >= surfaces[s].x0 - 0.1 && x <= surfaces[s].x1 + 0.1) return s; return -1; }
+    const k = Math.round((x - LEVEL_X0) / STEP);
+    for (const j of [k, k - 1, k + 1]) if (j >= 0 && j < N && surfAtSample[j] >= 0 && Math.abs(H[j] - feet) < 0.35) return surfAtSample[j];
+    return -1;
+  };
+
+  // Highest terrain or block top under the body whose top the soles are at or above (with the side tolerance).
+  const support = (x: number, y: number): [number, number] => {
+    let sup = tMax(x - 0.03, x + 0.03), sb = -1; // the centre over the ground: a capsule hanging past an edge slides off
+    for (let c = cellOf(x - BW); c <= cellOf(x + BW); c++) for (const i of cells[c]) {
+      const b = boxes[i], top = b.cy + b.hy;
+      if (x + BW > b.cx - b.hx && x - BW < b.cx + b.hx && top <= y - FOOT + 0.035 && top > sup) { sup = top; sb = i; }
+    }
+    return [sup, sb];
+  };
+  const land = (x: number, sup: number, sb: number): number => {
+    if (sb >= 0 && Math.abs(x - boxes[sb].cx) > boxes[sb].hx + 0.02) return -1; // centre beyond the edge: slips off
+    if (tMax(x - BW, x + BW) > sup + STEP_UP) return -1;                       // straddling a terrain face
+    return surfaceAt(x, sup, sb);
+  };
+  let flights = 0;
+  // One flight of the controller from (x, y) with state s. Calls add() with each wall it touches (the player may
+  // jump off any of them) and with the surface it lands on; ends on landing, death or giving up.
+  function fly(x: number, y: number, s: MoveState, pol: (t: number) => { move: number; press: boolean; held: boolean }, wall0: -1 | 0 | 1, add: (n: number) => void): void {
+    flights++;
+    let wall: -1 | 0 | 1 = wall0, lastWall = -1;
+    for (let t = 0; t < 240; t++) {
+      const p = pol(t);
+      stepController(s, { move: p.move, jumpPressed: p.press, jumpHeld: p.held }, { grounded: false, wall }, SIM_DT, TUNING);
+      wall = 0;
+      // Horizontal: blocks stop the body and give a wall contact; a terrain face only stops it.
+      let nx = x + s.vx * SIM_DT;
+      const hb = overlap(nx - BW, nx + BW, y - FOOT + 0.03, y + FOOT - 0.03);
+      if (hb >= 0) {
+        const b = boxes[hb], side = s.vx > 0 ? 1 : -1;
+        nx = side > 0 ? b.cx - b.hx - BW - 1e-4 : b.cx + b.hx + BW + 1e-4;
+        if (overlap(nx - BW, nx + BW, y - FOOT + 0.03, y + FOOT - 0.03) >= 0) return; // wedged
+        x = nx; s.vx = 0;
+        const [sup, sb] = support(x, y);
+        if (y - FOOT <= sup + 0.06) { add(land(x, sup, sb)); return; } // standing against the face, not on it
+        if (hb !== lastWall) { add(wallNode(hb, side, y)); lastWall = hb; }
+        if (p.move * side > 0) wall = side as -1 | 1; // held into the face: the controller slides on it
+      }
+      else if (tMax(nx - BW, nx + BW) > y - FOOT + STEP_UP) { s.vx = 0; nx = x; }
+      x = nx;
+      // Vertical: land on terrain or a block top, or bump a ceiling.
+      const ny = y + s.vy * SIM_DT;
+      if (s.vy <= 0) {
+        const [sup, sb] = support(x, y);
+        if (ny - FOOT <= sup) { add(land(x, sup, sb)); return; }
+      } else {
+        const cb = overlap(x - BW, x + BW, y + FOOT, ny + FOOT);
+        if (cb >= 0) { const b = boxes[cb]; s.vy = 0; y = Math.min(y, b.cy - b.hy - FOOT - 1e-4); continue; }
+      }
+      y = ny;
+      if (y - FOOT < killAt(x)) return;
+    }
+  }
+
+  const HOLDS = [1e9, 12, 5, 1];
+  const edges: number[][] = [];
+  function expand(n: number): number[] {
+    const out = new Set<number>();
+    const add = (m: number) => { if (m >= 0 && m !== n) out.add(m); };
+    if (n < surfaces.length) {
+      const sf = surfaces[n];
+      for (const d of [1, -1]) {
+        const end = d > 0 ? sf.x1 : sf.x0;
+        // Launch points: the end itself and every 0.5 m back within jump range, from both ends, both directions.
+        const pts = new Set<number>();
+        for (const e of [sf.x0, sf.x1]) for (let o = 0; o <= 3.6; o += 0.5) { const x = e === sf.x1 ? e - o : e + o; if (x >= sf.x0 && x <= sf.x1) pts.add(x); }
+        for (const x of pts) {
+          const runUp = d > 0 ? x - sf.x0 : sf.x1 - x;
+          const y = sf.y(x) + FOOT;
+          for (const hold of HOLDS) {
+            const pols: Policy[] = [{ v0: 0, move: d, hold }];
+            if (runUp >= ENVELOPE.runUp + 0.05) pols.push({ v0: TUNING.maxSpeed * d, move: d, hold }, { v0: TUNING.maxSpeed * d, move: 0, hold });
+            for (const p of pols) {
+              const s = newMoveState(); s.vx = p.v0;
+              s.vy = TUNING.jumpV; s.jumping = true; // the jump tick itself (stepController's ground jump)
+              fly(x, y, s, (t) => ({ move: p.move, press: false, held: t + 1 < p.hold }), 0, add);
+            }
+          }
+        }
+        // Walking off the end.
+        for (const [v, m] of [[TUNING.maxSpeed, d], [TUNING.maxSpeed, 0], [1.2, d]] as const) {
+          const s = newMoveState(); s.vx = v * d;
+          fly(end + d * 0.02, sf.y(end) + FOOT, s, () => ({ move: m, press: false, held: false }), 0, add);
+        }
+      }
+    } else {
+      const { b, side, y } = wallInfo[n - surfaces.length], bx = boxes[b];
+      const x = side > 0 ? bx.cx - bx.hx - BW - 1e-4 : bx.cx + bx.hx + BW + 1e-4;
+      // Slide a step down the face, or fall off its bottom.
+      const ny = y - 0.25;
+      const [sup, sb] = support(x, y);
+      if (ny - FOOT <= sup) add(land(x, sup, sb));
+      else if (ny - FOOT < bx.cy + bx.hy - 0.05 && ny + FOOT > bx.cy - bx.hy + 0.05) add(wallNode(b, side, ny));
+      else { const s = newMoveState(); s.vy = -TUNING.wallSlideMax; fly(x, ny, s, () => ({ move: 0, press: false, held: false }), 0, add); }
+      // Wall jumps: away, neutral, or steering back; held throughout or short.
+      for (const m of [-side, 0, side]) for (const hold of [1e9, 8]) {
+        const s = newMoveState(); s.vy = -1;
+        fly(x, y, s, (t) => ({ move: m, press: t === 0, held: t < hold }), side as -1 | 1, add);
+      }
+    }
+    return [...out];
+  }
+
+  // Forward search from the start; then every reached node must reach the arena.
+  const start = surfaceAt(START_X, hAt(START_X), -1);
+  if (start < 0) return { ok: false, why: `no surface at the start x ${START_X}` };
+  const reached = new Set<number>([start]), queue = [start];
+  while (queue.length) {
+    const n = queue.pop()!;
+    edges[n] = expand(n);
+    for (const m of edges[n]) if (!reached.has(m)) { reached.add(m); queue.push(m); }
+  }
+  const goal = (n: number) => n < surfaces.length && surfaces[n].x1 >= lv.arena.x0;
+  const rev = new Map<number, number[]>();
+  for (const n of reached) for (const m of edges[n]) { let l = rev.get(m); if (!l) rev.set(m, l = []); l.push(n); }
+  const back = new Set<number>([...reached].filter(goal)), bq = [...back];
+  if (!bq.length) {
+    const far = [...reached].filter((n) => n < surfaces.length).reduce((a, n) => Math.max(a, surfaces[n].x1), -Infinity);
+    return { ok: false, why: `arena unreachable: the search stops at x ${far.toFixed(2)}, y ${hAt(far).toFixed(2)} (chunk ${LevelData.indexAt(far)}, ${lv.chunk(LevelData.indexAt(far + 1)).section} ahead)` };
+  }
+  while (bq.length) { const n = bq.pop()!; for (const m of rev.get(n) ?? []) if (!back.has(m)) { back.add(m); bq.push(m); } }
+  for (const n of reached) if (!back.has(n)) {
+    const where = n < surfaces.length ? `surface x ${surfaces[n].x0.toFixed(2)}..${surfaces[n].x1.toFixed(2)} y ${surfaces[n].y(surfaces[n].x0).toFixed(2)}` : `wall of box ${wallInfo[n - surfaces.length].b} at y ${wallInfo[n - surfaces.length].y}`;
+    const x = n < surfaces.length ? surfaces[n].x0 : boxes[wallInfo[n - surfaces.length].b].cx;
+    if (process.env.DEBUG) { const dump = (m: number, dep: number): void => { if (dep > 12) return; console.log(" ".repeat(dep), m, m < surfaces.length ? surfaces[m] : wallInfo[m - surfaces.length], edges[m]); for (const e of edges[m] ?? []) if (e > m - 1 || dep < 2) dump(e, dep + 1); }; dump(n, 0); }
+    return { ok: false, why: `trapped: ${where} (chunk ${LevelData.indexAt(x)}, ${lv.chunk(LevelData.indexAt(x)).section}) cannot reach the arena` };
+  }
+  // Crawlers keep clear of every obstacle, their own chunk's and the neighbours'.
+  for (let i = 0; i < LEVEL_CHUNKS; i++) for (const x of lv.chunk(i).crawlers) {
+    for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < LEVEL_CHUNKS) for (const [a, b] of lv.chunk(j).features)
+      if (x > a - CRAWLER.patrolRange - 2 && x < b + CRAWLER.patrolRange + 2) return { ok: false, why: `crawler at x ${x.toFixed(2)} within reach of an obstacle ${a.toFixed(2)}..${b.toFixed(2)}` };
+  }
+  return { ok: true, nodes: reached.size, flights };
+}
+
+// 1. Determinism: chunks generated twice, in order, in reverse and shuffled, on fresh levels, are identical.
+const ser = (seed: number, i: number) => JSON.stringify(generateChunk(seed, i), (_, v) => (v instanceof Float32Array ? Array.from(v) : v));
+for (const seed of [1, 2, 77, 123456, 0x7fffffff]) {
+  const order = Array.from({ length: LEVEL_CHUNKS }, (_, i) => i);
+  const a = order.map((i) => ser(seed, i));
+  const rev = [...order].reverse().map((i) => [i, ser(seed, i)] as const);
+  const shuf = [...order].sort((p, q) => ((p * 7919 + seed) % 31) - ((q * 7919 + seed) % 31));
+  const lv = new LevelData(seed);
+  for (const i of shuf) lv.chunk(i);
+  for (const [i, s] of rev) assert.equal(s, a[i], `seed ${seed}: chunk ${i} differs when generated in reverse`);
+  for (const i of shuf) assert.equal(JSON.stringify(lv.chunk(i), (_, v) => (v instanceof Float32Array ? Array.from(v) : v)), a[i], `seed ${seed}: chunk ${i} differs when generated shuffled`);
+  assert.notEqual(ser(seed, 20), ser(seed + 1, 20), `seed ${seed}: neighbouring seeds give the same chunk`);
+}
+
+// 2. Generator limits sit inside the envelope.
+assert.ok(LIMITS.gapMax < ENVELOPE.flatReach - 2 * BW, 'gaps beyond jump reach');
+assert.ok(LIMITS.stepMax < ENVELOPE.heldApex, 'steps beyond jump height');
+assert.ok(ENVELOPE.chimneyGain(LIMITS.chimneyMin) > 1 && ENVELOPE.chimneyGain(LIMITS.chimneyMax) > 1, 'shaft widths outside the wall-jump envelope');
+assert.ok(!ENVELOPE.singleWallClimb, 'envelope changed: a single wall can now be climbed (generator assumes shafts)');
+
+// 3. The verifier catches what it must: a level with one chunk replaced by an impossible obstacle fails.
+class Edited extends LevelData {
+  edit?: (c: ChunkData) => void;
+  constructor(seed: number, edit: (c: ChunkData) => void) { super(seed); this.edit = edit; }
+  override chunk(i: number): ChunkData {
+    const c = super.chunk(i);
+    if (i === 20 && this.edit && !(c as { edited?: boolean }).edited) { this.edit(c); (c as { edited?: boolean }).edited = true; }
+    return c;
+  }
+}
+const plain = (c: ChunkData) => { const b = baseHeight(1); c.heights.forEach((_, k) => { c.heights[k] = b(c.x0 + k * STEP); }); c.boxes.length = 0; c.pits.length = 0; c.features.length = 0; c.crawlers.length = 0; };
+const pitIn = (c: ChunkData, u0: number, w: number, floorBelow: number) => {
+  const floor = c.heights[Math.round(u0 / STEP)] - floorBelow;
+  for (let k = Math.round(u0 / STEP) + 1; k < Math.round((u0 + w) / STEP); k++) c.heights[k] = floor;
+  return floor;
+};
+const mustFail: [string, (c: ChunkData) => void][] = [
+  ['a gap wider than the jump', (c) => { plain(c); const f = pitIn(c, 12, ENVELOPE.flatReach + 0.5, 14); c.pits.push({ x0: c.x0 + 12, x1: c.x0 + 12 + ENVELOPE.flatReach + 0.5, floor: f, ember: false }); }],
+  ['a single wall taller than the jump', (c) => { plain(c); const t = Math.max(...c.heights) + ENVELOPE.heldApex + 0.6; c.boxes.push({ cx: c.x0 + 16, cy: t / 2 - 5, hx: 2, hy: t / 2 + 5, kind: 'wall' }); }],
+  ['a shaft wider than the wall-jump reach', (c) => { plain(c); const t = Math.max(...c.heights) + 4.5; c.boxes.push({ cx: c.x0 + 18, cy: t / 2 - 5, hx: 2, hy: t / 2 + 5, kind: 'wall' }, { cx: c.x0 + 16 - ENVELOPE.chimneyMax - 1 - 1, cy: t + 0.4 - 1.5, hx: 1, hy: 1.9, kind: 'overhang' }); }],
+  ['a pocket with a floor, too deep to climb out of', (c) => { plain(c); pitIn(c, 14, 3, ENVELOPE.heldApex + 1); }],
+  ['a narrow pocket beside the path (jumpable, but a trap)', (c) => { plain(c); pitIn(c, 14, 1.5, ENVELOPE.heldApex + 1); }],
+];
+for (const [what, edit] of mustFail) {
+  const r = verify(new Edited(1, edit));
+  assert.ok(!r.ok, `verifier passed a level with ${what}`);
+  if (what.includes('narrow')) assert.match(r.why, /trapped/, 'a side pocket must be reported as a trap');
+  console.log(`check-level: rejects ${what}: ${(r as { why: string }).why}`);
+}
+
+// 4. Completability over many seeds, and a traversal-time estimate.
+const t0 = performance.now();
+let flights = 0, nodes = 0, est = 0;
+const sections: Record<string, number> = {};
+for (let seed = 1; seed <= SEEDS; seed++) {
+  const r = verify(new LevelData(seed));
+  if (!r.ok) { console.error(`check-level: seed ${seed}: ${r.why}`); process.exit(1); }
+  flights += r.flights; nodes += r.nodes;
+  // Running time plus fights and obstacles, from the play-testing feel of the strip: ~5 s a crawler, ~6 s a shaft,
+  // ~2 s other obstacles. A rough guide that the level is the length the brief asks for.
+  const lv = new LevelData(seed);
+  let t = (LEVEL_CHUNKS * CHUNK - (START_X - LEVEL_X0)) / (TUNING.maxSpeed * 0.85);
+  for (let i = 0; i < LEVEL_CHUNKS; i++) {
+    const c = lv.chunk(i);
+    sections[c.section] = (sections[c.section] ?? 0) + 1;
+    t += c.crawlers.length * 5 + c.boxes.filter((b) => b.kind === 'wall').length * 6 + (c.pits.length + c.boxes.filter((b) => b.kind === 'step').length) * 2;
+  }
+  est += t;
+}
+const minutes = est / SEEDS / 60;
+console.log(`check-level: ${SEEDS} seeds completable and escapable (${nodes} nodes, ${flights} controller flights, ${((performance.now() - t0) / 1000).toFixed(1)} s); determinism ok`);
+console.log(`  envelope: held apex ${ENVELOPE.heldApex.toFixed(2)} m, tap ${ENVELOPE.tapApex.toFixed(2)} m, flat reach ${ENVELOPE.flatReach.toFixed(2)} m, shaft width ${ENVELOPE.chimneyMin.toFixed(2)}-${ENVELOPE.chimneyMax.toFixed(2)} m, dash ${ENVELOPE.dashReach.toFixed(2)} m (not required)`);
+console.log(`  limits: gap ≤ ${LIMITS.gapMax} m, step ≤ ${LIMITS.stepMax.toFixed(2)} m, shaft ${LIMITS.chimneyMin.toFixed(2)}-${LIMITS.chimneyMax.toFixed(2)} m wide, walls ${LIMITS.wallMin.toFixed(2)}-${LIMITS.wallMax.toFixed(2)} m`);
+console.log(`  estimated traversal ${minutes.toFixed(1)} min; sections ${JSON.stringify(sections)}`);
+assert.ok(minutes > 8 && minutes < 12, `estimated traversal ${minutes.toFixed(1)} min is outside 8-12`);
