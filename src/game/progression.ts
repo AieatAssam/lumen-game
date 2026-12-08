@@ -38,6 +38,7 @@ export interface ProgressionJSON {
   upgrades: Record<string, number>;
   powers: string[];
   relit: string[];
+  taken: string[];
 }
 
 export class Progression {
@@ -48,6 +49,8 @@ export class Progression {
   upgrades: Record<string, number> = {};
   powers = new Set<string>(['dash']);
   relit = new Set<string>();
+  /** Level motes already collected (ids), so they never come back. */
+  taken = new Set<string>();
 
   get luminance(): number { return luminanceFor(this.total); }
 
@@ -75,7 +78,7 @@ export class Progression {
   }
 
   toJSON(): ProgressionJSON {
-    return { v: 1, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit] };
+    return { v: 1, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken] };
   }
 
   static fromJSON(j: ProgressionJSON): Progression {
@@ -83,7 +86,7 @@ export class Progression {
     const p = new Progression();
     p.motes = j.motes; p.total = j.total;
     p.upgrades = { ...j.upgrades };
-    p.powers = new Set(j.powers); p.relit = new Set(j.relit);
+    p.powers = new Set(j.powers); p.relit = new Set(j.relit); p.taken = new Set(j.taken);
     return p;
   }
 }

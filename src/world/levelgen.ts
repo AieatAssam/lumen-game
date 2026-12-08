@@ -58,6 +58,8 @@ export interface ChunkData {
   /** Checkpoint x if this chunk holds a rest spot. */
   rest: number | null;
   landmarks: Landmark[];
+  /** Mote positions (x) on open ground: two per chunk, from their own random salt. */
+  motes: number[];
 }
 
 export interface Arena { x0: number; x1: number; floor: number }
@@ -91,7 +93,7 @@ export function generateChunk(seed: number, index: number): ChunkData {
   const rng = chunkRng(seed, index, 1);
   const heights = new Float32Array(SAMPLES + 1);
   for (let k = 0; k <= SAMPLES; k++) heights[k] = base(x0 + k * STEP);
-  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], rest: null, landmarks: [] };
+  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], rest: null, landmarks: [], motes: [] };
   const at = (u: number) => heights[Math.round(u / STEP)];
   const maxIn = (u0: number, u1: number) => { let m = -Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.max(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
   const minIn = (u0: number, u1: number) => { let m = Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.min(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
@@ -242,6 +244,18 @@ export function generateChunk(seed: number, index: number): ChunkData {
       flatten(u - 5, u + 5, 3);
       c.rest = x0 + u;
       landmark('brazier', u + 1.5, -1.3);
+      break;
+    }
+  }
+  // Motes: two per chunk on open ground, clear of pits, obstacles and blocks, floating 1.1 m above the ground.
+  const mrng = chunkRng(seed, index, 7);
+  for (let n = 0; n < 2; n++) {
+    for (let tries = 0; tries < 12; tries++) {
+      const u = 4 + mrng() * (CHUNK - 8), x = x0 + u, y = at(u) + 1.1;
+      if (c.pits.some((p) => x > p.x0 - 1 && x < p.x1 + 1)) continue;
+      if (c.features.some(([a, b]) => x > a - 1 && x < b + 1)) continue;
+      if (c.boxes.some((b) => Math.abs(x - b.cx) < b.hx + 0.6 && b.cy - b.hy < y + 0.4 && b.cy + b.hy > y - 0.4)) continue;
+      c.motes.push(x);
       break;
     }
   }

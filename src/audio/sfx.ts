@@ -64,3 +64,11 @@ export function sfxDash(o: Bus, t = o.ctx.currentTime): void {
   bp.frequency.setValueAtTime(200, t); bp.frequency.exponentialRampToValueAtTime(2200, t + 0.3);
   src.connect(bp); bp.connect(env(o, t, 0.45, 0.38)); src.start(t); src.stop(t + 0.4);
 }
+
+/** Soft two-note chime: a light mote collected. */
+export function sfxMote(o: Bus, t = o.ctx.currentTime): void {
+  for (const [f, dt] of [[1318.5, 0], [1975.5, 0.07]] as const) {
+    const osc = o.ctx.createOscillator(); osc.type = 'sine'; osc.frequency.value = f;
+    osc.connect(env(o, t + dt, 0.12, 0.5)); osc.start(t + dt); osc.stop(t + dt + 0.55);
+  }
+}

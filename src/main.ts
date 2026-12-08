@@ -14,7 +14,9 @@ import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
 import { Menu, SAVE_FLAG } from './ui/menu';
 import { PromptHUD } from './ui/prompts';
 import { Music } from './audio/music';
-import { sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxPlayerHurt } from './audio/sfx';
+import { sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt } from './audio/sfx';
+import { Progression } from './game/progression';
+import { Motes } from './render/motes';
 import { Crawlers } from './game/crawler';
 
 // URL: ?seed=<int>&luminance=<0..1>&still=1 (still freezes shader time), ?demo=run-jump|wall|ledge (scripted input,
@@ -179,6 +181,12 @@ const dashSparks = fx.emitter('spark', spawnParams({ bx: 0.3, by: 0.25, bz: 0.08
 const dashEmbers = fx.emitter('ember', spawnParams({ bx: 0.4, by: 0.05, bz: 0.4, vy: 1.6, velSpread: 0.9, temperature: 1900, brightness: 30, life: 2.4, size: 0.011 }), 160, 2);
 for (const e of [dashTrail, dashSparks, dashEmbers]) e.active = false;
 const hitP = spawnParams();
+// Progression and motes: level motes are placed by the generator (deterministic per seed) and spawn when near;
+// collected ids are kept, so they stay gone. Enemies drop two motes on death.
+const progression = new Progression();
+const motes = new Motes(fx, scene);
+const levelMotes: { id: string; x: number; y: number }[] = [];
+for (let i = 0; i < LEVEL_CHUNKS; i++) for (const x of world.level.chunk(i).motes) levelMotes.push({ id: `m${x.toFixed(2)}`, x, y: world.level.height(x) + 1.1 });
 let fxNext = 0.4;
 if (fxMode === 'stress') {
   const life = 3;
@@ -256,6 +264,7 @@ function frame(): void {
     if (ev.dash) { const o = music.effectsBus(); if (o) sfxDash(o); seen.add('dash'); fx.windImpulse(game.x, game.y, 0, 4, 16); }
     // Every impact: sparks, a refraction ring and aberration, and its sound (hit-stop, shake and flash are the game's).
     game.drainImpacts((i) => {
+      if (i.kind === 'kill') motes.spawnDrop(i.x, i.y, 2);
       const dir = i.kind === 'hurt' ? -game.facing : Math.sign(i.x - game.x) || game.facing;
       fx.burst('spark', i.kind === 'kill' ? 50 : 60, Object.assign(hitP, { x: i.x, y: i.y, z: 0.15, bx: 0.08, by: 0.08, bz: 0.05, vx: 3.2 * dir, vy: 1.6, vz: 0, velSpread: 5, temperature: i.kind === 'hurt' ? 2600 : 3800, brightness: 40, life: 0.5, size: 0.006, resting: false, randomAge: false }));
       const v = tmpV.set(i.x, i.y, 0).project(camera);
@@ -301,6 +310,16 @@ function frame(): void {
   if (running && !endLabel && game.x > world.level.arena.x0 + 4) endLabel = new FireLabel('To be continued', Math.min(46, Math.max(22, window.innerHeight * 0.045)), styleForLuminance(luminance));
   if (endLabel) { endAlpha = Math.min(1, endAlpha + dt * 0.5); endLabel.alpha = endAlpha; ft.add(endLabel, window.innerWidth / 2, window.innerHeight * 0.3); }
   trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
+  if (running) {
+    for (const m of levelMotes) if (Math.abs(m.x - game.x) < 36 && !progression.taken.has(m.id)) motes.spawnLevel(m.id, m.x, m.y);
+    motes.despawnFar(game.x, 60);
+    motes.update(dt, t, game.x, game.y, (id) => {
+      progression.collect(1);
+      if (id) progression.taken.add(id);
+      const o = music.effectsBus(); if (o) sfxMote(o);
+      world.player.flashAt(game.x, game.y + 0.4, 12);
+    });
+  }
   trail.active = started;
   const dashing = running && game.dashing;
   for (const e of [dashTrail, dashSparks, dashEmbers]) { e.active = dashing; e.p.x = game.x - game.dashDir * 0.3; e.p.y = game.y + 0.35; e.p.z = 0; }

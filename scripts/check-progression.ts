@@ -28,11 +28,12 @@ assert.ok(luminanceFor(LUM_MOTES * 0.25) < 0.25, 'slow at first: a quarter of th
 // Round trip through JSON, including upgrades, powers and relit ids.
 {
   const p = new Progression();
-  p.collect(40); p.buy('radius'); p.relit.add('brazier-7'); p.powers.add('arc');
+  p.collect(40); p.buy('radius'); p.relit.add('brazier-7'); p.taken.add('m12.50'); p.powers.add('arc');
   const back = Progression.fromJSON(JSON.parse(JSON.stringify(p)));
   assert.deepEqual(back.toJSON(), p.toJSON());
   assert.equal(back.level('radius'), 1);
   assert.ok(back.relit.has('brazier-7'));
+  assert.ok(back.taken.has('m12.50'));
   assert.equal(back.luminance, p.luminance);
   assert.throws(() => Progression.fromJSON({ ...p.toJSON(), v: 2 as 1 }));
 }
