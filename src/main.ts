@@ -851,9 +851,12 @@ function frame(): void {
   if (game.ups.has('overcharge') && running) { Object.assign(novaP, { x: pp0.x, y: pp0.y + 0.9, z: 0, bx: 0.3, by: 0.6, bz: 0.2, vx: 0, vy: 0.8, vz: 0, velSpread: 0.5, temperature: 4500, brightness: 12, life: 0.5, size: 0.006 }); fx.burst('spark', 2, novaP); }
   if (novaOrb.visible) {
     novaOrb.scale.setScalar(1 + 0.15 * Math.sin(worldT * 4));
-    if (Math.hypot(game.x - novaX, game.y - novaOrb.position.y) < 1.6) {
+    // Passed by (jumped or dashed over), the orb follows the figure until taken: the final fight needs Nova.
+    const op = novaOrb.position;
+    if (running && game.x > novaX + 1) { const k = 1 - Math.exp(-dt * 2.5); op.x += (game.x - op.x) * k; op.y += (game.y + 0.6 - op.y) * k; }
+    if (Math.hypot(game.x - op.x, game.y - op.y) < 1.6) {
       novaOrb.visible = false; progression.powers.add('nova'); applyArc(); save();
-      fx.shockwave(novaX, novaOrb.position.y - 1.2, 0, 1); world.player.flashAt(novaX, novaOrb.position.y, 80);
+      fx.shockwave(op.x, op.y - 1.2, 0, 1); world.player.flashAt(op.x, op.y, 80);
     }
   }
   if (wellFx) {
