@@ -79,14 +79,14 @@ export class Motes {
    * Advances the motes by one simulation tick. (px, py): the player's body this tick. onCollect(id) runs for each mote
    * collected (id null for a drop). Called per tick, not per frame, so a slow frame cannot carry the player past one.
    */
-  step(dt: number, px: number, py: number, onCollect: (id: string | null) => void): void {
+  step(dt: number, px: number, py: number, onCollect: (id: string | null) => void, attract = ATTRACT): void {
     for (const s of this.slots) {
       if (!s.live) continue;
       s.age += dt;
       const dx = px - s.x, dy = py + 0.6 - s.y, d = Math.hypot(dx, dy);
       if (d < COLLECT) { s.live = false; onCollect(s.id); continue; }
-      if (d < ATTRACT) {
-        const sp = 3 + 9 * (1 - d / ATTRACT); // pulled harder as it closes
+      if (d < attract) {
+        const sp = 3 + 9 * (1 - d / attract) + (attract > ATTRACT ? 8 : 0); // pulled harder as it closes
         const k = Math.min(d, sp * dt) / d;
         s.x += dx * k; s.y += dy * k;
         s.vx = 0; s.vy = 0;

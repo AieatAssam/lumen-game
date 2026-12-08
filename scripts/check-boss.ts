@@ -242,3 +242,69 @@ for (const [name, patch] of mutants) {
     console.log(`check-boss: Tempest mutant "${name}": caught (${say(r)})`);
   }
 }
+
+// The Dimming Heart (the core): out-shone, not killed. It dims back between strikes, so only the whole kit together
+// (swings and Arc on the open heart, the Well dragging it down, Nova reaching it anywhere) outpaces it, every attack
+// dodged; without Nova, or with swings alone, it outlasts the player. Mutants: a wave taller than the jump, cinders
+// leaving no gap, a heart that never opens.
+{
+  const Ht = await import('../src/game/heart.ts');
+  const { ARC, arcChain, WELL, NOVA, tickNova, novaCharge } = await import('../src/game/combat.ts');
+  const fightH = (seed: number, kit: { arc: boolean; well: boolean; nova: boolean }, limit = 300) => {
+    const arena = new LevelData(seed, 'core').arena;
+    const b = Ht.newHeart(arena.x0 + 24, seed);
+    const m = newMoveState(), c = newCombatState(), nv = { level: kit.nova ? 1 : 0, cd: 0, t: -1 };
+    let x = arena.x0 + 1, h = 0, facing = 1, knock = 0, strike = 0, struck = true, prevJump = false, prevAttack = false, prevArc = false, prevWell = false, swing = 0, arcCd = 0, wellCd = 0, wellX = NaN, wellT = 0;
+    let poured = 0;
+    for (let tick = 0; tick < limit / DT; tick++) {
+      const inp = Ht.heartAgent(b, x, facing, arena, tick, { arc: kit.arc && arcCd === 0, well: kit.well && wellCd === 0 && wellX !== wellX, nova: nv.level > 0 && nv.cd === 0 && nv.t < 0, charging: nv.t >= 0 && nv.t < novaCharge(1) }, WELL.cast);
+      const mv = nv.t >= 0 ? inp.move * NOVA.slow : inp.move;
+      stepController(m, { move: mv, jumpPressed: inp.jump && !prevJump, jumpHeld: inp.jump }, { grounded: h <= 1e-6 && m.vy <= 0, wall: x >= arena.x1 - 1.2 ? 1 : 0 }, DT, TUNING);
+      prevJump = inp.jump;
+      if (Math.abs(m.vx) > 0.3) facing = Math.sign(m.vx);
+      tickCombat(c, DT);
+      const press = inp.attack && !prevAttack; prevAttack = inp.attack;
+      if (press && tryAttack(c)) { swing = ++strike; struck = false; }
+      if (!struck && COMBAT.attackTime - c.attackT >= COMBAT.attackStrike) { struck = true; poured += Ht.hitHeart(b, x + facing * 0.2, x + facing * COMBAT.attackRange, h + CHAR_FOOT + 0.2, COMBAT.attackDamage, swing); }
+      arcCd = Math.max(0, arcCd - DT);
+      if (kit.arc && inp.arc && !prevArc && arcCd === 0) { // as Game.castArc: the open heart is a target
+        arcCd = ARC.cooldown;
+        const T = Ht.heartOpen(b) ? [{ x: b.x, y: b.y }] : [];
+        if (arcChain(x, h + CHAR_FOOT + 0.35, T, 1).length) poured += Ht.hitHeart(b, b.x, b.x, b.y, ARC.damage, ++strike);
+      }
+      prevArc = inp.arc;
+      wellCd = Math.max(0, wellCd - DT);
+      if (kit.well && inp.well && !prevWell && wellCd === 0 && wellX !== wellX) { wellX = x + facing * WELL.cast; wellT = 0; wellCd = WELL.cooldown; }
+      prevWell = inp.well;
+      if (wellX === wellX) { Ht.wellHeart(b, wellX); if ((wellT += DT) >= WELL.hold) wellX = NaN; } // as Game.stepWell
+      if (tickNova(nv, inp.nova, DT, true) === 'burst' && Math.hypot(b.x - x, b.y - h - CHAR_FOOT) <= NOVA.radius) poured += Ht.hitHeart(b, b.x, b.x, b.y, NOVA.damage, ++strike, true); // as Game.stepNova
+      knock *= Math.exp(-9 * DT);
+      x = Math.min(arena.x1 - 1.2, Math.max(arena.x0 - 20, x + (m.vx + knock) * DT));
+      h = Math.max(0, h + m.vy * DT);
+      Ht.stepHeart(b, DT, x, true, arena);
+      Ht.heartHits(b, x, h, (fromX) => { if (takeDamage(c, 1) > 0) { if (process.env.DEBUG) console.log('hit by', b.mode, b.t.toFixed(2), 'x', x.toFixed(2), 'bx', b.x.toFixed(2), 'h', h.toFixed(2), b.marks, b.waves); knock = (x >= fromX ? 1 : -1) * COMBAT.hurtKnock; m.vy = 4; } });
+      if (c.hp <= 0) return { won: false, died: true, time: tick * DT, hp: 0, bossHp: b.hp, poured };
+      if (b.mode === 'dead') return { won: true, died: false, time: tick * DT, hp: c.hp, bossHp: 0, poured };
+    }
+    return { won: false, died: false, time: limit, hp: c.hp, bossHp: b.hp, poured };
+  };
+  const say = (r: ReturnType<typeof fightH>) => (r.won ? `out-shone in ${r.time.toFixed(1)} s with ${r.hp}/${COMBAT.maxHealth} hp` : `lost (${r.died ? 'died' : 'timed out'}, ${r.bossHp.toFixed(1)} of ${Ht.HEART.need} light still wanting, ${r.poured} poured)`);
+  const all = { arc: true, well: true, nova: true };
+  for (const seed of [1, 7, 42, 1234]) {
+    const r = fightH(seed, all);
+    console.log(`check-boss: Dimming Heart seed ${seed}: ${say(r)}`);
+    assert.ok(r.won && r.hp === COMBAT.maxHealth, `seed ${seed}: the Heart must be out-shone with every power, every attack dodged`);
+  }
+  const nn = fightH(1, { arc: true, well: true, nova: false }, 300), sw = fightH(1, { arc: false, well: false, nova: false }, 300);
+  assert.ok(!nn.won, 'the Heart must need Nova'); assert.ok(!sw.won, 'swings alone must not out-shine the Heart');
+  console.log(`check-boss: Dimming Heart without Nova: ${say(nn)}; swings alone: ${say(sw)}`);
+  const savedH = structuredClone(Ht.HEART);
+  for (const [name, patch] of [['a wave taller than the jump', { waveH: 3.0 }], ['cinders leaving no gap', { rainN: [12, 12, 12], rainGap: 1.4 }], ['a heart that never opens', { open: [0, 0, 0], wellReach: -1 }]] as [string, Partial<typeof Ht.HEART>][]) {
+    Object.assign(Ht.HEART, patch);
+    const r = fightH(1, all, 200);
+    Object.assign(Ht.HEART, structuredClone(savedH));
+    const caught = !(r.won && r.hp === COMBAT.maxHealth);
+    assert.ok(caught, `Heart mutant "${name}" must be caught (${say(r)})`);
+    console.log(`check-boss: Heart mutant "${name}": caught (${say(r)})`);
+  }
+}

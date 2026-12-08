@@ -13,7 +13,8 @@ import type { BossActor } from './bossActor';
 import type { UndertowActor } from './undertowActor';
 import type { GeodeActor } from './geodeActor';
 import type { TempestActor } from './tempestActor';
-import { NOVA, novaReach, tickNova, ARC, arcChain, arcThroughWell, DILATION, echoesStrike, newDilation, tickDilation, shieldTurns, WELL, wellPull, wellRadius } from './combat';
+import type { HeartActor } from './heartActor';
+import { BOON, phoenixSaves, prismBeams, type PowerUp, NOVA, novaReach, tickNova, ARC, arcChain, arcThroughWell, DILATION, echoesStrike, newDilation, tickDilation, shieldTurns, WELL, wellPull, wellRadius } from './combat';
 
 /** An impact for the frame loop to dress (sparks, ripple, sound). kind: 'hit' on an enemy, 'kill', 'hurt' on the player. */
 export interface Impact { x: number; y: number; strength: number; kind: 'hit' | 'kill' | 'hurt' }
@@ -49,7 +50,7 @@ export class Game {
   enemies?: Crawlers;
   flyers?: Flyers;
   /** The level's boss, in its arena. */
-  boss?: BossActor | UndertowActor | GeodeActor | TempestActor;
+  boss?: BossActor | UndertowActor | GeodeActor | TempestActor | HeartActor;
   /** Arc level (0: locked); see arcChain. */
   arcLevel = 0;
   arcCd = 0;
@@ -67,6 +68,10 @@ export class Game {
   set dilateLevel(v: number) { this.dilation.level = v; }
   get echoes(): { x: number; y: number; t: number; id: number }[] { return this.dilation.echoes; }
   /** Nova: level (0 locked), cooldown, charge held so far (-1: not charging), the burning field it leaves (level 3). */
+  /** Power-ups held for the rest of the level; the Swarm's strike timer; Phoenix's revive (frame loop dresses it). */
+  readonly ups = new Set<PowerUp>();
+  private swarmT = 0;
+  onPhoenix?: (x: number, y: number) => void;
   readonly nova = { level: 0, cd: 0, t: -1 };
   get novaLevel(): number { return this.nova.level; }
   set novaLevel(v: number) { this.nova.level = v; }
@@ -191,11 +196,13 @@ export class Game {
     if (!this.struck && COMBAT.attackTime - this.combat.attackT >= COMBAT.attackStrike) {
       this.struck = true;
       const f = this.facing, sx = this.x + f * 0.2, ex = this.x + f * COMBAT.attackRange;
-      const n = (this.enemies?.strike(sx, ex, this.y + 0.2, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0)
-        + (this.flyers?.strike(sx, ex, this.y + 0.2, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0)
-        + (this.boss?.strike(sx, ex, this.y + 0.2, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0);
-      if (!n)
-        this.player.flashAt(this.x + f * 1.0, this.y + 0.5, 25); // a miss still lights the arc
+      for (const dy of prismBeams(this.ups.has('prism'))) { // Prism: two more beams, above and below (one strike id: each foe once)
+        const y = this.y + 0.2 + dy;
+        const n = (this.enemies?.strike(sx, ex, y, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0)
+          + (this.flyers?.strike(sx, ex, y, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0)
+          + (this.boss?.strike(sx, ex, y, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0);
+        if (!n || dy) this.player.flashAt(this.x + f * 1.0, this.y + 0.5 + dy, 25); // a miss still lights the arc
+      }
     }
     // Storm-peak gusts: in a zone, while it blows, the air carries an airborne body back (feet grip on the ground).
     const gz = this.ground.level.gustZone(this.x);
@@ -228,6 +235,7 @@ export class Game {
     }
     this.stepDilation(input.time === true);
     this.stepNova(input.nova === true);
+    if (this.ups.has('swarm') && (this.swarmT -= DT) <= 0) this.swarmStrike();
     const wdt = DT * this.worldScale;
     if (this.burn) this.stepBurn(wdt);
     if (this.well) this.stepWell(wdt);
@@ -268,9 +276,23 @@ export class Game {
     this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
     const id = ++this.strikeId;
     for (const i of novaReach(T, this.x, this.y)) T[i].hit(NOVA.damage, Math.sign(T[i].x - this.x) || this.facing, id);
+    if (this.boss && 'nova' in this.boss) this.boss.nova(this.x, this.y, NOVA.radius, NOVA.damage, id, this.onEnemyHit); // the core's heart, wherever it hangs
     if (this.novaLevel >= 3) this.burn = { x: this.x, y: this.y, t: 0, next: 0 };
     this.hitStop = Math.max(this.hitStop, 0.08); this.trauma = 1;
     this.onNova?.('burst', this.x, this.y);
+  }
+
+  /** Swarm: the orbiting motes strike the nearest foe in reach (shown as a bolt). */
+  private swarmStrike(): void {
+    const T: ArcTarget[] = [];
+    this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
+    let best = -1, bd = BOON.swarmReach;
+    T.forEach((t, i) => { const d = Math.hypot(t.x - this.x, t.y - this.y); if (d < bd) { bd = d; best = i; } });
+    if (best < 0) return;
+    this.swarmT = BOON.swarmEvery;
+    const t = T[best];
+    t.hit(BOON.swarmDamage, Math.sign(t.x - this.x) || this.facing, ++this.strikeId);
+    this.arcBolts = [[this.x, this.y + 0.9, t.x, t.y]]; this.player.flashAt(t.x, t.y, 20);
   }
 
   /** The burning field: ticks on whatever stands in it until it gutters out. */
@@ -333,7 +355,15 @@ export class Game {
     this.move.vy = 4;
     this.hurtT = 0.35;
     this.onHurt?.();
-    if (this.combat.hp <= 0) this.respawn();
+    if (this.combat.hp <= 0) {
+      if (!phoenixSaves(this.ups)) { this.respawn(); return; }
+      this.combat.hp = COMBAT.maxHealth; this.combat.invuln = COMBAT.invulnTime; // Phoenix: back on the spot, burning
+      const T: ArcTarget[] = [], id = ++this.strikeId;
+      this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
+      for (const i of novaReach(T, this.x, this.y, BOON.phoenixR)) T[i].hit(BOON.phoenixDamage, Math.sign(T[i].x - this.x) || 1, id);
+      this.hitStop = 0.08; this.trauma = 1;
+      this.onPhoenix?.(this.x, this.y);
+    }
   }
 
   /** A fall into a pit: same as dying in a fight. */

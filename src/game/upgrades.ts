@@ -9,7 +9,7 @@ const BASE = { attackDamage: COMBAT.attackDamage, dashDamage: COMBAT.dashDamage,
 export const RADIUS_PER_LEVEL = 0.2;
 
 /** Writes every upgrade's effect into COMBAT and returns the light radius multiplier. */
-export function applyUpgrades(p: Progression): number {
+export function applyUpgrades(p: Progression, overcharge = false): number {
   const lv = (id: string) => p.level(id);
   COMBAT.attackDamage = BASE.attackDamage + lv('damage');
   COMBAT.dashDamage = BASE.dashDamage + lv('damage');
@@ -18,7 +18,8 @@ export function applyUpgrades(p: Progression): number {
   COMBAT.dashCooldown = BASE.dashCooldown * (1 - 0.15 * lv('cooldown'));
   COMBAT.dashTime = BASE.dashTime * (lv('dashLong') ? 1.4 : 1);
   COMBAT.dashChain = lv('dashChain') ? 3 : BASE.dashChain;
-  return 1 + RADIUS_PER_LEVEL * lv('radius');
+  if (overcharge) { COMBAT.attackDamage *= 2; COMBAT.dashDamage *= 2; }
+  return (1 + RADIUS_PER_LEVEL * lv('radius')) * (overcharge ? 2 : 1);
 }
 
 /** Rows for the shrine menu: the state of each upgrade, from the progression alone. */

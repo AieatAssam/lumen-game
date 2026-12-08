@@ -24,6 +24,8 @@ export interface PromptCtx {
   /** Gravity Well is unlocked (the Geode is dead). */
   wellUnlocked?: boolean;
   dilationUnlocked?: boolean;
+  /** A power-up just picked up (first time: its prompt). */
+  boon?: string | null;
   /** Nova is unlocked (the core's midpoint). */
   novaUnlocked?: boolean;
   /** Flare Dash is unlocked (the ash forest's boss is dead). */
@@ -59,6 +61,11 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'dilation', when: (c) => !!c.dilationUnlocked, done: 'dilation', text: (d) => `Time Dilation is yours:   ${actionKeys('time', d)}   the storm slows; you do not` },
   { id: 'well', when: (c) => !!c.wellUnlocked, done: 'well', text: (d) => `Gravity Well is yours:   ${actionKeys('well', d)}   pull them in, then Arc them all` },
   { id: 'nova', when: (c) => !!c.novaUnlocked, done: 'nova', text: (d) => `Nova is yours:   hold ${actionKeys('nova', d)}   to gather the core's light, let go to burst` },
+  { id: 'overcharge', when: (c) => c.boon === 'overcharge', done: 'up-overcharge', text: () => 'Overcharge: your light burns twice as far and strikes twice as hard, to the end of the land' },
+  { id: 'swarm', when: (c) => c.boon === 'swarm', done: 'up-swarm', text: () => 'Swarm: motes circle you and strike whatever comes near' },
+  { id: 'prism', when: (c) => c.boon === 'prism', done: 'up-prism', text: () => 'Prism: every strike splits into three, high, level and low' },
+  { id: 'magnet', when: (c) => c.boon === 'magnet', done: 'up-magnet', text: () => 'Magnet: motes fly to you from afar' },
+  { id: 'phoenix', when: (c) => c.boon === 'phoenix', done: 'up-phoenix', text: () => 'Phoenix: fall once, and you rise again where you stand' },
   { id: 'gust', when: (c) => !!c.gustNear, done: 'gust', text: (d) => `The gale gusts off the peaks: jump in the lull, or ${actionKeys('dash', d)} straight through` },
   { id: 'light', when: (c) => c.gravNear === 'light', done: 'light', text: () => 'Where the motes rise the core pulls lightly: jump, and you will soar' },
   { id: 'heavy', when: (c) => c.gravNear === 'heavy', done: 'heavy', text: () => 'Where the cinders fall the core pulls hard: short hops only' },

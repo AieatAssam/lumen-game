@@ -233,6 +233,23 @@ console.log('combat: ok');
   console.log(`check-combat: Nova charges ${N.novaCharge(1)} s (${N.novaCharge(2)} s upgraded), bursts ${N.NOVA.radius} m for ${N.NOVA.damage}, cooldown ${N.NOVA.cooldown} s`);
 }
 
+// Power-ups: Prism splits a swing into three beams; Phoenix saves once; Overcharge doubles damage and the light.
+{
+  const P = await import('../src/game/combat.ts');
+  const U = await import('../src/game/upgrades.ts');
+  const { Progression } = await import('../src/game/progression.ts');
+  assert.deepEqual(P.prismBeams(false), [0], 'one beam without Prism');
+  assert.equal(new Set(P.prismBeams(true)).size, 3, 'three distinct beams with Prism');
+  const ups = new Set<import('../src/game/combat.ts').PowerUp>(['phoenix', 'swarm']);
+  assert.ok(P.phoenixSaves(ups) && !P.phoenixSaves(ups) && ups.has('swarm'), 'Phoenix saves once, and only itself is spent');
+  const pr = new Progression();
+  const r1 = U.applyUpgrades(pr), d1 = P.COMBAT.attackDamage, r2 = U.applyUpgrades(pr, true), d2 = P.COMBAT.attackDamage;
+  U.applyUpgrades(pr);
+  assert.ok(r2 === 2 * r1 && d2 === 2 * d1 && P.COMBAT.attackDamage === d1, 'Overcharge doubles radius and damage, and reapplying without it restores them');
+  assert.ok(P.BOON.magnet > 5 * 2.4, 'Magnet pulls from far beyond the normal reach');
+  console.log(`check-combat: power-ups: Prism ${P.prismBeams(true).length} beams, Phoenix once, Overcharge ×2 (damage ${d1} → ${d2}), Swarm ${P.BOON.swarmDamage} every ${P.BOON.swarmEvery} s within ${P.BOON.swarmReach} m, Magnet ${P.BOON.magnet} m`);
+}
+
 // Time Dilation: per-entity time. The figure runs on its own DT whatever the scale (same inputs, same trajectory, tick
 // for tick); the world (here a crawler and the Well) steps DT × scale; the whole is deterministic; the upgrades
 // lengthen it and make the afterimages strike; the Well's hold is on world time, so what it gathers is unchanged.

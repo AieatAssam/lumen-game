@@ -51,6 +51,10 @@ export interface ProgressionJSON {
   powers: string[];
   relit: string[];
   taken: string[];
+  /** The core's heart has been out-shone at least once (New Game Plus is offered). */
+  done?: boolean;
+  /** New Game Plus round (0: a first run): upgrades carried over, enemies denser. */
+  ng?: number;
 }
 
 export class Progression {
@@ -66,6 +70,12 @@ export class Progression {
   relit = new Set<string>();
   /** Level motes already collected (ids), so they never come back. */
   taken = new Set<string>();
+
+  /** The ending has been reached (New Game Plus is offered), and which New Game Plus round this run is. */
+  done = false;
+  ng = 0;
+  /** Enemy density multiplier: each New Game Plus round adds one more of every enemy. */
+  get density(): number { return 1 + this.ng; }
 
   get luminance(): number { return luminanceFor(this.total); }
 
@@ -93,7 +103,7 @@ export class Progression {
   }
 
   toJSON(): ProgressionJSON {
-    return { v: 1, biome: this.biome, checkpoint: this.checkpoint, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken] };
+    return { v: 1, biome: this.biome, checkpoint: this.checkpoint, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken], done: this.done, ng: this.ng };
   }
 
   static fromJSON(j: ProgressionJSON): Progression {
@@ -101,7 +111,7 @@ export class Progression {
     const p = new Progression();
     p.motes = j.motes; p.total = j.total; p.biome = j.biome ?? 'forest'; p.checkpoint = j.checkpoint;
     p.upgrades = { ...j.upgrades };
-    p.powers = new Set(j.powers); p.relit = new Set(j.relit); p.taken = new Set(j.taken);
+    p.powers = new Set(j.powers); p.relit = new Set(j.relit); p.taken = new Set(j.taken); p.done = !!j.done; p.ng = j.ng ?? 0;
     return p;
   }
 
@@ -111,6 +121,13 @@ export class Progression {
   enterCaverns(): void { this.biome = 'caverns'; this.checkpoint = undefined; this.powers.add('dash'); this.powers.add('arc'); }
   /** Enters the storm peaks: the Geode is dead, so Flare Dash, Arc and Gravity Well are held. */
   enterPeaks(): void { this.enterCaverns(); this.biome = 'peaks'; this.powers.add('well'); }
+  /** New Game Plus from a finished run: back to the ash forest with every upgrade bought (and the motes banked), the
+   * powers to be won again, the enemies denser. */
+  newGamePlus(): Progression {
+    const p = new Progression();
+    p.upgrades = { ...this.upgrades }; p.motes = this.motes; p.total = this.total; p.ng = this.ng + 1;
+    return p;
+  }
   /** Enters the core: the Tempest is dead, so all four earlier powers are held. */
   enterCore(): void { this.enterPeaks(); this.biome = 'core'; this.powers.add('dilation'); }
 }

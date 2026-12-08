@@ -10,7 +10,7 @@ export type Screen = 'main' | 'pause' | 'controls' | 'settings' | 'shrine';
 interface Item { text: () => string; act: () => void; enabled?: () => boolean; adjust?: (d: number) => void }
 /** Shrine hooks: the upgrade rows, the mote count, and a purchase (the menu rebuilds after it). */
 export interface ShrineHooks { rows(): ShrineRow[]; motes(): number; buy(id: string): void }
-export interface MenuHooks { newGame(): void; continueGame(): void; canContinue(): boolean; resume(): void; quit(): void; shrine?: ShrineHooks }
+export interface MenuHooks { newGame(): void; newGamePlus?(): void; canNewGamePlus?(): boolean; continueGame(): void; canContinue(): boolean; resume(): void; quit(): void; shrine?: ShrineHooks }
 
 
 /** Text for a game action on the given device, e.g. "Space" or "A". */
@@ -89,6 +89,7 @@ export class Menu {
       case 'main': return [
         { text: () => 'New Game', act: () => this.hooks.newGame() },
         { text: () => 'Continue', enabled: () => this.hooks.canContinue(), act: () => this.hooks.continueGame() },
+        ...(this.hooks.canNewGamePlus?.() ? [{ text: () => 'New Game Plus', act: () => this.hooks.newGamePlus?.() }] : []),
         { text: () => 'Controls', act: () => this.go('controls') },
         { text: () => 'Settings', act: () => this.go('settings') },
       ];

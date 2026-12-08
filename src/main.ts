@@ -37,11 +37,13 @@ import { UndertowActor } from './game/undertowActor';
 import { GeodeActor } from './game/geodeActor';
 import { geodeAgent, type GeodeState } from './game/geode';
 import { TempestActor } from './game/tempestActor';
+import { HeartActor } from './game/heartActor';
+import { HEART, heartAgent, type HeartState } from './game/heart';
 import { tempestAgent, type TempestState } from './game/tempest';
 import { undertowAgent, type UndertowState } from './game/undertow';
 import type { BossState } from './game/boss';
 import { ArcBolts } from './render/arc';
-import { arcLevel, DILATION, dilationLevel, novaCharge, novaLevel, WELL, wellLevel } from './game/combat';
+import { BOON, type PowerUp, arcLevel, DILATION, dilationLevel, novaCharge, novaLevel, WELL, wellLevel } from './game/combat';
 import { bossAgent } from './game/bossAgent';
 import { RelightFx, firePoint } from './render/relight';
 
@@ -141,6 +143,9 @@ game.onTeleport = (x) => {
 // Crawlers: every crawler of the level (they wake only inside the streamed window); demos place their own.
 const levelCrawlers: number[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) levelCrawlers.push(...world.level.chunk(i).crawlers);
+// New Game Plus: denser packs, one more crawler (and flyer) beside every one for each round.
+const dense = (xs: number[], dx: number) => { const n = xs.length; for (let r = 1; r < progression.density; r++) for (let i = 0; i < n; i++) xs.push(xs[i] + dx * r); return xs; };
+dense(levelCrawlers, 1.3);
 const levelChunks = (f: (c: ReturnType<typeof world.level.chunk>) => number[]) => { const o: number[] = []; for (let i = 0; i < LEVEL_CHUNKS; i++) o.push(...f(world.level.chunk(i))); return o; };
 const levelShards: number[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) levelShards.push(...world.level.chunk(i).shards);
@@ -151,6 +156,7 @@ const crawlers = new Crawlers(scene, game.phys, world.ground, fx, demo ? DEMOS[d
 game.enemies = crawlers;
 const levelFlyers: number[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) levelFlyers.push(...world.level.chunk(i).flyers);
+dense(levelFlyers, 2.5);
 const flyers = new Flyers(scene, game.phys, world.ground, fx, demo || fxMode ? [] : q.get('flyer') ? [START_X + Number(q.get('at') || 0) + 4] : levelFlyers,
   demo || fxMode ? [] : levelChunks((c) => c.swarmFlyers));
 game.flyers = flyers;
@@ -160,7 +166,7 @@ const arena = world.level.arena;
 // In the city the Undertow waits in the flooded plaza instead; its death gives Arc.
 // In the caverns the Geode; its death gives Gravity Well. On the peaks the Tempest; its death gives Time Dilation.
 const boss = biome === 'city' ? new UndertowActor(scene, fx, arena, arena.x0 + 22, seed) : biome === 'caverns' ? new GeodeActor(scene, fx, arena, arena.x0 + 24, seed)
-  : biome === 'peaks' ? new TempestActor(scene, fx, arena, arena.x0 + 24, seed) : new BossActor(scene, fx, arena, arena.x0 + 32, seed);
+  : biome === 'peaks' ? new TempestActor(scene, fx, arena, arena.x0 + 24, seed) : biome === 'core' ? new HeartActor(scene, fx, arena, arena.x0 + 24, seed) : new BossActor(scene, fx, arena, arena.x0 + 32, seed);
 game.boss = boss;
 game.onRespawn = () => boss.reset();
 if ('onBolt' in boss) boss.onBolt = () => music.thunder(40, true, game.worldScale); // its own bolts, close overhead
@@ -183,9 +189,44 @@ const onRelit = (id: string) => {
   const o = music.effectsBus(); if (o) sfxDash(o);
   seen.add('relight');
 };
+// Power-ups: one at every rest spot, each its own shape and colour; touched, it lasts to the end of the level.
+const UP_LOOK: Record<PowerUp, [THREE.BufferGeometry, THREE.Color]> = {
+  overcharge: [new THREE.OctahedronGeometry(0.32), new THREE.Color(7, 4.5, 1.2)],
+  swarm: [new THREE.IcosahedronGeometry(0.16, 1), new THREE.Color(2.5, 5, 7)],
+  prism: [new THREE.TetrahedronGeometry(0.36), new THREE.Color(5, 2, 7)],
+  magnet: [new THREE.TorusGeometry(0.26, 0.07, 8, 24), new THREE.Color(1.5, 3, 8)],
+  phoenix: [new THREE.ConeGeometry(0.22, 0.55, 10), new THREE.Color(8, 2.2, 0.6)],
+};
+const upMat = (c: THREE.Color) => new THREE.MeshBasicMaterial({ color: c, toneMapped: false });
+const pickups = (demo || fxMode ? [] : world.level.powerUps()).map((u) => {
+  const m = new THREE.Mesh(UP_LOOK[u.kind][0], upMat(UP_LOOK[u.kind][1]));
+  m.position.set(u.x, world.level.height(u.x) + 1.2, 0); scene.add(m);
+  return { ...u, m };
+});
+if (q.get('up')) for (const k of q.get('up')!.split(',')) game.ups.add(k as PowerUp); // ?up=swarm,prism: held from the start
+let boon: PowerUp | null = null, boonT = 0;
+const applyBoons = () => { world.player.radiusK = applyUpgrades(progression, game.ups.has('overcharge')); };
+const takeUp = (u: typeof pickups[number]) => {
+  u.m.visible = false; game.ups.add(u.kind); boon = u.kind; boonT = 0; applyBoons();
+  fx.shockwave(u.x, u.m.position.y - 1.2, 0, 0.6); world.player.flashAt(u.x, u.m.position.y, 60);
+  const o = music.effectsBus(); if (o) sfxWellCast(o, 0.4);
+};
+// Active looks: Swarm's three orbiting motes, Magnet's turning ring, Phoenix's ember over the shoulder.
+const swarmBits = Array.from({ length: 3 }, () => { const m = new THREE.Mesh(UP_LOOK.swarm[0], upMat(UP_LOOK.swarm[1])); m.scale.setScalar(0.5); m.visible = false; scene.add(m); return m; });
+const magnetRing = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.015, 6, 48), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 1, 2.6), transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+magnetRing.visible = false; scene.add(magnetRing);
+const phoenixMote = new THREE.Mesh(UP_LOOK.phoenix[0], upMat(UP_LOOK.phoenix[1])); phoenixMote.scale.setScalar(0.4); phoenixMote.visible = false; scene.add(phoenixMote);
+game.onPhoenix = (x, y) => {
+  fx.shockwave(x, y - 0.6, 0, 1.6); world.player.flashAt(x, y, 120);
+  Object.assign(novaP, { x, y, z: 0, bx: 0.3, by: 0.5, bz: 0.2, vx: 0, vy: 4, vz: 0, velSpread: 6, temperature: 2600, brightness: 40, life: 1.4, size: 0.01 });
+  fx.burst('ember', 400, novaP);
+  const v = tmpV.set(x, y, 0).project(camera); post.impacts.hit(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, 2.2);
+  const o = music.effectsBus(); if (o) sfxWellBoom(o);
+};
 game.onTick = () => {
   wellFx?.step(DT, game.well);
-  motes.step(DT, game.x, game.y, onMote);
+  motes.step(DT, game.x, game.y, onMote, game.ups.has('magnet') ? BOON.magnet : undefined);
+  for (const u of pickups) if (u.m.visible && Math.hypot(game.x - u.x, game.y + 0.6 - u.m.position.y) < BOON.pickR) takeUp(u);
   relightNear(stream.landmarks.values(), game.x, game.dashing, progression.relit, onRelit);
 };
 let bossDeadT = -1;
@@ -203,6 +244,7 @@ boss.onDeath = (x, y) => {
   else if (biome === 'city') { progression.powers.add('arc'); applyArc(); }
   else if (biome === 'caverns') { progression.powers.add('well'); applyArc(); }
   else if (biome === 'peaks') { progression.powers.add('dilation'); applyArc(); }
+  else if (biome === 'core') { progression.done = true; const o = music.effectsBus(); if (o) sfxNova(o); }
   bossDeadT = 0;
   save();
 };
@@ -283,6 +325,7 @@ const sample = (t: number): RawInput => {
   if (demo === 'boss') return { ...bossAgent(boss.s as BossState, game.x, game.facing, arena, Math.round(t * 60)), dash: false };
   if (q.get('agent') === 'undertow' && biome === 'city') return undertowAgent(boss.s as UndertowState, game.x, game.facing, arena, Math.round(t * 60));
   if (q.get('agent') === 'tempest' && biome === 'peaks') return tempestAgent(boss.s as TempestState, game.x, game.facing, arena, Math.round(t * 60), game.arcCd === 0, game.wellCd === 0 && !game.well, WELL.cast);
+  if (q.get('agent') === 'heart' && biome === 'core') { const n = game.nova; return heartAgent(boss.s as HeartState, game.x, game.facing, arena, Math.round(t * 60), { arc: game.arcCd === 0, well: game.wellCd === 0 && !game.well, nova: n.level > 0 && n.cd === 0 && n.t < 0, charging: n.t >= 0 && n.t < novaCharge(n.level) }, WELL.cast); }
   if (q.get('agent') === 'geode' && biome === 'caverns') return geodeAgent(boss.s as GeodeState, game.x, game.facing, arena, Math.round(t * 60), game.arcCd === 0);
   if (demo === 'motes') { // run right; stop and strike any crawler in reach; halt before the tutorial's shaft
     const c = crawlers.list.find((k) => k.active && k.s.mode !== 'dead' && k.x > game.x - 0.5 && k.x - game.x < 2.0);
@@ -325,7 +368,7 @@ const menu = new Menu(ft, ui, music, {
     buy: (id) => {
       if (!progression.buy(id)) return;
       seen.add('upgrade');
-      world.player.radiusK = applyUpgrades(progression); applyArc();
+      applyBoons(); applyArc();
       world.player.setLuminance(luminance);
       if (id === 'energy') game.combat.hp = Math.min(COMBAT.maxHealth, game.combat.hp + 1);
       save();
@@ -337,6 +380,8 @@ const menu = new Menu(ft, ui, music, {
     started = true; menu.close(); gate = true; save();
   },
   continueGame: () => { started = true; menu.close(); gate = true; },
+  canNewGamePlus: () => !!saved?.done,
+  newGamePlus: () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(saved!.newGamePlus().toJSON())); } catch { /* blocked */ } location.href = `${location.pathname}?seed=${seed}&menu=0`; },
   canContinue: () => !!saved,
   resume: () => { menu.close(); gate = true; },
   quit: () => location.reload(),
@@ -363,7 +408,7 @@ const shrines = shrineXs.map((x) => {
 }
 let interactKey = false, padY = false;
 addEventListener('keydown', (e) => { if (e.code === 'KeyE' && !e.repeat) interactKey = true; });
-world.player.radiusK = applyUpgrades(progression);
+applyBoons();
 // The city follows the forest: its lessons are already learned, only Arc is still to come.
 const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' || biome === 'core' ? ['well'] : []), ...(biome === 'core' ? ['arc', 'dilation'] : [])] : []);
 if (screenParam) menu.show(screenParam as 'main');
@@ -461,6 +506,27 @@ const tmpV = new THREE.Vector3(), tmpM4 = new THREE.Matrix4();
 let dashGlow = 0;
 let benchFight = false;
 let endLabel: FireLabel | undefined, endAlpha = 0, leaving = false;
+// The ending (the core): the heart out-shone. White floods the screen as it swells (already rising with its fill
+// during the fight), then ebbs on the relit world: every landmark burning, full Luminance. The closing line in radiance
+// text, a credits line, then back to the menu, where New Game Plus is offered.
+const flood = Object.assign(document.createElement('div'), { style: 'position:fixed;inset:0;background:#fff6e6;opacity:0;pointer-events:none' });
+document.body.appendChild(flood);
+let creditLabel: FireLabel | undefined, creditAlpha = 0;
+let endedAt = -1, relitAll = false;
+function ending(dt: number): void {
+  if (endedAt < 0) endedAt = game.simTime - bossDeadT;
+  const t = bossDeadT = game.simTime - endedAt, H = HEART.deathTime; // on the simulation clock (step captures advance it in leaps)
+  flood.style.opacity = String(t < H ? THREE.MathUtils.smoothstep(t, 0, H - 1) : 1 - THREE.MathUtils.smoothstep(t, H + 0.5, H + 4.5));
+  if (t >= H && !relitAll) { relitAll = true; for (const id of stream.landmarks.keys()) progression.relit.add(id); save(); }
+  const size = Math.min(52, Math.max(24, window.innerHeight * 0.05));
+  if (!endLabel && t > H + 2.5) endLabel = new FireLabel('The heart of the world burns again, and the light is yours', size, styleForLuminance(1));
+  if (!creditLabel && t > H + 9) creditLabel = new FireLabel('Lumen   ·   made by light and hand   ·   thank you for playing', size * 0.6, styleForLuminance(1));
+  if (creditLabel) { creditAlpha = Math.min(1, creditAlpha + dt * 0.5); creditLabel.alpha = creditAlpha * (1 - THREE.MathUtils.smoothstep(t, H + 17, H + 19)); ft.add(creditLabel, window.innerWidth / 2, window.innerHeight * 0.4); }
+  if (t > H + 19 && !leaving) {
+    leaving = true; veil.style.transition = 'opacity 1.5s ease-in'; veil.style.opacity = '1';
+    setTimeout(() => { location.href = `${location.pathname}?seed=${seed}`; }, 1600);
+  }
+}
 const glide = q.get('glide') !== null ? Number(q.get('glide')) : -1;
 let glideT0 = Infinity, programs0 = 0;
 const streamStats = { still: [] as number[], moving: [] as number[], work: [] as number[] };
@@ -561,6 +627,7 @@ function frame(): void {
     dashUnlocked: game.dashUnlocked && (biome !== 'forest' || bossDeadT > 4),
     arcUnlocked: game.arcLevel > 0,
     wellUnlocked: game.wellLevel > 0,
+    boon: boonT < 7 ? boon : null,
     novaUnlocked: game.novaLevel > 0 && biome === 'core',
     dilationUnlocked: game.dilateLevel > 0 && biome === 'peaks' && bossDeadT > 4,
     gustNear: biome === 'peaks' && 'gust' in forestFx && (forestFx as { gust: number }).gust > 0,
@@ -600,9 +667,10 @@ function frame(): void {
   }
   // After the kill: the shrine rises where it fell, then the level's closing line, held a while and let go.
   if (bossDeadT >= 0 && running) {
-    if (bossDeadT === 0) shrinePlace(boss.s.x);
+    if (bossDeadT === 0 && biome !== 'core') shrinePlace(boss.s.x);
     bossDeadT += dt;
-    if (!endLabel && bossDeadT > 2.5) endLabel = new FireLabel(biome === 'forest' ? 'The ash forest burns again' : biome === 'city' ? 'The city remembers its lights' : biome === 'caverns' ? 'The caverns ring with light' : 'The storm answers your light', Math.min(52, Math.max(24, window.innerHeight * 0.05)), styleForLuminance(Math.max(0.6, luminance)));
+    if (biome === 'core') ending(dt);
+    else if (!endLabel && bossDeadT > 2.5) endLabel = new FireLabel(biome === 'forest' ? 'The ash forest burns again' : biome === 'city' ? 'The city remembers its lights' : biome === 'caverns' ? 'The caverns ring with light' : 'The storm answers your light', Math.min(52, Math.max(24, window.innerHeight * 0.05)), styleForLuminance(Math.max(0.6, luminance)));
   }
   // Forest finished: past the risen shrine, walking on to the end of the arena leads into the drowned city. The run is
   // saved in the city and the page reloads behind the veil (the city is a different world to build).
@@ -615,12 +683,12 @@ function frame(): void {
     setTimeout(() => { location.href = `${location.pathname}?seed=${seed}&menu=0`; }, 1300);
   }
   if (endLabel) {
-    endAlpha = bossDeadT < 11 ? Math.min(1, endAlpha + dt * 0.5) : Math.max(0, endAlpha - dt * 0.4);
+    endAlpha = bossDeadT < (biome === 'core' ? HEART.deathTime + 17 : 11) ? Math.min(1, endAlpha + dt * 0.5) : Math.max(0, endAlpha - dt * 0.4);
     endLabel.alpha = endAlpha; ft.add(endLabel, window.innerWidth / 2, window.innerHeight * 0.28);
   }
   // Luminance eases toward the progression's value over about a second; the debug override snaps.
   {
-    const target = lumOverride ?? progression.luminance;
+    const target = biome === 'core' && bossDeadT >= HEART.deathTime ? 1 : lumOverride ?? progression.luminance; // the relit world
     const next = applied < 0 || lumOverride !== null ? target : luminance + (target - luminance) * (1 - Math.exp(-dt / 0.33));
     if (applied < 0 || Math.abs(next - applied) > 0.002) applyLuminance(next);
   }
@@ -665,6 +733,7 @@ function frame(): void {
   arcBolts?.update(running ? dt : 0);
   if (boss.glow > 0.02) { fxLight.position.set(boss.glowX, boss.glowY, 0.8); fxLight.intensity = 70 * boss.glow; fxLight.distance = 18; } else fxLight.distance = 7;
   boss.cull(camera.position.x);
+  if (boss instanceof HeartActor && bossDeadT < 0) flood.style.opacity = String(0.3 * boss.fill ** 3); // its light overwhelming the screen
   if (novaLight) {
     const ch = game.novaT >= 0 ? Math.min(1, game.novaT / novaCharge(game.novaLevel)) : 0;
     novaFlash *= Math.exp(-(running ? dt : 0) * 3 * game.worldScale); // the burst's glow fades on world time: Dilation holds it
@@ -674,6 +743,13 @@ function frame(): void {
     if (ch > 0 && running) { Object.assign(novaP, { x: game.x, y: game.y + 0.3, z: 0, bx: 2.5, by: 2, bz: 0.5, vx: 0, vy: 0, vz: 0, velSpread: 0.3, temperature: 5500, brightness: 25 * ch, life: 0.35, size: 0.006 }); fx.burst('mote', 4, novaP); }
   }
   if (game.burn && running) { const b = game.burn; Object.assign(novaP, { x: b.x, y: b.y - 0.5, z: 0, bx: 4.5, by: 0.2, bz: 0.6, vx: 0, vy: 2.2, vz: 0, velSpread: 0.6, temperature: 3800, brightness: 20, life: 0.6, size: 0.009 }); fx.burst('ember', 6, novaP); }
+  for (const u of pickups) if (u.m.visible) { u.m.rotation.y = worldT * 1.5; u.m.position.y = world.level.height(u.x) + 1.2 + 0.1 * Math.sin(worldT * 2 + u.x); }
+  if (boon && running && (boonT += dt) >= 7) { seen.add(`up-${boon}`); boon = null; }
+  const pp0 = world.player.group.position;
+  swarmBits.forEach((m, i) => { m.visible = game.ups.has('swarm'); const a = worldT * 2.4 + i * 2.094; m.position.set(pp0.x + Math.cos(a) * 0.8, pp0.y + 0.9 + Math.sin(a * 1.3) * 0.25, Math.sin(a) * 0.8); });
+  magnetRing.visible = game.ups.has('magnet'); magnetRing.position.set(pp0.x, pp0.y + 0.8, 0); magnetRing.rotation.set(1.2, worldT * 2, 0);
+  phoenixMote.visible = game.ups.has('phoenix'); phoenixMote.position.set(pp0.x - game.facing * 0.35, pp0.y + 1.75 + 0.05 * Math.sin(worldT * 5), 0.1);
+  if (game.ups.has('overcharge') && running) { Object.assign(novaP, { x: pp0.x, y: pp0.y + 0.9, z: 0, bx: 0.3, by: 0.6, bz: 0.2, vx: 0, vy: 0.8, vz: 0, velSpread: 0.5, temperature: 4500, brightness: 12, life: 0.5, size: 0.006 }); fx.burst('spark', 2, novaP); }
   if (novaOrb.visible) {
     novaOrb.scale.setScalar(1 + 0.15 * Math.sin(worldT * 4));
     if (Math.hypot(game.x - novaX, game.y - novaOrb.position.y) < 1.6) {

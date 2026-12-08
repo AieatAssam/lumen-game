@@ -252,6 +252,9 @@ function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false, lift 
     if (process.env.DEBUG) { const dump = (m: number, dep: number): void => { if (dep > 12) return; console.log(" ".repeat(dep), m, m < surfaces.length ? surfaces[m] : wallInfo[m - surfaces.length], edges[m]); for (const e of edges[m] ?? []) if (e > m - 1 || dep < 2) dump(e, dep + 1); }; dump(n, 0); }
     return { ok: false, why: `trapped: ${where} (chunk ${LevelData.indexAt(x)}, ${lv.chunk(LevelData.indexAt(x)).section}) cannot reach the arena` };
   }
+  // Every power-up hangs over ground the search reached, and from which the arena is still reached.
+  for (const u of lv.powerUps()) if (![...reached].some((n) => n < surfaces.length && u.x >= surfaces[n].x0 && u.x <= surfaces[n].x1 && Math.abs(surfaces[n].y(u.x) - hAt(u.x)) < 0.3))
+    return { ok: false, why: `power-up ${u.kind} at x ${u.x.toFixed(2)} on ground the search never reached` };
   // Crawlers keep clear of every obstacle, their own chunk's and the neighbours'.
   for (let i = 0; i < LEVEL_CHUNKS; i++) for (const x of lv.chunk(i).crawlers) {
     for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < LEVEL_CHUNKS) for (const [a, b] of lv.chunk(j).features)
@@ -461,4 +464,20 @@ assert.ok(minutes > 8 && minutes < 12, `estimated traversal ${minutes.toFixed(1)
   console.log(`check-level: core ${SEEDS} seeds completable and escapable with the lifts low, half way and high (${cn} nodes, ${((performance.now() - t1) / 1000).toFixed(1)} s); ${lifts} lifts, ${light} light and ${heavy} heavy zones; largest late swarm ${swarm}; light apex ${ENVELOPE.lightApex.toFixed(2)} m reach ${ENVELOPE.lightReach.toFixed(2)} m, heavy apex ${ENVELOPE.heavyApex.toFixed(2)} m reach ${ENVELOPE.heavyReach.toFixed(2)} m; sections ${JSON.stringify(secs)}`);
   assert.ok(lifts > SEEDS && light > SEEDS / 2 && heavy > SEEDS / 2, 'too few lifts or gravity zones');
   assert.ok(swarm >= 30, 'the late core has no swarm of thirty');
+}
+
+// Power-ups: every biome has them, every kind appears, and one hung over a lethal pit is caught.
+{
+  for (const b of ['forest', 'city', 'caverns', 'peaks', 'core'] as const) {
+    const kinds = new Set<string>();
+    for (let seed = 1; seed <= 5; seed++) { const u = new LevelData(seed, b).powerUps(); assert.ok(u.length >= 3, `${b} seed ${seed}: only ${u.length} power-ups`); u.forEach((p) => kinds.add(p.kind)); }
+    assert.equal(kinds.size, 5, `${b}: not every power-up kind appears`);
+  }
+  const lv = new LevelData(1, 'forest');
+  let pit = NaN;
+  for (let i = 0; i < LEVEL_CHUNKS && pit !== pit; i++) for (const p of lv.chunk(i).pits) if (p.x1 - p.x0 > 1.2) { pit = (p.x0 + p.x1) / 2; break; }
+  class PitUp extends LevelData { override powerUps() { return [{ x: pit, kind: 'magnet' as const }]; } }
+  const r = verify(new PitUp(1, 'forest'), false);
+  assert.ok(!r.ok, 'verifier passed a power-up hung over a pit');
+  console.log(`check-level: power-ups in every biome, all five kinds; rejects one over a pit: ${(r as { why: string }).why}`);
 }

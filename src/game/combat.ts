@@ -349,3 +349,14 @@ export function tickNova(s: { level: number; cd: number; t: number }, held: bool
   s.cd = NOVA.cooldown;
   return 'burst';
 }
+
+/** Level power-ups: picked up from the ground, they last until the end of the level. Overcharge doubles the light's
+ * radius and every damage; Swarm, motes orbit and strike the nearest foe; Prism, every swing splits into three; Magnet,
+ * motes fly in from afar; Phoenix, one free revive at zero health, with a shockwave. */
+export type PowerUp = 'overcharge' | 'swarm' | 'prism' | 'magnet' | 'phoenix';
+export const POWERUPS: PowerUp[] = ['overcharge', 'swarm', 'prism', 'magnet', 'phoenix'];
+export const BOON = { overcharge: 2, swarmEvery: 0.55, swarmReach: 6, swarmDamage: 1, prismRise: 1.1, magnet: 14, phoenixR: 7, phoenixDamage: 4, pickR: 1.2 };
+/** Heights (from the swing's) of the swing's beams: one, or three with Prism. */
+export const prismBeams = (on: boolean): number[] => (on ? [0, BOON.prismRise, -BOON.prismRise] : [0]);
+/** Zero health: Phoenix (once) brings the figure back where it stands; otherwise back to the checkpoint. */
+export function phoenixSaves(ups: Set<PowerUp>): boolean { return ups.delete('phoenix'); }

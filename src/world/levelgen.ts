@@ -853,6 +853,12 @@ export class LevelData {
     return 1;
   }
   /** Checkpoints in order. */
+  /** Power-ups: one at every rest spot (3 m past the checkpoint, on the rest's open ground), kinds cycling from the seed. */
+  powerUps(): { x: number; kind: 'overcharge' | 'swarm' | 'prism' | 'magnet' | 'phoenix' }[] {
+    const K = ['overcharge', 'swarm', 'prism', 'magnet', 'phoenix'] as const;
+    return this.restSpots().filter((r) => r > START_X + 10).map((r, k) => ({ x: r + 3, kind: K[(this.seed + k) % K.length] }));
+  }
+
   restSpots(): number[] {
     const out: number[] = [];
     for (let i = 0; i < LEVEL_CHUNKS; i++) { const r = this.chunk(i).rest; if (r !== null) out.push(r); }

@@ -84,3 +84,26 @@ import { applyUpgrades, shrineRows } from '../src/game/upgrades.ts';
   assert.ok(r.powers.has('arc') && r.powers.has('dash') && r.level('arcFork') === 1 && r.biome === 'city', 'Arc and its forks survive the save');
   console.log('check-progression: Arc and its evolutions survive the save round trip');
 }
+
+// A whole run, scripted: a new game through all five biomes (each boss's power gained on leaving its biome, saved and
+// loaded at every step), Nova at the core's midpoint, the ending (the heart out-shone), then New Game Plus from the
+// saved ending: back in the ash forest, every upgrade kept, the powers to be won again, enemies denser.
+{
+  const { Progression: P } = await import('../src/game/progression.ts');
+  const rt = (p: InstanceType<typeof P>) => P.fromJSON(JSON.parse(JSON.stringify(p.toJSON())));
+  let p = rt(new P());
+  assert.equal(p.biome, 'forest');
+  p.collect(200); assert.ok(p.buy('damage') && p.buy('radius'));
+  const steps: [() => void, string, string][] = [[() => p.enterCity(), 'city', 'dash'], [() => p.enterCaverns(), 'caverns', 'arc'], [() => p.enterPeaks(), 'peaks', 'well'], [() => p.enterCore(), 'core', 'dilation']];
+  for (const [go, b, power] of steps) { go(); p = rt(p); assert.ok(p.biome === b && p.powers.has(power), `entered ${b} holding ${power}`); }
+  p.powers.add('nova'); assert.ok(p.buy('novaFast'), 'Nova evolutions buyable in the core'); p = rt(p);
+  assert.ok(!p.done, 'no ending before the heart');
+  p.done = true; p = rt(p);
+  assert.ok(p.done && p.biome === 'core', 'the ending survives the save');
+  const ng = rt(p.newGamePlus());
+  assert.ok(ng.biome === 'forest' && ng.ng === 1 && ng.density === 2 && !ng.done, 'New Game Plus: the forest again, denser');
+  assert.ok(ng.level('damage') === 1 && ng.level('radius') === 1 && ng.level('novaFast') === 1, 'upgrades carried into New Game Plus');
+  assert.ok(ng.powers.size === 0 && ng.relit.size === 0 && ng.checkpoint === undefined, 'powers, relit landmarks and checkpoint start over');
+  assert.equal(rt(ng.newGamePlus()).density, 3, 'each round denser again');
+  console.log(`check-progression: a run from a new game through forest, city, caverns, peaks and core to the ending and into New Game Plus (density ×${ng.density}, ${Object.keys(ng.upgrades).length} upgrades kept), saved and loaded at every step`);
+}
