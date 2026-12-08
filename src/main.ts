@@ -20,6 +20,7 @@ import { Motes } from './render/motes';
 import { applyUpgrades, shrineRows } from './game/upgrades';
 import { UPGRADES } from './game/progression';
 import { buildShrine } from './render/shrine';
+import { MoteCounter } from './ui/moteCounter';
 import { COMBAT } from './game/combat';
 import { Crawlers } from './game/crawler';
 
@@ -156,6 +157,7 @@ const menu = new Menu(ft, ui, music, {
   quit: () => location.reload(),
 }, () => live.device);
 const promptHUD = new PromptHUD(ft);
+const moteCounter = new MoteCounter(ft);
 const progression = new Progression(); // motes, upgrades and powers: see the motes section below
 // Shrines: at every rest spot and before the boss arena. Shown only near the body. Interact (E, or Y) at one opens its menu.
 const shrineXs = [...world.level.restSpots().map((r) => r - 2.4), world.level.arena.x0 - 3];
@@ -344,6 +346,7 @@ function frame(): void {
     nearShrine: shrines.some((sh) => Math.abs(sh.x - game.x) < 6),
     affordable: UPGRADES.some((u) => progression.canBuy(u.id)),
   }, luminance, window.innerWidth, window.innerHeight, startX, running);
+  moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
   world.player.updateMatrices();
   // Level streaming: chunk sets follow the camera; geometry builds in a slice of each frame (all at once in step mode,
   // so captures are deterministic). Crawlers wake only inside the loaded window; the moon's shadow follows.
