@@ -92,6 +92,9 @@ export class LimbRig {
     }
   }
 
+  /** Drives a limb's end directly (arms reaching for a target, not planted feet). Call after begin(). */
+  pin(i: number, x: number, y: number): void { const f = this.feet[i]; f.x = x; f.y = y; f.t = -1; }
+
   lerpX(alpha: number): number { return lerp(this.px, this.x, alpha); }
   lerpPitch(alpha: number): number { return lerp(this.pp, this.pitch, alpha); }
 

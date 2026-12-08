@@ -30,7 +30,7 @@ const LIMBS: LimbSpec[] = [
 const SEGS = LIMBS.length * 2;
 
 /** One continuous body: abdomen, waist, thorax and head as a smooth union along x, with plates and a ridged back. */
-function bodyGeometry(): THREE.BufferGeometry {
+export function bodyGeometry(): THREE.BufferGeometry {
   const blobs = [[-0.36, 0.44, 0.3], [0.1, 0.26, 0.2], [0.44, 0.17, 0.13]]; // centre, half length, radius
   const k = 0.035;
   const r = (x: number) => k * Math.log(blobs.reduce((s, [c, l, rr]) => s + Math.exp(rr * Math.sqrt(Math.max(0, 1 - ((x - c) / l) ** 2)) / k), 0));

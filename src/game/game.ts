@@ -6,6 +6,7 @@ import { CHAR_FOOT, moveBody, Physics } from './physics';
 import type { RawInput } from './input';
 import { COMBAT, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
 import type { Crawlers, CrawlerHit } from './crawler';
+import type { BossActor } from './bossActor';
 
 /** An impact for the frame loop to dress (sparks, ripple, sound). kind: 'hit' on an enemy, 'kill', 'hurt' on the player. */
 export interface Impact { x: number; y: number; strength: number; kind: 'hit' | 'kill' | 'hurt' }
@@ -39,6 +40,8 @@ export class Game {
   onHurt?: () => void;
   /** Enemies of the level, stepped with the player. */
   enemies?: Crawlers;
+  /** The level's boss, in its arena. */
+  boss?: BossActor;
   /** Hit-stop seconds left: the world holds still. Camera trauma 0..1 (shake is trauma squared). */
   hitStop = 0; trauma = 0;
   /** Impacts since the last drainImpacts(), pooled. */
@@ -47,6 +50,8 @@ export class Game {
   /** Swing and dash strikes are numbered so a crawler is hit once per strike. */
   private strikeId = 0; private swingId = -1; private dashId = -1; private struck = true;
   dashDir = 1;
+  /** Flare Dash is unlocked (set from progression: the first boss's death). */
+  dashUnlocked = false;
   private shakeX = 0; private shakeY = 0; private shakeR = 0;
   /** Controller events since the last drainEvents(), for prompts. shortHop: jump released while still rising. attack: a swing started. */
   private pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false, attack: false, dash: false };
@@ -79,7 +84,8 @@ export class Game {
   constructor(private readonly ground: Ground, private readonly player: Player, private readonly camera: THREE.PerspectiveCamera, startX: number) {
     this.phys = new Physics(startX, ground.height(startX));
     this.checkpoint = startX;
-    this.rests = ground.level.restSpots();
+    // Rest spots, and the boss arena's own checkpoint just inside its entrance.
+    this.rests = [...ground.level.restSpots(), ground.level.arena.x0 + 2].sort((a, b) => a - b);
     player.reset(startX);
     this.x = this.prevX = startX;
     this.y = this.prevY = ground.height(startX) + CHAR_FOOT;
@@ -109,14 +115,14 @@ export class Game {
     this.trauma = Math.max(0, this.trauma - 1.5 * DT);
     if (this.hitStop > 0) { // hit-stop: everything holds this pose; the clock still runs so demos stay in sync
       this.hitStop = Math.max(0, this.hitStop - DT);
-      this.player.freeze(); this.enemies?.freeze();
+      this.player.freeze(); this.enemies?.freeze(); this.boss?.freeze();
       this.tick++;
       return;
     }
     const rising = this.move.jumping && !input.jumpHeld && this.move.vy > 0;
     // Flare Dash: held direction, else facing. While it runs the controller is bypassed: a short gather, then a flat
     // streak at dash speed; on exit the body keeps running speed (follow-through).
-    if (input.dash && tryDash(this.combat)) {
+    if (input.dash && tryDash(this.combat, this.dashUnlocked)) {
       this.dashDir = input.move !== 0 ? Math.sign(input.move) : this.facing;
       this.dashId = ++this.strikeId; this.pending.dash = true;
       this.player.dash(this.dashDir);
@@ -143,7 +149,9 @@ export class Game {
     if (!this.struck && COMBAT.attackTime - this.combat.attackT >= COMBAT.attackStrike) {
       this.struck = true;
       const f = this.facing, sx = this.x + f * 0.2, ex = this.x + f * COMBAT.attackRange;
-      if (!this.enemies?.strike(sx, ex, this.y + 0.2, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit))
+      const n = (this.enemies?.strike(sx, ex, this.y + 0.2, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0)
+        + (this.boss?.strike(sx, ex, this.y + 0.2, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0);
+      if (!n)
         this.player.flashAt(this.x + f * 1.0, this.y + 0.5, 25); // a miss still lights the arc
     }
     const r = moveBody(this.phys, this.x, this.y, this.move, kx, DT);
@@ -152,8 +160,10 @@ export class Game {
     if (this.y - CHAR_FOOT < this.ground.killY(this.x)) { this.die(); this.tick++; return; }
     if (this.move.grounded) for (const rx of this.rests) if (rx > this.checkpoint && Math.abs(this.x - rx) < 1.5) { this.checkpoint = rx; this.onCheckpoint?.(rx); }
     if (dashing && COMBAT.dashTime - this.combat.dashT >= COMBAT.dashWindup)
-      this.enemies?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit);
+    { this.enemies?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit);
+      this.boss?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit); }
     this.enemies?.step(DT, this.x, this.y, this.combat.hp > 0, this.hurtFn);
+    this.boss?.step(DT, this.x, this.y - CHAR_FOOT, this.combat.hp > 0, this.hurtFn);
     this.player.tick(DT, {
       x: this.x, y: this.y, vx: this.move.vx, vy: this.move.vy, grounded: this.move.grounded,
       wall: this.move.wall, wallSliding: this.move.wallSliding, jumped: ev.jump || ev.wallJump, landed: ev.land,
@@ -189,7 +199,10 @@ export class Game {
     this.move.vx = 0; this.move.vy = 0; this.knock = 0;
     resetCombat(this.combat);
     this.combat.invuln = COMBAT.invulnTime;
+    this.onRespawn?.();
   }
+  /** After a respawn (the boss goes back to sleep). */
+  onRespawn?: () => void;
 
   // Spring follow with look-ahead: the target leads the player along its velocity; the spring overshoots slightly.
   private stepCamera(): void {
@@ -220,6 +233,7 @@ export class Game {
     this.camera.lookAt(cx + this.shakeX * 0.6, cy + 0.2 + this.shakeY * 0.6, 0);
     this.camera.rotateZ(this.shakeR);
     this.enemies?.render(alpha);
+    this.boss?.render(alpha);
   }
 
   get info(): string {

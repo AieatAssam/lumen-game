@@ -47,7 +47,7 @@ export class Progression {
   /** Every mote ever collected: this sets Luminance and never drops. */
   total = 0;
   upgrades: Record<string, number> = {};
-  powers = new Set<string>(['dash']);
+  powers = new Set<string>(); // 'dash' is added when the ash forest's boss dies
   relit = new Set<string>();
   /** Level motes already collected (ids), so they never come back. */
   taken = new Set<string>();

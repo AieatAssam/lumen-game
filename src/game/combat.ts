@@ -2,7 +2,7 @@
 // Units: seconds and hit points. Erasable TypeScript only, so scripts/check-combat.ts runs under Node's type stripping.
 
 /** Flip to true when Milestone 4 unlocks Flare Dash (after the first boss). */
-export const DASH_UNLOCKED = true; // Milestone 4 gates this on the first boss
+export const DASH_UNLOCKED = false; // unlocked per run by the first boss's death (Progression.powers)
 
 export const COMBAT = {
   maxHealth: 5,

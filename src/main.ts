@@ -24,6 +24,8 @@ import { MoteCounter } from './ui/moteCounter';
 import { COMBAT } from './game/combat';
 import { Crawlers } from './game/crawler';
 import { relightNear, RELIGHT_MOTES } from './game/relight';
+import { BossActor } from './game/bossActor';
+import { bossAgent } from './game/bossAgent';
 import { RelightFx, firePoint } from './render/relight';
 
 // URL: ?seed=<int>&luminance=<0..1>&still=1 (still freezes shader time), ?demo=run-jump|wall|ledge (scripted input,
@@ -45,7 +47,7 @@ const screenParam = q.get('screen');
 const tier: Tier = (q.get('tier') ?? 'high') in TIER_CAPACITY ? (q.get('tier') ?? 'high') as Tier : 'high';
 const fxMode = q.get('fx');
 
-declare global { interface Window { __lumen: { ready: boolean; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null } } }
+declare global { interface Window { __lumen: { ready: boolean; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; boss?: () => { mode: string; hp: number; phase: number; x: number; px: number; php: number; dash: boolean } } } }
 // ?step=1: the simulation only advances to window.__lumen.target (set by capture scripts), so frame strips
 // sample exact, consecutive simulation times regardless of how slowly the headless browser renders.
 const stepMode = q.get('step') === '1';
@@ -106,6 +108,27 @@ const levelCrawlers: number[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) levelCrawlers.push(...world.level.chunk(i).crawlers);
 const crawlers = new Crawlers(scene, game.phys, world.ground, fx, demo ? DEMOS[demo].crawlers ?? [] : fxMode ? [] : levelCrawlers);
 game.enemies = crawlers;
+// The Cinder Warden sleeps in the arena at the level's end. Dying in the fight respawns at the arena checkpoint and
+// puts it back to sleep at full health. Its death unlocks Flare Dash and raises a shrine where it fell.
+const arena = world.level.arena;
+const boss = new BossActor(scene, fx, arena, arena.x0 + 32, seed);
+game.boss = boss;
+window.__lumen.boss = () => ({ mode: boss.s.mode, hp: boss.s.hp, phase: boss.s.phase, x: boss.s.x, px: game.x, php: game.combat.hp, dash: game.dashUnlocked });
+game.onRespawn = () => boss.reset();
+let bossDeadT = -1;
+boss.onSlam = (x, y) => {
+  game.trauma = Math.min(1, game.trauma + 0.55);
+  world.player.flashAt(x, y + 0.5, 60);
+  const v = tmpV.set(x, y, 0).project(camera); post.impacts.hit(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, 1.4);
+  const o = music.effectsBus(); if (o) sfxEnemyDeath(o);
+};
+boss.onDeath = (x, y) => {
+  game.hitStop = 0.08; game.trauma = 1;
+  const v = tmpV.set(x, y, 0).project(camera); post.impacts.hit(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, 2.5);
+  motes.spawnDrop(x, y, 12);
+  progression.powers.add('dash'); game.dashUnlocked = true;
+  bossDeadT = 0;
+};
 scene.add(world.player.flash, world.player.arc);
 // One shared, shadowless light for short effects: the dash streak and a crawler's dying glow. Always in the scene,
 // so the light count never changes (no shader recompiles mid-fight).
@@ -117,6 +140,7 @@ const live = new LiveInput();
 // After leaving a menu, input held from before is ignored until every control is released (no accidental jump).
 let gate = false;
 const sample = (t: number): RawInput => {
+  if (demo === 'boss') return { ...bossAgent(boss.s, game.x, game.facing, arena, Math.round(t * 60)), dash: false };
   if (demo) return demoInput(demo, t);
   const r = live.sample();
   if (!gate) return r;
@@ -161,14 +185,22 @@ const menu = new Menu(ft, ui, music, {
 const promptHUD = new PromptHUD(ft);
 const moteCounter = new MoteCounter(ft);
 const progression = new Progression(); // motes, upgrades and powers: see the motes section below
+game.dashUnlocked = progression.powers.has('dash') || (!!demo && DEMOS[demo].steps.some((st) => st.dash)); // demos of the dash unlock it
 // Shrines: at every rest spot and before the boss arena. Shown only near the body. Interact (E, or Y) at one opens its menu.
+let shrinePlace = (_x: number) => {};
 const shrineXs = [...world.level.restSpots().map((r) => r - 2.4), world.level.arena.x0 - 3];
 const shrines = shrineXs.map((x) => {
   const g = buildShrine(world.assets.blockRock);
   g.position.set(x, world.ground.height(x) - 0.05, -0.6);
   scene.add(g);
-  return { x, g };
+  return { x, g, when: (): boolean => true };
 });
+{ // the shrine the boss's death raises, where it fell (inside the arena, clear of the end wall)
+  const g = buildShrine(world.assets.blockRock);
+  const sh = { x: 0, g, when: () => bossDeadT > 1.5 };
+  g.visible = false; scene.add(g); shrines.push(sh);
+  shrinePlace = (x: number) => { sh.x = Math.min(arena.x1 - 5, Math.max(arena.x0 + 6, x)); g.position.set(sh.x, world.ground.height(sh.x) - 0.05, -0.6); };
+}
 let interactKey = false, padY = false;
 addEventListener('keydown', (e) => { if (e.code === 'KeyE' && !e.repeat) interactKey = true; });
 world.player.radiusK = applyUpgrades(progression);
@@ -348,6 +380,7 @@ function frame(): void {
     nearMote: levelMotes.some((m) => !progression.taken.has(m.id) && Math.abs(m.x - game.x) < 12),
     nearShrine: shrines.some((sh) => Math.abs(sh.x - game.x) < 6),
     affordable: UPGRADES.some((u) => progression.canBuy(u.id)),
+    dashUnlocked: game.dashUnlocked && bossDeadT > 4,
   }, luminance, window.innerWidth, window.innerHeight, startX, running);
   moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
   world.player.updateMatrices();
@@ -360,9 +393,16 @@ function frame(): void {
   followMoon(world, camera.position.x);
   [crawlers.lo, crawlers.hi] = stream.activeRange();
   forestFx.update(camera.position.x, camera.position.y);
-  // The boss arena is reserved for Milestone 4c: reaching it ends the level for now.
-  if (running && !endLabel && game.x > world.level.arena.x0 + 4) endLabel = new FireLabel('To be continued', Math.min(46, Math.max(22, window.innerHeight * 0.045)), styleForLuminance(luminance));
-  if (endLabel) { endAlpha = Math.min(1, endAlpha + dt * 0.5); endLabel.alpha = endAlpha; ft.add(endLabel, window.innerWidth / 2, window.innerHeight * 0.3); }
+  // After the kill: the shrine rises where it fell, then the level's closing line, held a while and let go.
+  if (bossDeadT >= 0 && running) {
+    if (bossDeadT === 0) shrinePlace(boss.s.x);
+    bossDeadT += dt;
+    if (!endLabel && bossDeadT > 2.5) endLabel = new FireLabel('The ash forest burns again', Math.min(52, Math.max(24, window.innerHeight * 0.05)), styleForLuminance(Math.max(0.6, luminance)));
+  }
+  if (endLabel) {
+    endAlpha = bossDeadT < 11 ? Math.min(1, endAlpha + dt * 0.5) : Math.max(0, endAlpha - dt * 0.4);
+    endLabel.alpha = endAlpha; ft.add(endLabel, window.innerWidth / 2, window.innerHeight * 0.28);
+  }
   // Luminance eases toward the progression's value over about a second; the debug override snaps.
   {
     const target = lumOverride ?? progression.luminance;
@@ -375,8 +415,8 @@ function frame(): void {
   padY = padPressed; interactKey = false;
   let near = false;
   for (const sh of shrines) {
-    sh.g.visible = Math.abs(sh.x - game.x) < 90;
-    if (running && wantInteract && !near && Math.abs(sh.x - game.x) < 1.8) { near = true; seen.add('shrine'); menu.show('shrine'); }
+    sh.g.visible = Math.abs(sh.x - game.x) < 90 && sh.when();
+    if (running && wantInteract && !near && sh.g.visible && Math.abs(sh.x - game.x) < 1.8) { near = true; seen.add('shrine'); menu.show('shrine'); }
   }
   trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
   if (running) {
@@ -411,6 +451,8 @@ function frame(): void {
   dashGlow = dashing ? 1 : dashGlow * Math.exp(-dt * 12);
   if (dashGlow > crawlers.glow) fxLight.position.set(game.x - game.dashDir * 0.6, game.y + 0.3, 0.5); else fxLight.position.set(crawlers.glowX, crawlers.glowY, 0.6);
   fxLight.intensity = 22 * Math.max(dashGlow, crawlers.glow);
+  if (boss.glow > 0.02) { fxLight.position.set(boss.glowX, boss.glowY, 0.8); fxLight.intensity = 70 * boss.glow; fxLight.distance = 18; } else fxLight.distance = 7;
+  boss.cull(camera.position.x);
   post.impacts.update(stepMode ? 1 / 60 : dt, camera.aspect, frames < 3 || benchFight);
   if (frames === 1) fx.prewarm(6); // after one rendered frame, so embers collide against real depth
   else if (frames > 1) fx.update(stepMode ? Math.max(0, window.__lumen.target - fx.time) : dt, stepMode ? 1e6 : undefined);

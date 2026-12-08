@@ -20,6 +20,8 @@ assert.ok(luminanceFor(LUM_MOTES * 0.25) < 0.25, 'slow at first: a quarter of th
   assert.equal(p.buy('damage'), false, 'cannot afford the next level');
   assert.equal(p.buy('dashChain'), false, 'chain needs the longer dash first');
   p.collect(100);
+  assert.equal(p.buy('dashLong'), false, 'dash upgrades wait for the boss to unlock the dash');
+  p.powers.add('dash');
   assert.equal(p.buy('dashLong'), true);
   assert.equal(p.buy('dashChain'), true, 'chain after longer');
   assert.equal(p.buy('dashChain'), false, 'owned: max level');
@@ -58,6 +60,7 @@ import { applyUpgrades, shrineRows } from '../src/game/upgrades.ts';
   assert.equal(shrineRows(p).find((r) => r.id === 'dashChain')!.buyable, false, 'locked without the dash');
 
   // Chain: three dashes, the third ends the chain with the full cooldown.
+  p.powers.add('dash'); // the boss's reward
   p.buy('dashLong'); p.buy('dashChain'); applyUpgrades(p);
   assert.equal(COMBAT.dashChain, 3);
   const s = newCombatState();

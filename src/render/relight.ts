@@ -2,7 +2,6 @@
 // colour and moss return, the fire lights its surroundings as emission) and a small pool of flame emitters. No real
 // light per prop. Pooled: nothing allocated per frame beyond the sort of a short list.
 import * as THREE from 'three';
-import { mulberry32 } from '../rng';
 import type { Landmark } from '../world/levelgen';
 import { RELIT_SLOTS, worldUniforms } from './materials';
 import { spawnParams, type Emitter, type Particles } from './particles';
@@ -13,8 +12,7 @@ const FLAMES = 5;
 export function firePoint(l: Landmark, out: THREE.Vector3): THREE.Vector3 {
   if (l.kind === 'brazier') return out.set(l.x, l.y + 1.0, l.z);
   if (l.kind === 'emberTree') return out.set(l.x, l.y + 2.4, l.z);
-  // Same rotation the stream gives the lamp's placement (see LevelStream.nearJob).
-  const i = Number(l.id.split(':')[0]), ry = mulberry32(i * 31 + l.x)() * 6.28;
+  const ry = l.ry;
   return out.set(l.x + 0.48 * Math.cos(ry), l.y + 2.5, l.z - 0.48 * Math.sin(ry));
 }
 

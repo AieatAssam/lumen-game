@@ -102,6 +102,7 @@ export const DEMOS: Record<string, { startX: number; steps: DemoStep[]; crawlers
     startX: 36, crawlers: [39.5, 43.5],
     steps: [{ to: 0.6, move: 0 }, { to: 0.65, move: 1, dash: true }, { to: 1.6, move: 0 }, { to: 1.65, move: 1, dash: true }, { to: 3.5, move: 0 }],
   },
+  boss: { startX: 1259, steps: [] }, // the boss fight, played by the rule-based agent (bossAgent.ts)
   run: { startX: 0, steps: [{ to: 60, move: 1 }] }, // hold right: with ?at=, runs across streamed chunks
   wall: {
     startX: 55,

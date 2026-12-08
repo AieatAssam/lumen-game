@@ -294,7 +294,7 @@ export class LevelStream {
     for (const l of d.landmarks) {
       const y = g.groundY(l.x, l.z);
       marks.push({ ...l, y }); // y: the ground under it (the chunk data holds the play-plane height)
-      put(l.kind, { x: l.x, y, z: l.z, s: 1, ry: mulberry32(i * 31 + l.x)() * 6.28 });
+      put(l.kind, { x: l.x, y, z: l.z, s: 1, ry: l.ry });
       if (l.kind === 'emberTree') c.embers.push(new THREE.Vector3(l.x, y + 2.2, l.z));
     }
     yield;

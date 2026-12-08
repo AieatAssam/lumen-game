@@ -2,7 +2,6 @@ import { FireText, FireLabel, styleForLuminance } from './fireText';
 import { actionKeys } from './menu';
 import type { Device } from '../game/input';
 import { LEVEL } from '../world/terrain';
-import { DASH_UNLOCKED } from '../game/combat';
 
 // Contextual prompts: one line at a time, shown when first relevant, faded once the player does the thing.
 // To teach a new power, add a trigger here: `when` says when it is relevant, `done` latches it off, `text` is the line.
@@ -20,6 +19,8 @@ export interface PromptCtx {
   nearShrine: boolean;
   /** Some upgrade can be bought with the motes held. */
   affordable: boolean;
+  /** Flare Dash is unlocked (the ash forest's boss is dead). */
+  dashUnlocked: boolean;
 }
 export interface PromptTrigger {
   id: string;
@@ -39,8 +40,8 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'walljump', when: (c) => nearWall(c) && c.seen.has('wallSlide') && !c.seen.has('wallJump'), done: 'wallJump', text: (d) => `${actionKeys('jump', d)} while sliding to jump off the wall` },
   { id: 'ledge', when: (c) => nearLedge(c) && c.seen.has('wallJump') && !c.seen.has('ledge'), done: 'ledge', text: () => 'Jump up onto the ledge' },
   { id: 'attack', when: (c) => c.seen.has('jump'), done: 'attack', text: (d) => `${actionKeys('attack', d)}   strike outward with light` },
-  // Flare Dash is gated behind DASH_UNLOCKED (Milestone 4 flips it after the first boss).
-  { id: 'dash', when: (c) => DASH_UNLOCKED && c.seen.has('attack'), done: 'dash', text: (d) => `${actionKeys('dash', d)}   flare dash through enemies` },
+  // Flare Dash: taught the moment the boss's death unlocks it.
+  { id: 'dash', when: (c) => c.dashUnlocked, done: 'dash', text: (d) => `Flare Dash is yours:   ${actionKeys('dash', d)}   streak through anything, untouchable` },
   { id: 'mote', when: (c) => c.nearMote && !c.seen.has('mote'), done: 'mote', text: () => 'Gather the light: walk into the motes' },
   { id: 'shrine', when: (c) => c.nearShrine && c.seen.has('mote') && !c.seen.has('shrine'), done: 'shrine', text: (d) => `${actionKeys('interact', d)}   kindle the shrine` },
   { id: 'upgrade', when: (c) => c.affordable && c.seen.has('shrine') && !c.seen.has('upgrade'), done: 'upgrade', text: () => 'Motes can buy light: spend them at a shrine' },
