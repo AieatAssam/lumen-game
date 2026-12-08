@@ -13,7 +13,8 @@ import { FireText, styleForLuminance } from './ui/fireText';
 import { Menu, SAVE_FLAG } from './ui/menu';
 import { PromptHUD } from './ui/prompts';
 import { Music } from './audio/music';
-import { sfxAttack, sfxPlayerHurt } from './audio/sfx';
+import { sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxPlayerHurt } from './audio/sfx';
+import { Crawlers } from './game/crawler';
 
 // URL: ?seed=<int>&luminance=<0..1>&still=1 (still freezes shader time), ?demo=run-jump|wall|ledge (scripted input,
 // skips the menu), ?tier=high|medium|low (particle capacity), ?fx=sparks|embers|smoke|shockwave|all|stress (scripted effects,
@@ -72,6 +73,15 @@ if (off.has('shadowupdate')) { renderer.shadowMap.autoUpdate = false; renderer.s
 // Debug: ?zoom=<n> narrows the lens to inspect the figure up close (camera distance unchanged).
 camera.fov = 18 / Math.max(1, Number(q.get('zoom') ?? 1) || 1);
 const game = new Game(world.ground, world.player, camera, demo ? DEMOS[demo].startX : 0);
+// Crawlers: the test level's own, away from spawn and from the movement demos' paths; demos place their own.
+const LEVEL_CRAWLERS = [33, 42, 127, 146];
+const crawlers = new Crawlers(scene, game.phys, world.ground, fx, demo ? DEMOS[demo].crawlers ?? [] : fxMode ? [] : LEVEL_CRAWLERS);
+game.enemies = crawlers;
+scene.add(world.player.flash, world.player.arc);
+// One shared, shadowless light for short effects: the dash streak and a crawler's dying glow. Always in the scene,
+// so the light count never changes (no shader recompiles mid-fight).
+const fxLight = new THREE.PointLight(0xffb070, 0, 7, 2);
+scene.add(fxLight);
 game.onHurt = () => { const o = music.effectsBus(); if (o) sfxPlayerHurt(o); };
 let hurtDone = false; // ?fx=hurt: one scripted hit after the first second, so the reaction can be captured
 const live = new LiveInput();
@@ -82,7 +92,7 @@ const sample = (t: number): RawInput => {
   const r = live.sample();
   if (!gate) return r;
   if (!r.jump && r.move === 0) gate = false;
-  return { move: 0, jump: false, attack: false };
+  return { move: 0, jump: false, attack: false, dash: false };
 };
 const startX = demo ? DEMOS[demo].startX : 0;
 const ledgeTop = Math.max(world.ground.height(LEVEL.ledgeX0), world.ground.height((LEVEL.ledgeX0 + LEVEL.ledgeX1) / 2), world.ground.height(LEVEL.ledgeX1)) + LEVEL.ledgeH;
@@ -135,6 +145,12 @@ const forestFx = ashForestFx(fx, world);
 const trailTemp = 1500 + 2900 * Math.pow(luminance, 0.9) + 600;
 const trail = fx.emitter('mote', spawnParams({ bx: 0.22, by: 0.45, bz: 0.15, vy: 0.2, velSpread: 0.35, temperature: trailTemp, brightness: 4 + 26 * luminance, life: 1.6 + 1.6 * luminance, size: 0.007 }), 3 + 70 * luminance);
 const fxP = spawnParams();
+// Flare Dash trail: hot motes and sparks streaming off the figure, and embers it kindles as it passes.
+const dashTrail = fx.emitter('mote', spawnParams({ bx: 0.35, by: 0.4, bz: 0.15, velSpread: 0.6, temperature: 5200, brightness: 90, life: 0.5, size: 0.012 }), 1800, 4);
+const dashSparks = fx.emitter('spark', spawnParams({ bx: 0.3, by: 0.3, bz: 0.1, vy: 1, velSpread: 2.5, temperature: 4200, brightness: 50, life: 0.45, size: 0.006 }), 500, 3);
+const dashEmbers = fx.emitter('ember', spawnParams({ bx: 0.4, by: 0.05, bz: 0.4, vy: 1.6, velSpread: 0.9, temperature: 1900, brightness: 30, life: 2.4, size: 0.011 }), 160, 2);
+for (const e of [dashTrail, dashSparks, dashEmbers]) e.active = false;
+const hitP = spawnParams();
 let fxNext = 0.4;
 if (fxMode === 'stress') {
   const life = 3;
@@ -166,6 +182,9 @@ fx.onTick = (t) => {
 fx.compile();
 if (q.get('nocloak') === '1') world.player.setCloakVisible(false);
 const timer = new THREE.Timer();
+const tmpV = new THREE.Vector3();
+let dashGlow = 0;
+let benchFight = false;
 let frames = 0;
 let cpuMs = 0, drawCalls = 0;
 addEventListener('keydown', (e) => {
@@ -190,6 +209,17 @@ function frame(): void {
     const ev = game.drainEvents();
     if (ev.attack) { const o = music.effectsBus(); if (o) sfxAttack(o); seen.add('attack'); }
     if (ev.attack) fx.burst('spark', 60, Object.assign(fxP, { x: game.x + game.facing * 1.0, y: game.y + 1.1, z: 0.1, bx: 0.1, by: 0.1, bz: 0.05, vx: 2.5 * game.facing, vy: 1, velSpread: 4, temperature: 3300, brightness: 30, life: 0.6, size: 0.005, resting: false, randomAge: false }));
+    if (ev.dash) { const o = music.effectsBus(); if (o) sfxDash(o); seen.add('dash'); fx.windImpulse(game.x, game.y, 0, 4, 16); }
+    // Every impact: sparks, a refraction ring and aberration, and its sound (hit-stop, shake and flash are the game's).
+    game.drainImpacts((i) => {
+      const dir = i.kind === 'hurt' ? -game.facing : Math.sign(i.x - game.x) || game.facing;
+      fx.burst('spark', i.kind === 'kill' ? 160 : 90, Object.assign(hitP, { x: i.x, y: i.y, z: 0.15, bx: 0.08, by: 0.08, bz: 0.05, vx: 3.2 * dir, vy: 1.6, vz: 0, velSpread: 5, temperature: i.kind === 'hurt' ? 2600 : 3800, brightness: 45, life: 0.7, size: 0.006, resting: false, randomAge: false }));
+      if (i.kind === 'kill') fx.shockwave(i.x, i.y - 0.2, 0, 0.7);
+      const v = tmpV.set(i.x, i.y, 0).project(camera);
+      post.impacts.hit(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, i.strength);
+      const o = music.effectsBus();
+      if (o) { if (i.kind === 'kill') sfxEnemyDeath(o); if (i.kind !== 'hurt') sfxHit(o); }
+    });
     if (ev.jump) seen.add('jump');
     if (ev.wallJump) seen.add('wallJump');
     if (ev.wallSlide) seen.add('wallSlide');
@@ -199,6 +229,9 @@ function frame(): void {
   }
   if (fxMode === 'hurt' && !hurtDone && running && game.simTime > 1) { hurtDone = true; game.damagePlayer(1, game.x - 1); }
   game.render(alpha);
+  // ?focus=crawler: the camera frames the first crawler instead of the player (inspecting the creature).
+  const focusC = q.get('focus') === 'crawler' ? crawlers.list[0] : undefined;
+  if (focusC) { camera.position.x = focusC.mesh.position.x; camera.position.y = focusC.mesh.position.y + 0.8; camera.lookAt(camera.position.x, camera.position.y - 0.4, 0); }
   if (!started) { // main menu: the figure stays in frame, the camera drifts slowly around it, as in the look test
     camera.position.x += 1.2 * Math.sin(t * 0.03);
     camera.lookAt(camera.position.x, camera.position.y + 0.2, 0);
@@ -210,10 +243,19 @@ function frame(): void {
   forestFx.update(camera.position.x, camera.position.y);
   trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
   trail.active = started;
+  const dashing = running && game.dashing;
+  for (const e of [dashTrail, dashSparks, dashEmbers]) { e.active = dashing; e.p.x = game.x - game.dashDir * 0.3; e.p.y = game.y + 0.15; e.p.z = 0; }
+  dashTrail.p.vx = -game.dashDir * 2; dashSparks.p.vx = -game.dashDir * 3; dashEmbers.p.y = game.y - 0.5;
+  fx.setTimeScale(game.hitStop > 0 ? 0.08 : 1);
+  // Shared effects light: the dash streak while dashing, else the brightest dying crawler.
+  dashGlow = dashing ? 1 : dashGlow * Math.exp(-dt * 12);
+  if (dashGlow > crawlers.glow) fxLight.position.set(game.x - game.dashDir * 0.6, game.y + 0.3, 0.5); else fxLight.position.set(crawlers.glowX, crawlers.glowY, 0.6);
+  fxLight.intensity = 45 * Math.max(dashGlow, crawlers.glow);
+  post.impacts.update(stepMode ? 1 / 60 : dt, camera.aspect, frames < 3 || benchFight);
   if (frames === 1) fx.prewarm(6); // after one rendered frame, so embers collide against real depth
   else if (frames > 1) fx.update(stepMode ? Math.max(0, window.__lumen.target - fx.time) : dt, stepMode ? 1e6 : undefined);
   window.__lumen.time = game.simTime;
-  const sp = world.player.group.position.clone().setY(world.player.group.position.y + 0.9).project(camera);
+  const sp = focusC ? new THREE.Vector3(focusC.mesh.position.x, focusC.mesh.position.y, 0).project(camera) : world.player.group.position.clone().setY(world.player.group.position.y + 0.9).project(camera);
   window.__lumen.px = sp.x * 0.5 + 0.5; window.__lumen.py = 0.5 - sp.y * 0.5;
 
   const t0 = performance.now();
@@ -285,6 +327,32 @@ function benchPasses(n: number): void {
   console.info(`Lumen bench: frame ${med(all).toFixed(2)} ms; cost per pass (ms): ${JSON.stringify(cost)}`);
 }
 
+// ?bench=fight: paired A/B in one page: crawlers drawn and the impact passes (ripple, aberration) running, against
+// crawlers hidden and impacts idle. Three rounds, median difference.
+function benchFightAB(n: number): void {
+  const gl = renderer.getContext(), px = new Uint8Array(4);
+  const block = (m = n) => {
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const t0 = performance.now();
+    for (let i = 0; i < m; i++) { fx.benchStep(); post.composer.render(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+    return (performance.now() - t0) / m;
+  };
+  const set = (on: boolean) => {
+    crawlers.setVisible(on);
+    benchFight = on;
+    if (on) post.impacts.hit(0.5, 0.5, 1);
+    post.impacts.update(0, camera.aspect, on);
+  };
+  const on: number[] = [], offs: number[] = [];
+  for (let r = 0; r < 3; r++) {
+    set(true); block(8); on.push(block());
+    set(false); block(8); offs.push(block());
+  }
+  const med = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
+  set(true);
+  console.info(`Lumen bench fight: ${crawlers.list.length} crawlers; fight ${med(on).toFixed(2)} ms, without ${med(offs).toFixed(2)} ms, cost ${(med(on) - med(offs)).toFixed(2)} ms`);
+}
+
 // Times back-to-back frames with a pipeline flush, so the number reflects GPU cost, not vsync.
 function benchmark(): void {
   const gl = renderer.getContext();
@@ -296,6 +364,7 @@ function benchmark(): void {
   // Particle passes alone, timed on the GPU when the timer-query extension exists.
   window.__lumen.fxMs = { sim: gpuMs(() => fx.benchStep()), draw: gpuMs(() => fx.render(renderer, post.composer.inputBuffer)) };
   if (q.get('bench') === 'passes') benchPasses(30);
+  if (q.get('bench') === 'fight') benchFightAB(30);
   window.__lumen.ready = true;
   console.info(`Lumen: seed ${seed}, luminance ${luminance}, tier ${tier}, ${fx.liveCount()} particles, ${window.__lumen.frameMs.toFixed(1)} ms/frame`);
 }

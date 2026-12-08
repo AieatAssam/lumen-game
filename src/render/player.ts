@@ -4,8 +4,9 @@ import { mulberry32 } from '../rng';
 import { worldUniforms } from './materials';
 import type { Ground } from '../world/terrain';
 import { CHAR_FOOT } from '../game/physics';
-import { levelBoxes, type Box } from '../world/level';
+import { levelBoxes, surfaceAt, type Box } from '../world/level';
 import { Cloth, type Capsule, type ClothBody } from './cloth';
+import { COMBAT } from '../game/combat';
 
 // Black-body colour (Tanner Helland's fit), returned in linear sRGB.
 export function kelvin(k: number, out = new THREE.Color()): THREE.Color {
@@ -42,10 +43,25 @@ const CORE_FRAG = /* glsl */ `
     gl_FragColor = vec4(c * e, 1.0);
   }`;
 
+// The swing's arc of light: a ring sector whose brightness trails behind a moving head, fading to nothing.
+const ARC_VERT = /* glsl */ `varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const ARC_FRAG = /* glsl */ `
+  uniform float uHead, uFade; uniform vec3 uColor; varying vec2 vP;
+  void main() {
+    float a = atan(vP.y, vP.x);            // radians, the head sweeps from ARC_A0 down to ARC_A1
+    float r = length(vP);
+    float behind = a - uHead;              // the trail lies above the head (where it has been)
+    float trail = behind < 0.0 ? smoothstep(-0.12, 0.0, behind) : exp(-behind * 2.2);
+    float band = smoothstep(0.62, 0.92, r) * smoothstep(1.1, 0.95, r);
+    float core = exp(-pow((r - 0.96) * 30.0, 2.0));
+    float head = exp(-behind * 9.0) * step(0.0, behind);
+    gl_FragColor = vec4(uColor * trail * (band * 0.12 + core * (1.6 + 3.0 * head)) * uFade, 1.0);
+  }`;
+const ARC_A0 = 2.0, ARC_A1 = -0.95; // world angles of the swing's start (up and behind) and end (forward, low)
+
 export const CLOAK_LAYER = 1;
 const TURN = 0.35; // three-quarter turn of the figure towards its direction of travel
 const LEG = 0.42, ARM_UP = 0.3, ARM_LO = 0.27, TORSO = 0.52, HIP_H = 0.82, NECK = 0.2;
-const ATTACK_TIME = 0.22;
 const LEG_Z = 0.07, ARM_Z = 0.15; // far-side limbs sit behind the body plane, near-side limbs in front
 
 type Key = 'rx' | 'ry' | 'lean' | 'head' | 'armL' | 'armR' | 'elbowL' | 'elbowR' | 'squash' | 'cyc' | 'air' | 'rise' | 'wallK'
@@ -55,7 +71,7 @@ type Pose = Record<Key, number>;
 const newPose = (): Pose => Object.fromEntries(KEYS.map((k) => [k, 0])) as Pose;
 function lerpPose(out: Pose, a: Pose, b: Pose, t: number): void { for (const k of KEYS) out[k] = a[k] + (b[k] - a[k]) * t; }
 
-interface V2 { x: number; y: number }
+export interface V2 { x: number; y: number }
 /** Joint positions in the figure's local frame (feet origin, +x forward). */
 interface Skeleton {
   hip: V2; shoulder: V2; headC: V2;
@@ -64,7 +80,7 @@ interface Skeleton {
 }
 
 /** Damped spring; c below 2*sqrt(k) overshoots. */
-class Spring {
+export class Spring {
   v: number; vel = 0;
   constructor(v = 0) { this.v = v; }
   step(target: number, k: number, c: number, dt: number): number {
@@ -120,8 +136,15 @@ export class Player {
   /** Facing: +1 right, -1 left. Public for attacks and dashes. */
   facing = 1; private prevVx = 0; private prevVy = 0;
   /** Attack swing: seconds left, and a short light that flashes at the strike. */
-  private atkT = 0; private atkAge = 1;
+  private atkT = 0; private atkAge = 1; private flashPeak = 0;
+  /** World-space light for strikes and hits. Not parented to the figure: add it to the scene. */
   readonly flash: THREE.PointLight;
+  /** World-space arc of the swing. Add it to the scene. */
+  readonly arc: THREE.Mesh;
+  private readonly arcU = { uHead: { value: ARC_A0 }, uFade: { value: 0 }, uColor: { value: new THREE.Color() } };
+  private arcX = 0; private arcY = 0; private arcPrevX = 0; private arcPrevY = 0; private arcFace = 1;
+  /** Flare Dash: seconds since it started (-1 idle) and its direction. */
+  private dashAge = -1; private flashAge = 1;
   /** Health and hurt dimming, 0..1 of the figure's light, set by Game each tick. */
   dimK = 1;
   private lightBase = 1;
@@ -186,9 +209,12 @@ export class Player {
     this.leak.shadow.camera.near = 0.05;
     this.leak.shadow.bias = -0.002;
 
-    this.flash = new THREE.PointLight(0xfff0d0, 0, 4, 2);
+    this.flash = new THREE.PointLight(0xfff0d0, 0, 7, 2);
+    this.arc = new THREE.Mesh(new THREE.RingGeometry(0.5, 1.15, 48, 1, ARC_A1 - 0.1, ARC_A0 - ARC_A1 + 0.5),
+      new THREE.ShaderMaterial({ uniforms: this.arcU, vertexShader: ARC_VERT, fragmentShader: ARC_FRAG, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, side: THREE.DoubleSide }));
+    this.arc.renderOrder = 3; this.arc.frustumCulled = false;
     this.group.add(this.cloakMesh, this.torso, this.neck, this.head, ...this.thigh, ...this.shin, ...this.footM,
-      ...this.upper, ...this.lower, this.light, this.leak, this.flash);
+      ...this.upper, ...this.lower, this.light, this.leak);
     this.setLuminance(0.5);
     this.reset(0);
   }
@@ -243,6 +269,7 @@ export class Player {
       sq = this.seqKind === 'jump' ? (this.seqT < 0.08 ? 1.07 : 1) : this.seqT < 0.06 ? 0.93 : 1;
       if (this.seqT > 0.3) this.seqT = -1;
     }
+    if (this.dashAge >= 0) sq = this.dashAge < COMBAT.dashWindup ? 0.8 : this.dashAge < COMBAT.dashTime ? 0.62 : 1;
     p.squash = sp.squash.step(sq, 260, 18, dt);
 
     // Lean: into the run, into acceleration, back on take-off, forward when dropping; flat against a wall.
@@ -251,7 +278,11 @@ export class Player {
     const groundLean = 0.04 + 0.16 * p.runK * (v / s.maxSpeed) + THREE.MathUtils.clamp(accel * this.facing * 0.012, -0.22, 0.22);
     const airLean = mix(0.1, -0.06, p.rise);
     const leanT = mix(mix(groundLean, airLean, p.air), -0.08, p.wallK);
-    p.lean = sp.lean.step(leanT, 70, 11, dt);
+    let leanTarget = leanT;
+    if (this.atkT > 0 && COMBAT.attackTime - this.atkT < COMBAT.attackStrike) leanTarget -= 0.22; // coil back before the strike
+    if (this.dashAge >= 0 && this.dashAge < COMBAT.dashWindup) leanTarget -= 0.3;
+    else if (this.dashAge >= 0 && this.dashAge < COMBAT.dashTime) leanTarget = 0.75;
+    p.lean = sp.lean.step(leanTarget, 70, 11, dt);
     p.head = sp.head.step(-0.55 * p.lean, 90, 12, dt);
 
     // Arms swing against the legs (left arm forward with the right leg), elbows bend more in a run.
@@ -267,17 +298,39 @@ export class Player {
     eL = mix(eL, mix(0.35, 0.6, p.rise), p.air); eR = mix(eR, mix(0.3, 0.8, p.rise), p.air);
     aL = mix(aL, -2.5, p.wallK); aR = mix(aR, 0.55, p.wallK); eL = mix(eL, 0.2, p.wallK); eR = mix(eR, 0.9, p.wallK);
     // Swing: the right arm pulls back (anticipation), snaps forward at the strike, then the spring carries it through.
+    // Swing: the near arm coils up and back with the body (anticipation), snaps down through the arc at the strike,
+    // and a soft spring carries it on past the target (follow-through) before the gait takes it back.
     this.atkT = Math.max(0, this.atkT - dt); this.atkAge += dt;
-    this.light.intensity = this.lightBase * this.dimK; this.leak.intensity = this.light.intensity * 0.5;
+    let armK = 220, armC = 20;
     if (this.atkT > 0) {
-      const ph = 1 - this.atkT / ATTACK_TIME;
-      if (ph < 0.4) { aR = mix(aR, -1.5, sstep(ph, 0, 0.4)); eR = mix(eR, 1.6, sstep(ph, 0, 0.4)); }
-      else { aR = 1.5; eR = 0.2; }
+      const t = COMBAT.attackTime - this.atkT;
+      if (t < COMBAT.attackStrike) { aR = 3.5; eR = 1.5; aL = -0.6; eL = 0.9; armK = 260; }
+      else if (t < COMBAT.attackStrike + 0.1) { aR = 0.35; eR = 0.1; aL = 0.9; eL = 0.4; armK = 900; armC = 34; }
+      else { aR = 0.7; eR = 0.35; armK = 120; armC = 13; }
+      if (Math.abs(t - COMBAT.attackStrike) < dt / 2) { sp.lean.vel += 2.4; sp.crouch.vel += 0.5; }
     }
-    p.armL = sp.armL.step(aL, 220, 20, dt); p.armR = sp.armR.step(aR, 220, 20, dt);
-    this.flash.position.set(p.rx + this.facing * 0.9, p.ry + 1.2, 0.3);
-    this.flash.intensity = 60 * Math.exp(-this.atkAge * 14);
-    p.elbowL = sp.elbowL.step(eL, 200, 20, dt); p.elbowR = sp.elbowR.step(eR, 200, 20, dt);
+    // Flare Dash: gather low and back, then stretch flat into the streak, arms swept behind; the springs overshoot on exit.
+    if (this.dashAge >= 0) {
+      this.dashAge += dt;
+      const streak = this.dashAge >= COMBAT.dashWindup && this.dashAge < COMBAT.dashTime;
+      if (streak) { aL = aR = -1.9; eL = eR = 0.3; }
+      if (this.dashAge > COMBAT.dashTime + 0.3) this.dashAge = -1;
+    }
+    const dashing = this.dashAge >= 0 && this.dashAge < COMBAT.dashTime;
+    const glow = dashing && this.dashAge >= COMBAT.dashWindup ? 2.2 : 1;
+    this.light.intensity = this.lightBase * this.dimK * glow; this.leak.intensity = this.light.intensity * 0.5;
+    p.armL = sp.armL.step(aL, armK, armC, dt); p.armR = sp.armR.step(aR, armK, armC, dt);
+    this.flashAge += dt; this.flash.intensity = this.flashPeak * Math.exp(-this.flashAge * 16);
+    p.elbowL = sp.elbowL.step(eL, armK, armC, dt); p.elbowR = sp.elbowR.step(eR, armK, armC, dt);
+    // The arc's head follows the swing: still during the coil, a fast sweep at the strike, then it fades in place.
+    {
+      const t = this.atkAge - COMBAT.attackStrike;
+      this.arcU.uHead.value = mix(ARC_A0, ARC_A1, sstep(t, 0, 0.075));
+      this.arcU.uFade.value = this.atkAge < COMBAT.attackTime + 0.1 ? sstep(t, -0.02, 0.01) * Math.exp(-Math.max(0, t - 0.06) * 14) : 0;
+      this.arcPrevX = this.arcX; this.arcPrevY = this.arcY;
+      this.arcX = p.rx + this.facing * 0.05; this.arcY = p.ry - CHAR_FOOT + 1.3;
+      this.arcFace = this.facing;
+    }
 
     // Cloak hangs from this tick's skeleton, collides with it, the ground and the walls.
     this.solve(p, this.skel);
@@ -286,9 +339,20 @@ export class Player {
 
   /** Starts the swing (anticipation, strike light, lean into the blow). Called by Game on an attack press. */
   punch(): void {
-    this.atkT = ATTACK_TIME; this.atkAge = 0;
-    this.sp.lean.vel += 0.5 * this.facing;
+    this.atkT = COMBAT.attackTime; this.atkAge = 0;
+    this.sp.crouch.vel += 0.25; // sinks into the coil
   }
+
+  /** Lights the flash at a world point; it decays with the swing clock. */
+  flashAt(x: number, y: number, peak: number): void {
+    this.flash.position.set(x, y, 0.4); this.flashPeak = peak; this.flashAge = 0;
+  }
+
+  /** Starts the Flare Dash pose. dir is the dash direction. */
+  dash(dir: number): void { this.dashAge = 0; this.facing = dir; this.sp.crouch.vel += 0.6; }
+
+  /** Freezes the pose for hit-stop: the next render shows exactly this tick. */
+  freeze(): void { Object.assign(this.prev, this.cur); }
 
   /** Render frame: interpolates the last two ticks by alpha in [0,1) and writes the meshes. */
   render(alpha: number): void {
@@ -339,14 +403,7 @@ export class Player {
   }
 
   /** Height the feet stand on at world x: terrain, or the top of a level box the feet are at or above. */
-  private surface(wx: number, feetY: number): number {
-    let h = this.ground.height(wx);
-    for (const b of this.boxes) {
-      const top = b.cy + b.hy;
-      if (Math.abs(wx - b.cx) <= b.hx && top <= feetY + 0.4 && top > h) h = top;
-    }
-    return h;
-  }
+  private surface(wx: number, feetY: number): number { return surfaceAt(this.ground, this.boxes, wx, feetY); }
 
   private clothBody(p: Pose): ClothBody {
     const k = this.skel;
@@ -389,6 +446,9 @@ export class Player {
     this.light.position.set(k.hip.x + Math.sin(p.lean) * 0.5, k.hip.y + 0.6, 0.02);
     this.leak.position.copy(this.light.position);
     this.cloth.render(alpha);
+    this.arc.position.set(mix(this.arcPrevX, this.arcX, alpha), mix(this.arcPrevY, this.arcY, alpha), 0.25);
+    this.arc.scale.set(this.arcFace, 1, 1);
+    this.arc.visible = this.arcU.uFade.value > 0.002;
   }
 
   /** Debug: hide the cloak to inspect the body. */
@@ -416,17 +476,19 @@ export class Player {
     const k = 0.5 + 4 * lum;
     this.coreUniforms.uHot.value.copy(kelvin(temp + 1500, this.tmp)).multiplyScalar(k);
     this.coreUniforms.uEdge.value.copy(kelvin(Math.max(1100, temp - 800), this.tmp)).multiplyScalar(k * 0.7);
+    this.arcU.uColor.value.copy(kelvin(temp + 600, this.tmp)).multiplyScalar(3 + 10 * lum);
+    this.flash.color.copy(kelvin(temp + 1200, this.tmp));
   }
 }
 
 /** Two-bone IK in the plane: the knee bends forward (+x). The target is clamped to reach. */
-function twoBone(hip: V2, foot: V2, l1: number, l2: number, knee: V2): void {
+export function twoBone(hip: V2, foot: V2, l1: number, l2: number, knee: V2, bend = 1): void {
   const dx = foot.x - hip.x, dy = foot.y - hip.y, len = Math.hypot(dx, dy) || 1e-6;
   const d = THREE.MathUtils.clamp(len, Math.abs(l1 - l2) + 1e-4, l1 + l2 - 1e-4);
   const ux = dx / len, uy = dy / len;
   const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
   const h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
-  const sign = -uy >= 0 ? 1 : -1;
+  const sign = (-uy >= 0 ? 1 : -1) * bend;
   knee.x = hip.x + ux * a - uy * h * sign; knee.y = hip.y + uy * a + ux * h * sign;
   // A foot out of reach is pulled in along the leg, so the leg straightens instead of detaching.
   if (len > d) { foot.x = hip.x + ux * d; foot.y = hip.y + uy * d; }

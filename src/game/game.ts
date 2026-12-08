@@ -4,7 +4,12 @@ import { LEVEL, type Ground } from '../world/terrain';
 import { newMoveState, stepController, TUNING, type Events, type Input, type MoveState } from './controller';
 import { CHAR_FOOT, Physics } from './physics';
 import type { RawInput } from './input';
-import { COMBAT, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, type CombatState } from './combat';
+import { COMBAT, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
+import type { Crawlers, CrawlerHit } from './crawler';
+
+/** An impact for the frame loop to dress (sparks, ripple, sound). kind: 'hit' on an enemy, 'kill', 'hurt' on the player. */
+export interface Impact { x: number; y: number; strength: number; kind: 'hit' | 'kill' | 'hurt' }
+const NO_EVENTS: Events = { jump: false, wallJump: false, land: false };
 
 export const DT = 1 / 60;
 const MAX_FRAME = 0.25;
@@ -24,7 +29,7 @@ export class Game {
   private camFeetY: number;
   private acc = 0;
   private prevJump = false;
-  private prevAttack = false;
+  private prevAttack = false; private prevDash = false;
   readonly combat: CombatState = newCombatState();
   /** Sideways knock from a hit, decays each tick and adds to the body's motion. */
   private knock = 0;
@@ -32,13 +37,36 @@ export class Game {
   private hurtT = 0;
   /** Called on a hit that lands (sound). */
   onHurt?: () => void;
+  /** Enemies of the level, stepped with the player. */
+  enemies?: Crawlers;
+  /** Hit-stop seconds left: the world holds still. Camera trauma 0..1 (shake is trauma squared). */
+  hitStop = 0; trauma = 0;
+  /** Impacts since the last drainImpacts(), pooled. */
+  private readonly impacts: Impact[] = Array.from({ length: 8 }, () => ({ x: 0, y: 0, strength: 0, kind: 'hit' as const }));
+  private nImpacts = 0;
+  /** Swing and dash strikes are numbered so a crawler is hit once per strike. */
+  private strikeId = 0; private swingId = -1; private dashId = -1; private struck = true;
+  dashDir = 1;
+  private shakeX = 0; private shakeY = 0; private shakeR = 0;
   /** Controller events since the last drainEvents(), for prompts. shortHop: jump released while still rising. attack: a swing started. */
-  private pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false, attack: false };
-  drainEvents(): { jump: boolean; wallJump: boolean; wallSlide: boolean; shortHop: boolean; attack: boolean } {
+  private pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false, attack: false, dash: false };
+  drainEvents(): { jump: boolean; wallJump: boolean; wallSlide: boolean; shortHop: boolean; attack: boolean; dash: boolean } {
     const out = { ...this.pending };
-    this.pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false, attack: false };
+    this.pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false, attack: false, dash: false };
     return out;
   }
+  /** Calls fn for each impact since the last call. */
+  drainImpacts(fn: (i: Impact) => void): void { for (let i = 0; i < this.nImpacts; i++) fn(this.impacts[i]); this.nImpacts = 0; }
+  get dashing(): boolean { return this.combat.dashT > 0; }
+
+  /** Hit feedback shared by every hit: hit-stop (40-80 ms), camera trauma, the flash light; the frame loop adds the rest. */
+  impact(x: number, y: number, strength: number, kind: Impact['kind']): void {
+    this.hitStop = Math.max(this.hitStop, Math.min(0.08, 0.035 + 0.03 * strength));
+    this.trauma = Math.min(1, this.trauma + 0.28 + 0.22 * strength);
+    this.player.flashAt(x, y, 90 * strength);
+    if (this.nImpacts < this.impacts.length) Object.assign(this.impacts[this.nImpacts++], { x, y, strength, kind });
+  }
+  private readonly onEnemyHit = (h: CrawlerHit) => this.impact(h.x, h.y, h.killed ? 1.5 : 1, h.killed ? 'kill' : 'hit');
   /** Facing for attacks and dashes: the last direction of travel. */
   get facing(): number { return this.player.facing; }
 
@@ -63,17 +91,39 @@ export class Game {
     while (this.acc >= DT) {
       this.acc -= DT;
       const raw = sample(this.simTime); // per tick, so scripted demos are independent of frame timing
-      this.step({ move: raw.move, jumpPressed: raw.jump && !this.prevJump, jumpHeld: raw.jump, attack: raw.attack && !this.prevAttack });
-      this.prevJump = raw.jump; this.prevAttack = raw.attack;
+      this.step({ move: raw.move, jumpPressed: raw.jump && !this.prevJump, jumpHeld: raw.jump, attack: raw.attack && !this.prevAttack, dash: raw.dash && !this.prevDash });
+      this.prevJump = raw.jump; this.prevAttack = raw.attack; this.prevDash = raw.dash;
     }
     return this.acc / DT;
   }
 
   /** One fixed tick. Public so checks and demos can drive the simulation deterministically. */
-  step(input: Input): void {
+  step(input: Input & { dash?: boolean }): void {
     this.prevX = this.x; this.prevY = this.y; this.prevCamX = this.camX; this.prevCamY = this.camY;
+    this.trauma = Math.max(0, this.trauma - 1.5 * DT);
+    if (this.hitStop > 0) { // hit-stop: everything holds this pose; the clock still runs so demos stay in sync
+      this.hitStop = Math.max(0, this.hitStop - DT);
+      this.player.freeze();
+      this.tick++;
+      return;
+    }
     const rising = this.move.jumping && !input.jumpHeld && this.move.vy > 0;
-    const ev: Events = stepController(this.move, input, this.phys.contacts, DT, TUNING);
+    // Flare Dash: held direction, else facing. While it runs the controller is bypassed: a short gather, then a flat
+    // streak at dash speed; on exit the body keeps running speed (follow-through).
+    if (input.dash && tryDash(this.combat)) {
+      this.dashDir = input.move !== 0 ? Math.sign(input.move) : this.facing;
+      this.dashId = ++this.strikeId; this.pending.dash = true;
+      this.player.dash(this.dashDir);
+    }
+    const dashing = this.combat.dashT > 0;
+    let ev: Events;
+    if (dashing) {
+      const t = COMBAT.dashTime - this.combat.dashT;
+      this.move.vx = this.dashDir * (t < COMBAT.dashWindup ? 1.5 : COMBAT.dashSpeed);
+      this.move.vy = t < COMBAT.dashWindup ? Math.max(0, this.move.vy) * 0.5 : 0;
+      ev = NO_EVENTS;
+      if (this.combat.dashT - DT <= 0) this.move.vx = this.dashDir * TUNING.maxSpeed;
+    } else ev = stepController(this.move, input, this.phys.contacts, DT, TUNING);
     this.pending.jump ||= ev.jump;
     this.pending.wallJump ||= ev.wallJump;
     this.pending.wallSlide ||= this.move.wallSliding;
@@ -82,7 +132,14 @@ export class Game {
     const kx = this.knock; this.knock *= Math.exp(-9 * DT); if (Math.abs(this.knock) < 0.05) this.knock = 0;
     this.hurtT = Math.max(0, this.hurtT - DT);
     this.player.dimK = (0.35 + 0.65 * this.combat.hp / COMBAT.maxHealth) * (1 - 0.6 * (this.hurtT / 0.35));
-    if (input.attack && tryAttack(this.combat)) { this.pending.attack = true; this.player.punch(); }
+    if (input.attack && !dashing && tryAttack(this.combat)) { this.pending.attack = true; this.player.punch(); this.swingId = ++this.strikeId; this.struck = false; }
+    // The swing lands at the end of the coil, not on the press.
+    if (!this.struck && COMBAT.attackTime - this.combat.attackT >= COMBAT.attackStrike) {
+      this.struck = true;
+      const f = this.facing, sx = this.x + f * 0.2, ex = this.x + f * COMBAT.attackRange;
+      if (!this.enemies?.strike(sx, ex, this.y + 0.2, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit))
+        this.player.flashAt(this.x + f * 1.0, this.y + 0.5, 25); // a miss still lights the arc
+    }
     const r = this.phys.move(this.x, this.y, (this.move.vx + kx) * DT, this.move.vy * DT);
     // Motion blocked by a wall or a floor/ceiling kills velocity in that axis, so the controller does not build
     // up against them. Climbing a slope also shortens the horizontal step; that must not count as blocked, or
@@ -91,6 +148,9 @@ export class Game {
     if (this.phys.contacts.wall !== 0 && Math.abs(r.vx) < Math.abs(reqX) - 1e-5) this.move.vx = r.vx / DT;
     if (reqY !== 0 && r.vy * Math.sign(reqY) < Math.abs(reqY) - 1e-5) this.move.vy = Math.sign(reqY) > 0 ? Math.max(0, r.vy / DT) : Math.min(0, r.vy / DT);
     this.x = r.x; this.y = r.y;
+    if (dashing && COMBAT.dashTime - this.combat.dashT >= COMBAT.dashWindup)
+      this.enemies?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit);
+    this.enemies?.step(DT, this.x, this.y, this.combat.hp > 0, this.hurtFn);
     this.player.tick(DT, {
       x: this.x, y: this.y, vx: this.move.vx, vy: this.move.vy, grounded: this.move.grounded,
       wall: this.move.wall, wallSliding: this.move.wallSliding, jumped: ev.jump || ev.wallJump, landed: ev.land,
@@ -101,8 +161,10 @@ export class Game {
   }
 
   /** A hit on the player: knock away from the source, brief invulnerability, dim the light; respawn at zero health. */
+  private readonly hurtFn = (amount: number, fromX: number) => this.damagePlayer(amount, fromX);
   damagePlayer(amount: number, fromX: number): void {
     if (takeDamage(this.combat, amount) === 0) return;
+    this.impact(this.x, this.y + 0.3, 0.8, 'hurt');
     this.knock = (this.x >= fromX ? 1 : -1) * COMBAT.hurtKnock;
     this.move.vy = 4;
     this.hurtT = 0.35;
@@ -141,8 +203,15 @@ export class Game {
     const cx = this.prevCamX + (this.camX - this.prevCamX) * alpha;
     const cy = this.prevCamY + (this.camY - this.prevCamY) * alpha;
     this.player.render(alpha);
-    this.camera.position.set(cx, cy, this.camera.position.z);
-    this.camera.lookAt(cx, cy + 0.2, 0);
+    // Shake: trauma squared drives smooth, deterministic noise (sums of sines of sim time) in position and roll.
+    const tt = this.simTime, sh = this.trauma * this.trauma;
+    this.shakeX = sh * 0.22 * (Math.sin(tt * 47.3) * 0.6 + Math.sin(tt * 83.1 + 1.7) * 0.4);
+    this.shakeY = sh * 0.18 * (Math.sin(tt * 53.9 + 0.6) * 0.6 + Math.sin(tt * 91.7 + 2.9) * 0.4);
+    this.shakeR = sh * 0.012 * Math.sin(tt * 39.1 + 4.1);
+    this.camera.position.set(cx + this.shakeX, cy + this.shakeY, this.camera.position.z);
+    this.camera.lookAt(cx + this.shakeX * 0.6, cy + 0.2 + this.shakeY * 0.6, 0);
+    this.camera.rotateZ(this.shakeR);
+    this.enemies?.render(alpha);
   }
 
   get info(): string {
