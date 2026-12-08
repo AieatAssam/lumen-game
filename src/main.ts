@@ -42,7 +42,6 @@ import { RelightFx, firePoint } from './render/relight';
 // ?at=<metres> (start that far along the level from the usual start, on the nearest safe ground; for screenshots),
 // ?glide=<m/s> (the camera travels along the level at that speed, the player left behind: streaming checks),
 // ?motes=<n> (start with n motes), ?relit=all (every landmark already relit: before/after captures), ?bench=stream (with glide: per-frame cost while chunks stream, against the same frames standing still).
-const music = new Music();
 const q = new URLSearchParams(location.search);
 const seed = Number.parseInt(q.get('seed') ?? '1', 10) || 1;
 // ?luminance=<0..1> is a debug override (no easing). Otherwise Luminance eases toward the progression's value.
@@ -63,6 +62,7 @@ const saved = q.get('biome') ? null : loadSave();
 const progression = saved ?? new Progression(); // motes, upgrades and powers: see the motes section below
 if (q.get('biome') === 'city') progression.enterCity();
 const biome: Biome = progression.biome;
+const music = new Music(biome === 'city');
 const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(progression.toJSON())); } catch { /* storage blocked: play on unsaved */ } };
 
 declare global { interface Window { __lumen: { ready: boolean; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }

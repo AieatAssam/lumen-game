@@ -17,6 +17,7 @@ const clamp01 = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 
 const D2 = 73.42;
 /** D minor pentatonic-leaning set: D F G A C, plus Bb for colour. Semitones above D. */
 const SCALE = [0, 3, 5, 7, 10, 12, 15, 17];
+const CITY_SCALE = [-5, -4, 0, 2, 7, 8, 12]; // A phrygian over the A1 drone: colder, closer
 const midi = (semi: number, octave: number) => D2 * Math.pow(2, (octave - 2) + semi / 12);
 
 export class Music {
@@ -29,6 +30,8 @@ export class Music {
   private noteTimer = 0;
   private lum = 0;
   private settings: Settings = loadSettings();
+  /** The drowned city: a rain-and-water bed, a sodium hum, drips, and the score moved to its own key and modes. */
+  constructor(private readonly city = false) {}
 
   /** The effects bus for one-shot sounds (sfx.ts), or null before the first user gesture. */
   effectsBus(): { ctx: AudioContext; out: AudioNode } | null { return this.ctx ? { ctx: this.ctx, out: this.fx } : null; }
@@ -79,7 +82,8 @@ export class Music {
     const drift = ctx.createOscillator(); drift.frequency.value = 0.031;
     const driftAmt = ctx.createGain(); driftAmt.gain.value = 9;
     drift.connect(driftAmt);
-    for (const [f, a] of [[D2, 0.09], [D2 * 1.5, 0.05]] as const) {
+    const root = this.city ? D2 * 0.75 : D2; // the city's drone sits a fourth below (A1)
+    for (const [f, a] of [[root, 0.09], [root * 1.5, 0.05]] as const) {
       const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
       driftAmt.connect(o.detune);
       const g = ctx.createGain(); g.gain.value = a;
@@ -99,6 +103,32 @@ export class Music {
     const wg = ctx.createGain(); wg.gain.value = 0.05;
     wind.connect(bp); bp.connect(wg); wg.connect(this.musicBus); wg.connect(verb);
     wind.start(); lfo.start();
+    if (this.city) {
+      // Rain: bright hiss on the roofs and a low wash of moving water, both from the same looped noise.
+      const rain = ctx.createBufferSource(); rain.buffer = noiseBuf; rain.loop = true; rain.playbackRate.value = 1.37;
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 3200;
+      const rg = ctx.createGain(); rg.gain.value = 0.035;
+      rain.connect(hp); hp.connect(rg); rg.connect(this.musicBus);
+      const wash = ctx.createBufferSource(); wash.buffer = noiseBuf; wash.loop = true; wash.playbackRate.value = 0.6;
+      const lpw = ctx.createBiquadFilter(); lpw.type = 'lowpass'; lpw.frequency.value = 260;
+      const wgw = ctx.createGain(); wgw.gain.value = 0.09;
+      wash.connect(lpw); lpw.connect(wgw); wgw.connect(this.musicBus);
+      rain.start(); wash.start();
+      // Sodium lamps: a faint mains hum with its buzzing harmonic.
+      for (const [f, a] of [[100, 0.006], [200, 0.003], [300, 0.0015]] as const) {
+        const o = ctx.createOscillator(); o.frequency.value = f; const g = ctx.createGain(); g.gain.value = a;
+        o.connect(g); g.connect(this.musicBus); o.start();
+      }
+      const drip = () => { // drips off ledges into puddles
+        if (!this.ctx) return;
+        const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.setValueAtTime(900 + Math.random() * 1400, t); o.frequency.exponentialRampToValueAtTime(300 + Math.random() * 300, t + 0.08);
+        g.gain.setValueAtTime(0.02 + Math.random() * 0.03, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+        o.connect(g); g.connect(this.musicBus); g.connect(verb); o.start(t); o.stop(t + 0.16);
+        window.setTimeout(drip, 120 + Math.random() * 1600);
+      };
+      drip();
+    }
 
     // Voices added as Luminance rises: each fades in over its threshold band.
     const voice = (thr: number, type: OscillatorType, f: number, level: number) => {
@@ -118,10 +148,11 @@ export class Music {
     if (!this.ctx) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
-    const pick = SCALE[Math.floor(Math.random() * SCALE.length)];
+    const scale = this.city ? CITY_SCALE : SCALE;
+    const pick = scale[Math.floor(Math.random() * scale.length)];
     const oct = 3 + Math.floor(Math.random() * 2);
     const o = ctx.createOscillator();
-    o.type = Math.random() < 0.5 ? 'sine' : 'triangle';
+    o.type = this.city ? (Math.random() < 0.7 ? 'sine' : 'square') : Math.random() < 0.5 ? 'sine' : 'triangle';
     o.frequency.value = midi(pick, oct);
     const g = ctx.createGain();
     const peak = 0.035 + 0.03 * this.lum;
