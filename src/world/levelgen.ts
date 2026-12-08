@@ -18,6 +18,8 @@ export const LEVEL_X0 = -96;
 export const LEVEL_CHUNKS = 44;
 export const TUTORIAL_CHUNKS = 9;
 export const ARENA_CHUNKS = 2;
+/** The city's opening chunks: the start street (START_X lies in chunk 3). */
+export const CITY_INTRO = 4;
 export const LEVEL_X1 = LEVEL_X0 + LEVEL_CHUNKS * CHUNK;
 export const START_X = 0;
 /** Flat run-up at both ends of every generated chunk: no obstacle crosses a seam. */
@@ -63,6 +65,9 @@ export interface ChunkData {
 }
 
 export interface Arena { x0: number; x1: number; floor: number }
+/** Which biome a level belongs to. The forest is biome 1; the drowned city follows its boss. */
+export type Biome = 'forest' | 'city';
+export const BIOMES: Biome[] = ['forest', 'city'];
 
 function hash(seed: number, i: number, salt = 0): number {
   let h = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(i + 0x632be5ab, 0xc2b2ae35) ^ Math.imul(salt + 1, 0x27d4eb2f);
@@ -87,7 +92,7 @@ const snap = (v: number) => Math.round(v / STEP) * STEP;
 const box = (x0: number, x1: number, y0: number, y1: number, kind: BoxKind): Box => ({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, hx: (x1 - x0) / 2, hy: (y1 - y0) / 2, kind });
 
 /** Builds one chunk. Pure: the result depends only on (seed, index). */
-export function generateChunk(seed: number, index: number): ChunkData {
+export function generateChunk(seed: number, index: number, biome: Biome = 'forest'): ChunkData {
   const base = baseHeight(seed);
   const x0 = LEVEL_X0 + index * CHUNK, x1 = x0 + CHUNK;
   const rng = chunkRng(seed, index, 1);
@@ -98,7 +103,7 @@ export function generateChunk(seed: number, index: number): ChunkData {
   const maxIn = (u0: number, u1: number) => { let m = -Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.max(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
   const minIn = (u0: number, u1: number) => { let m = Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.min(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
   const feature = (u0: number, u1: number) => c.features.push([x0 + u0, x0 + u1]);
-  const landmark = (kind: LandmarkKind, u: number, z: number) => c.landmarks.push({ id: `${seed}:${kind}:${Math.round((x0 + u) * 100)}`, kind, x: x0 + u, y: at(u), z, ry: mulberry32(index * 31 + x0 + u)() * 6.28 });
+  const landmark = (kind: LandmarkKind, u: number, z: number) => c.landmarks.push({ id: `${seed}:${biome === 'forest' ? '' : biome + ':'}${kind}:${Math.round((x0 + u) * 100)}`, kind, x: x0 + u, y: at(u), z, ry: mulberry32(index * 31 + x0 + u)() * 6.28 });
   // Flattens [u0, u1] to the height at its middle, easing over `ease` metres on each side (inside the chunk).
   const flatten = (u0: number, u1: number, ease: number, level = at((u0 + u1) / 2)) => {
     for (let k = 0; k <= SAMPLES; k++) {
@@ -144,7 +149,15 @@ export function generateChunk(seed: number, index: number): ChunkData {
     c.section = 'tutorial';
     c.boxes.push(box(x0 - 1, x0, at(0) - 20, at(0) + 40, 'end'));
   }
-  if (index < TUTORIAL_CHUNKS) {
+  if (biome === 'city' && index < CITY_INTRO) {
+    // The city opens on a quiet street: the start's rest spot and nothing to fight.
+    if (index === 0) c.section = 'tutorial';
+    else c.section = 'rest';
+    if (START_X >= x0 && START_X < x1) { c.rest = START_X; flatten(START_X - x0 - 6, START_X - x0 + 6, 3); landmark('lamp', START_X - x0 + 2, -1.4); }
+    placeMotes();
+    return c;
+  }
+  if (biome === 'forest' && index < TUTORIAL_CHUNKS) {
     // The Milestone 2 test strip on the seed's own ground: the stump at x 2.3, the crawlers at 33, 42, 127, 146,
     // a wall at x 70 (now the far face of a wall-jump shaft under an overhang) and a ledge at x 100-112.
     c.section = 'tutorial';
@@ -169,7 +182,8 @@ export function generateChunk(seed: number, index: number): ChunkData {
     return c;
   }
 
-  const g = index - TUTORIAL_CHUNKS, gens = LEVEL_CHUNKS - ARENA_CHUNKS - TUTORIAL_CHUNKS;
+  const first = biome === 'forest' ? TUTORIAL_CHUNKS : CITY_INTRO;
+  const g = index - first, gens = LEVEL_CHUNKS - ARENA_CHUNKS - first;
   const d = c.difficulty = Math.min(1, g / (gens - 1));
   if (index >= LEVEL_CHUNKS - ARENA_CHUNKS) {
     // Boss arena: one flat floor across both chunks, reached by a ramp in the first; a cliff closes the end.
@@ -271,16 +285,17 @@ export function generateChunk(seed: number, index: number): ChunkData {
 /** The whole level of one seed: chunks generated on demand and kept, plus queries over the play plane. */
 export class LevelData {
   readonly seed: number;
+  readonly biome: Biome;
   private readonly cache = new Map<number, ChunkData>();
   readonly arena: Arena;
-  constructor(seed: number) {
-    this.seed = seed;
+  constructor(seed: number, biome: Biome = 'forest') {
+    this.seed = seed; this.biome = biome;
     const a = this.chunk(LEVEL_CHUNKS - 1);
     this.arena = { x0: LEVEL_X1 - ARENA_CHUNKS * CHUNK + 10, x1: LEVEL_X1 - 1, floor: a.heights[0] };
   }
   chunk(i: number): ChunkData {
     let c = this.cache.get(i);
-    if (!c) { c = generateChunk(this.seed, i); this.cache.set(i, c); }
+    if (!c) { c = generateChunk(this.seed, i, this.biome); this.cache.set(i, c); }
     return c;
   }
   static indexAt(x: number): number { return Math.min(LEVEL_CHUNKS - 1, Math.max(0, Math.floor((x - LEVEL_X0) / CHUNK))); }

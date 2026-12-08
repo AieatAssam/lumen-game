@@ -10,9 +10,8 @@ export type Screen = 'main' | 'pause' | 'controls' | 'settings' | 'shrine';
 interface Item { text: () => string; act: () => void; enabled?: () => boolean; adjust?: (d: number) => void }
 /** Shrine hooks: the upgrade rows, the mote count, and a purchase (the menu rebuilds after it). */
 export interface ShrineHooks { rows(): ShrineRow[]; motes(): number; buy(id: string): void }
-export interface MenuHooks { newGame(): void; resume(): void; quit(): void; shrine?: ShrineHooks }
+export interface MenuHooks { newGame(): void; continueGame(): void; canContinue(): boolean; resume(): void; quit(): void; shrine?: ShrineHooks }
 
-export const SAVE_FLAG = 'lumen.save';
 
 /** Text for a game action on the given device, e.g. "Space" or "A". */
 export function actionKeys(a: GameAction, device: Device): string {
@@ -89,7 +88,7 @@ export class Menu {
     switch (screen) {
       case 'main': return [
         { text: () => 'New Game', act: () => this.hooks.newGame() },
-        { text: () => 'Continue', enabled: () => localStorage.getItem(SAVE_FLAG) === '1', act: () => this.hooks.newGame() },
+        { text: () => 'Continue', enabled: () => this.hooks.canContinue(), act: () => this.hooks.continueGame() },
         { text: () => 'Controls', act: () => this.go('controls') },
         { text: () => 'Settings', act: () => this.go('settings') },
       ];

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ashForestFx, buildAshForest, CAMERA_DISTANCE, followMoon, streamLevel } from './world/ashForest';
-import { LevelData, START_X, LEVEL_CHUNKS } from './world/levelgen';
+import { LevelData, START_X, LEVEL_CHUNKS, type Biome } from './world/levelgen';
 import { Particles, spawnParams, TIER_CAPACITY, type Tier } from './render/particles';
 import { worldUniforms } from './render/materials';
 import { VolumetricPass } from './render/volumetric';
@@ -11,11 +11,11 @@ import { DT, Game } from './game/game';
 import { CHAR_FOOT, initRapier } from './game/physics';
 import { LEVEL } from './world/terrain';
 import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
-import { Menu, SAVE_FLAG } from './ui/menu';
+import { Menu } from './ui/menu';
 import { PromptHUD } from './ui/prompts';
 import { Music } from './audio/music';
 import { sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt } from './audio/sfx';
-import { Progression } from './game/progression';
+import { Progression, SAVE_KEY, type ProgressionJSON } from './game/progression';
 import { Motes } from './render/motes';
 import { applyUpgrades, shrineRows } from './game/upgrades';
 import { UPGRADES } from './game/progression';
@@ -46,6 +46,16 @@ const demo = q.get('demo') && DEMOS[q.get('demo')!] ? q.get('demo')! : null;
 const screenParam = q.get('screen');
 const tier: Tier = (q.get('tier') ?? 'high') in TIER_CAPACITY ? (q.get('tier') ?? 'high') as Tier : 'high';
 const fxMode = q.get('fx');
+// The run: a saved one (localStorage) if there is one, else a fresh forest run. ?biome=city starts a fresh run in the
+// drowned city with Flare Dash held (as if the forest had just been finished).
+function loadSave(): Progression | null {
+  try { const j = localStorage.getItem(SAVE_KEY); return j ? Progression.fromJSON(JSON.parse(j) as ProgressionJSON) : null; } catch { return null; }
+}
+const saved = q.get('biome') ? null : loadSave();
+const progression = saved ?? new Progression(); // motes, upgrades and powers: see the motes section below
+if (q.get('biome') === 'city') progression.enterCity();
+const biome: Biome = progression.biome;
+const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(progression.toJSON())); } catch { /* storage blocked: play on unsaved */ } };
 
 declare global { interface Window { __lumen: { ready: boolean; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
 // ?step=1: the simulation only advances to window.__lumen.target (set by capture scripts), so frame strips
@@ -63,7 +73,7 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.info.autoReset = false;
 document.body.appendChild(renderer.domElement);
 
-const world = buildAshForest(seed);
+const world = buildAshForest(seed, biome);
 world.player.setLuminance(luminance);
 worldUniforms.uGlow.value = 0.6 + 1.2 * luminance; // embers and cracks flare as the world relights
 const { camera, scene } = world;
@@ -89,7 +99,7 @@ if (off.has('shadowupdate')) { renderer.shadowMap.autoUpdate = false; renderer.s
 
 // Debug: ?zoom=<n> narrows the lens to inspect the figure up close (camera distance unchanged).
 camera.fov = 18 / Math.max(1, Number(q.get('zoom') ?? 1) || 1);
-const startX = demo && q.get('at') === null ? DEMOS[demo].startX : safeStart(START_X + (Number(q.get('at')) || 0));
+const startX = demo && q.get('at') === null ? DEMOS[demo].startX : q.get('at') === null && saved?.checkpoint ? saved.checkpoint : safeStart(START_X + (Number(q.get('at')) || 0));
 const game = new Game(world.ground, world.player, camera, startX);
 const stream = streamLevel(world, game.phys, startX);
 // Respawn far away: the light goes out at once, the checkpoint's chunks build behind the dark in larger slices, and
@@ -114,6 +124,7 @@ const arena = world.level.arena;
 const boss = new BossActor(scene, fx, arena, arena.x0 + 32, seed);
 game.boss = boss;
 game.onRespawn = () => boss.reset();
+game.onCheckpoint = (x) => { progression.checkpoint = x; save(); };
 // Per simulation tick (not per frame, so a slow frame cannot carry the body past a mote or a landmark): motes drift
 // and are gathered; passing close (or dashing through) relights a landmark for good, and it drops its motes once.
 const onMote = (id: string | null) => {
@@ -147,8 +158,9 @@ boss.onDeath = (x, y) => {
   game.hitStop = 0.08; game.trauma = 1;
   const v = tmpV.set(x, y, 0).project(camera); post.impacts.hit(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, 2.5);
   motes.spawnDrop(x, y, 12);
-  progression.powers.add('dash'); game.dashUnlocked = true;
+  if (biome === 'forest') { progression.powers.add('dash'); game.dashUnlocked = true; }
   bossDeadT = 0;
+  save();
 };
 scene.add(world.player.flash, world.player.arc);
 // One shared, shadowless light for short effects: the dash streak and a crawler's dying glow. Always in the scene,
@@ -173,8 +185,8 @@ const sample = (t: number): RawInput => {
   if (!r.jump && r.move === 0) gate = false;
   return { move: 0, jump: false, attack: false, dash: false };
 };
-const ledgeBox = world.level.chunk(LevelData.indexAt(LEVEL.ledgeX0 + 1)).boxes.find((b) => b.kind === 'step')!;
-const ledgeTop = ledgeBox.cy + ledgeBox.hy;
+const ledgeBox = biome === 'forest' ? world.level.chunk(LevelData.indexAt(LEVEL.ledgeX0 + 1)).boxes.find((b) => b.kind === 'step') : undefined;
+const ledgeTop = ledgeBox ? ledgeBox.cy + ledgeBox.hy : Infinity;
 /** Nearest ground at or after x that is not in a pit or inside a block. */
 function safeStart(x: number): number {
   for (let t = x; t < x + 64; t += 0.25) {
@@ -202,15 +214,21 @@ const menu = new Menu(ft, ui, music, {
       world.player.radiusK = applyUpgrades(progression);
       world.player.setLuminance(luminance);
       if (id === 'energy') game.combat.hp = Math.min(COMBAT.maxHealth, game.combat.hp + 1);
+      save();
     },
   },
-  newGame: () => { started = true; menu.close(); gate = true; localStorage.setItem(SAVE_FLAG, '1'); },
+  newGame: () => {
+    // A loaded run is replaced: clear it and load a fresh forest.
+    if (saved || biome !== 'forest') { try { localStorage.removeItem(SAVE_KEY); } catch { /* blocked */ } location.href = `${location.pathname}?seed=${seed}&menu=0`; return; }
+    started = true; menu.close(); gate = true; save();
+  },
+  continueGame: () => { started = true; menu.close(); gate = true; },
+  canContinue: () => !!saved,
   resume: () => { menu.close(); gate = true; },
   quit: () => location.reload(),
 }, () => live.device);
 const promptHUD = new PromptHUD(ft);
 const moteCounter = new MoteCounter(ft);
-const progression = new Progression(); // motes, upgrades and powers: see the motes section below
 // ?motes=N: start with N motes banked (debug and demos: a pickup's effect on Luminance is steepest mid-curve).
 if (q.get('motes')) progression.collect(Math.max(0, Number(q.get('motes')) || 0));
 game.dashUnlocked = progression.powers.has('dash') || (!!demo && DEMOS[demo].steps.some((st) => st.dash)); // demos of the dash unlock it
@@ -279,7 +297,7 @@ const hitP = spawnParams();
 const motes = new Motes(fx, scene);
 const relightFx = new RelightFx(fx);
 const levelMotes: { id: string; x: number; y: number }[] = [];
-for (let i = 0; i < LEVEL_CHUNKS; i++) for (const x of world.level.chunk(i).motes) levelMotes.push({ id: `m${x.toFixed(2)}`, x, y: world.level.height(x) + 1.1 });
+for (let i = 0; i < LEVEL_CHUNKS; i++) for (const x of world.level.chunk(i).motes) levelMotes.push({ id: `${biome === 'forest' ? '' : biome + ':'}m${x.toFixed(2)}`, x, y: world.level.height(x) + 1.1 });
 let fxNext = 0.4;
 if (fxMode === 'stress') {
   const life = 3;
@@ -327,7 +345,7 @@ const timer = new THREE.Timer();
 const tmpV = new THREE.Vector3();
 let dashGlow = 0;
 let benchFight = false;
-let endLabel: FireLabel | undefined, endAlpha = 0;
+let endLabel: FireLabel | undefined, endAlpha = 0, leaving = false;
 const glide = q.get('glide') !== null ? Number(q.get('glide')) : -1;
 let glideT0 = Infinity, programs0 = 0;
 const streamStats = { still: [] as number[], moving: [] as number[], work: [] as number[] };
@@ -409,7 +427,7 @@ function frame(): void {
     nearMote: levelMotes.some((m) => !progression.taken.has(m.id) && Math.abs(m.x - game.x) < 12),
     nearShrine: shrines.some((sh) => Math.abs(sh.x - game.x) < 6),
     affordable: UPGRADES.some((u) => progression.canBuy(u.id)),
-    dashUnlocked: game.dashUnlocked && bossDeadT > 4,
+    dashUnlocked: game.dashUnlocked && (biome !== 'forest' || bossDeadT > 4),
   }, luminance, window.innerWidth, window.innerHeight, startX, running);
   moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
   world.player.updateMatrices();
@@ -426,7 +444,14 @@ function frame(): void {
   if (bossDeadT >= 0 && running) {
     if (bossDeadT === 0) shrinePlace(boss.s.x);
     bossDeadT += dt;
-    if (!endLabel && bossDeadT > 2.5) endLabel = new FireLabel('The ash forest burns again', Math.min(52, Math.max(24, window.innerHeight * 0.05)), styleForLuminance(Math.max(0.6, luminance)));
+    if (!endLabel && bossDeadT > 2.5) endLabel = new FireLabel(biome === 'forest' ? 'The ash forest burns again' : 'The city remembers its lights', Math.min(52, Math.max(24, window.innerHeight * 0.05)), styleForLuminance(Math.max(0.6, luminance)));
+  }
+  // Forest finished: past the risen shrine, walking on to the end of the arena leads into the drowned city. The run is
+  // saved in the city and the page reloads behind the veil (the city is a different world to build).
+  if (biome === 'forest' && bossDeadT > 4 && running && game.x > arena.x1 - 4 && !leaving) {
+    leaving = true; progression.enterCity(); save();
+    veil.style.transition = 'opacity 1.2s ease-in'; veil.style.opacity = '1';
+    setTimeout(() => { location.href = `${location.pathname}?seed=${seed}&menu=0`; }, 1300);
   }
   if (endLabel) {
     endAlpha = bossDeadT < 11 ? Math.min(1, endAlpha + dt * 0.5) : Math.max(0, endAlpha - dt * 0.4);

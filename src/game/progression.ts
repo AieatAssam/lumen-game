@@ -33,6 +33,10 @@ export const UPGRADES: UpgradeDef[] = [
 
 export interface ProgressionJSON {
   v: 1;
+  /** Biome being played (absent in saves from before the city: the forest). */
+  biome?: 'forest' | 'city';
+  /** Last checkpoint x in that biome (absent: its start). */
+  checkpoint?: number;
   motes: number;
   total: number;
   upgrades: Record<string, number>;
@@ -47,7 +51,10 @@ export class Progression {
   /** Every mote ever collected: this sets Luminance and never drops. */
   total = 0;
   upgrades: Record<string, number> = {};
-  powers = new Set<string>(); // 'dash' is added when the ash forest's boss dies
+  powers = new Set<string>(); // 'dash' is added when the ash forest's boss dies, 'arc' when the city's does
+  /** The biome the player is in: finishing the forest moves it to the city. */
+  biome: 'forest' | 'city' = 'forest';
+  checkpoint: number | undefined;
   relit = new Set<string>();
   /** Level motes already collected (ids), so they never come back. */
   taken = new Set<string>();
@@ -78,15 +85,21 @@ export class Progression {
   }
 
   toJSON(): ProgressionJSON {
-    return { v: 1, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken] };
+    return { v: 1, biome: this.biome, checkpoint: this.checkpoint, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken] };
   }
 
   static fromJSON(j: ProgressionJSON): Progression {
     if (j.v !== 1) throw new Error(`progression save version ${j.v}`);
     const p = new Progression();
-    p.motes = j.motes; p.total = j.total;
+    p.motes = j.motes; p.total = j.total; p.biome = j.biome ?? 'forest'; p.checkpoint = j.checkpoint;
     p.upgrades = { ...j.upgrades };
     p.powers = new Set(j.powers); p.relit = new Set(j.relit); p.taken = new Set(j.taken);
     return p;
   }
+
+  /** Enters the next biome: the forest's boss is dead, so its power is held. */
+  enterCity(): void { this.biome = 'city'; this.checkpoint = undefined; this.powers.add('dash'); }
 }
+
+/** localStorage key of the saved run (Progression JSON). */
+export const SAVE_KEY = 'lumen.progress';

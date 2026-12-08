@@ -68,3 +68,26 @@ for (let seed = 1; seed <= 200; seed++) {
   }
 }
 console.log('check-world: arena flat, open and walkable on 200 seeds');
+
+// Biomes: finishing the forest moves the run to the city with Flare Dash held; the save round-trips biome and
+// checkpoint; old saves (no biome) load as the forest; city ids never collide with forest ids.
+{
+  const p = new Progression();
+  p.collect(30); p.relit.add('7:lamp:1200'); p.checkpoint = 176;
+  assert.equal(p.biome, 'forest');
+  p.enterCity();
+  assert.equal(p.biome, 'city'); assert.ok(p.powers.has('dash'), 'entering the city holds Flare Dash');
+  assert.equal(p.checkpoint, undefined, 'the city starts at its own start');
+  p.checkpoint = 410;
+  const back = Progression.fromJSON(JSON.parse(JSON.stringify(p.toJSON())) as ProgressionJSON);
+  assert.equal(back.biome, 'city'); assert.equal(back.checkpoint, 410); assert.equal(back.total, 30); assert.ok(back.powers.has('dash') && back.relit.has('7:lamp:1200'));
+  const old = { ...p.toJSON() } as Partial<ProgressionJSON>; delete old.biome; delete old.checkpoint;
+  assert.equal(Progression.fromJSON(old as ProgressionJSON).biome, 'forest', 'a save from before biomes loads as the forest');
+  for (const seed of [1, 7, 99]) {
+    const f = new LevelData(seed, 'forest'), c = new LevelData(seed, 'city');
+    const fid = new Set<string>(), cid = new Set<string>();
+    for (let i = 0; i < 44; i++) { for (const l of f.chunk(i).landmarks) fid.add(l.id); for (const l of c.chunk(i).landmarks) cid.add(l.id); }
+    assert.ok(cid.size > 0 && [...cid].every((id) => !fid.has(id) && id.includes(':city:')), `seed ${seed}: city landmark ids are their own`);
+  }
+  console.log('check-world: forest -> city transition, save round trip (biome, checkpoint), distinct city ids');
+}
