@@ -61,7 +61,7 @@ export class Game {
 
   /** Hit feedback shared by every hit: hit-stop (40-80 ms), camera trauma, the flash light; the frame loop adds the rest. */
   impact(x: number, y: number, strength: number, kind: Impact['kind']): void {
-    this.hitStop = Math.max(this.hitStop, Math.min(0.08, 0.035 + 0.03 * strength));
+    this.hitStop = Math.max(this.hitStop, Math.min(0.08, Math.max(0.04, 0.035 + 0.03 * strength)));
     this.trauma = Math.min(1, this.trauma + 0.28 + 0.22 * strength);
     this.player.flashAt(x, y + 0.4, 45 * strength);
     if (this.nImpacts < this.impacts.length) Object.assign(this.impacts[this.nImpacts++], { x, y, strength, kind });
@@ -103,7 +103,7 @@ export class Game {
     this.trauma = Math.max(0, this.trauma - 1.5 * DT);
     if (this.hitStop > 0) { // hit-stop: everything holds this pose; the clock still runs so demos stay in sync
       this.hitStop = Math.max(0, this.hitStop - DT);
-      this.player.freeze();
+      this.player.freeze(); this.enemies?.freeze();
       this.tick++;
       return;
     }

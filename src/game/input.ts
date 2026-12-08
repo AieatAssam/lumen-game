@@ -12,7 +12,7 @@ export const BINDINGS: Record<GameAction, { keys: string[]; pad: number[]; name:
   right: { keys: ['ArrowRight', 'KeyD'], pad: [15], name: 'Move right' },
   jump: { keys: ['Space', 'ArrowUp', 'KeyW', 'KeyZ', 'KeyK'], pad: [0], name: 'Jump (hold for higher; wall slide, then jump off a wall)' },
   attack: { keys: ['KeyJ', 'KeyX'], pad: [2], name: 'Attack (light pulse in the facing direction)' },
-  dash: { keys: ['ShiftLeft', 'ShiftRight', 'KeyC', 'KeyL'], pad: [5, 7], name: 'Flare Dash (invulnerable streak through enemies)' },
+  dash: { keys: ['ShiftLeft', 'KeyC', 'ShiftRight', 'KeyL'], pad: [5, 7], name: 'Flare Dash (invulnerable streak through enemies)' },
   pause: { keys: ['Escape'], pad: [9], name: 'Pause' },
 };
 

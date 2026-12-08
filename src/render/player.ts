@@ -352,7 +352,7 @@ export class Player {
   dash(dir: number): void { this.dashAge = 0; this.facing = dir; this.sp.crouch.vel += 0.6; }
 
   /** Freezes the pose for hit-stop: the next render shows exactly this tick. */
-  freeze(): void { Object.assign(this.prev, this.cur); }
+  freeze(): void { Object.assign(this.prev, this.cur); this.arcPrevX = this.arcX; this.arcPrevY = this.arcY; }
 
   /** Render frame: interpolates the last two ticks by alpha in [0,1) and writes the meshes. */
   render(alpha: number): void {

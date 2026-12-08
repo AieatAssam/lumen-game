@@ -80,6 +80,7 @@ import { COMBAT, CRAWLER, hitCrawler, lungeLive, newCrawler, thinkCrawler, newCo
   assert.ok(n * dt >= CRAWLER.telegraph - 1e-6, 'telegraph lasts its full time');
   assert.equal(c.mode, 'lunge'); assert.ok(lungeLive(c));
   c.lungeHit = true; assert.ok(!lungeLive(c), 'one lunge lands once');
+  assert.equal(thinkCrawler(c, dt, -2, 0, true), 0, 'a landed lunge stops dead');
   while (c.mode === 'lunge') thinkCrawler(c, dt, -2, 0, true);
   assert.equal(c.mode, 'recover');
 }

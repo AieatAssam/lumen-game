@@ -174,6 +174,9 @@ class Crawler {
     fx.windImpulse(this.x, this.rideY, 0, 3.5, 8);
   }
 
+  /** Hit-stop: hold this tick's pose so render interpolation has nothing to blend. */
+  freeze(): void { this.rig.begin(); this.prevRideY = this.rideY; this.prevFace = this.faceS.v; }
+
   /** Death glow strength, 0..1. */
   get glow(): number { return this.s.mode === 'dead' ? Math.exp(-this.deathT * 2.2) * sstep(this.deathT, 0, 0.05) : 0; }
 
@@ -230,6 +233,8 @@ export class Crawlers {
       if (c.glow > this.glow) { this.glow = c.glow; this.glowX = c.x; this.glowY = c.y + 0.3; }
     }
   }
+
+  freeze(): void { for (const c of this.list) if (c.active) c.freeze(); }
 
   /**
    * A strike sweeping play-plane x from xa to xb at height y (swing or dash). Calls onHit for each crawler hit.
