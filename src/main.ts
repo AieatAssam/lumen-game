@@ -55,7 +55,7 @@ import { RelightFx, firePoint } from './render/relight';
 // ?glide=<m/s> (the camera travels along the level at that speed, the player left behind: streaming checks),
 // ?motes=<n> (start with n motes), ?relit=all (every landmark already relit: before/after captures), ?bench=stream (with glide: per-frame cost while chunks stream, against the same frames standing still).
 const q = new URLSearchParams(location.search);
-const seed = normalizeSeed(Number.parseInt(q.get('seed') ?? '1', 10));
+const urlSeed = normalizeSeed(Number.parseInt(q.get('seed') ?? '1', 10)); // a new run's seed; a saved run keeps its own
 // ?luminance=<0..1> is a debug override (no easing). Otherwise Luminance eases toward the progression's value.
 const lumOverride = q.get('luminance') !== null ? THREE.MathUtils.clamp(Number.parseFloat(q.get('luminance') ?? '') || 0, 0, 1) : null;
 let luminance = lumOverride ?? 0;
@@ -75,24 +75,33 @@ waterQuality.ssr = quality.ssr;
 const fxMode = q.get('fx');
 // The run: a saved one (localStorage) if there is one, else a fresh forest run. ?biome=city starts a fresh run in the
 // drowned city with Flare Dash held (as if the forest had just been finished).
+// A run handed over in the URL hash (#run=) wins: a biome transition puts it there when storage refuses the write, so
+// the next biome still loads instead of the old save or a fresh forest.
 function loadSave(): Progression | null {
-  try { const j = localStorage.getItem(SAVE_KEY); return j ? Progression.fromJSON(JSON.parse(j) as ProgressionJSON) : null; } catch { return null; }
+  try {
+    const h = /#run=(.+)$/.exec(location.hash)?.[1];
+    const j = h ? decodeURIComponent(h) : localStorage.getItem(SAVE_KEY);
+    return j ? Progression.fromJSON(JSON.parse(j) as ProgressionJSON) : null;
+  } catch { return null; }
 }
 const saved = q.get('biome') ? null : loadSave();
 const progression = saved ?? new Progression(); // motes, upgrades and powers: see the motes section below
+if (!saved) progression.seed = urlSeed;
+const seed = progression.seed;
 if (q.get('biome') === 'city') progression.enterCity();
 if (q.get('biome') === 'caverns') { progression.enterCity(); progression.enterCaverns(); }
 if (q.get('biome') === 'peaks') progression.enterPeaks();
 if (q.get('biome') === 'core') progression.enterCore();
 const biome: Biome = progression.biome;
 const music = new Music(biome);
-const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(progression.toJSON())); } catch { /* storage blocked: play on unsaved */ } };
+/** Writes the run; false when storage refuses (blocked, quota): play goes on unsaved. */
+const save = (): boolean => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(progression.toJSON())); return true; } catch { return false; } };
 
-declare global { interface Window { __lumen: { ready: boolean; benchMeshes?: () => { label: string; ms: number }[]; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
+declare global { interface Window { __lumen: { seed: number; ready: boolean; benchMeshes?: () => { label: string; ms: number }[]; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
 // ?step=1: the simulation only advances to window.__lumen.target (set by capture scripts), so frame strips
 // sample exact, consecutive simulation times regardless of how slowly the headless browser renders.
 const stepMode = q.get('step') === '1';
-window.__lumen = { ready: false, programs: 0, draws: 0, frameMs: 0, fxMs: { sim: 0, draw: 0 }, time: 0, target: 0, px: 0.5, py: 0.5, audio: () => ({ state: music.state, rms: music.rms() }), fx: () => fx.debugCounts(), screen: () => menu.screen };
+window.__lumen = { seed, ready: false, programs: 0, draws: 0, frameMs: 0, fxMs: { sim: 0, draw: 0 }, time: 0, target: 0, px: 0.5, py: 0.5, audio: () => ({ state: music.state, rms: music.rms() }), fx: () => fx.debugCounts(), screen: () => menu.screen };
 
 await initRapier();
 
@@ -182,6 +191,11 @@ const boss = biome === 'city' ? new UndertowActor(scene, fx, arena, arena.x0 + 2
   : biome === 'peaks' ? new TempestActor(scene, fx, arena, arena.x0 + 24, seed) : biome === 'core' ? new HeartActor(scene, fx, arena, arena.x0 + 24, seed) : new BossActor(scene, fx, arena, arena.x0 + 32, seed);
 game.boss = boss;
 game.onRespawn = () => boss.reset();
+// Continue after this biome's boss died: it stays dead (not drawn, not simulated) and the exit stays open.
+function restoreBossDown(): void {
+  game.boss = undefined; boss.s.mode = 'dead' as never; boss.s.hp = 0;
+  boss.mesh.visible = false; boss.cull = () => { boss.mesh.visible = false; };
+}
 if (boss instanceof HeartActor) {
   boss.onFlare = () => { const o = music.effectsBus(); if (o) sfxFlare(o); };
   boss.onRain = (n) => { const o = music.effectsBus(); if (o) sfxCinders(o, n); };
@@ -263,7 +277,7 @@ boss.onDeath = (x, y) => {
   else if (biome === 'caverns') { progression.powers.add('well'); applyArc(); }
   else if (biome === 'peaks') { progression.powers.add('dilation'); applyArc(); }
   else if (biome === 'core') { progression.done = true; const o = music.effectsBus(); if (o) sfxNova(o); music.resolve(); }
-  bossDeadT = 0;
+  bossDeadT = 0; progression.bossDown = true;
   save();
 };
 scene.add(world.player.flash, world.player.arc);
@@ -394,7 +408,7 @@ const menu = new Menu(ft, ui, music, {
   },
   newGame: () => {
     // A loaded run is replaced: clear it and load a fresh forest.
-    if (saved || biome !== 'forest') { try { localStorage.removeItem(SAVE_KEY); } catch { /* blocked */ } location.href = `${location.pathname}?seed=${seed}&menu=0`; return; }
+    if (saved || biome !== 'forest' || seed !== urlSeed) { try { localStorage.removeItem(SAVE_KEY); } catch { /* blocked */ } location.href = `${location.pathname}?seed=${urlSeed}&menu=0`; return; }
     started = true; menu.close(); gate = true; save();
   },
   continueGame: () => { started = true; menu.close(); gate = true; },
@@ -402,7 +416,7 @@ const menu = new Menu(ft, ui, music, {
   newGamePlus: () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(saved!.newGamePlus().toJSON())); } catch { /* blocked */ } location.href = `${location.pathname}?seed=${seed}&menu=0`; },
   canContinue: () => !!saved,
   resume: () => { menu.close(); gate = true; },
-  quit: () => location.reload(),
+  quit: () => { save(); location.href = `${location.pathname}?seed=${seed}`; }, // the main menu, never straight back into play
 }, () => live.device);
 const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : biome === 'caverns' ? 'Deep under the city the crystals sleep. Wake them.' : biome === 'peaks' ? 'Above the clouds the beacons are cold. Light them through the storm.' : biome === 'core' ? 'Beneath everything, the heart of the world is going out. Outshine it.' : undefined);
 const moteCounter = new MoteCounter(ft);
@@ -427,6 +441,7 @@ const shrines = shrineXs.map((x) => {
 let interactKey = false, padY = false;
 addEventListener('keydown', (e) => { if (e.code === 'KeyE' && !e.repeat) interactKey = true; });
 applyBoons();
+if (saved && progression.bossDown) { restoreBossDown(); if (biome === 'core') bossDeadT = 0; else { bossDeadT = 12; shrinePlace(boss.s.x); } }
 // The city follows the forest: its lessons are already learned, only Arc is still to come.
 const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' || biome === 'core' ? ['well'] : []), ...(biome === 'core' ? ['arc', 'dilation'] : [])] : []);
 if (screenParam) menu.show(screenParam as 'main');
@@ -611,6 +626,7 @@ let cpuMs = 0, drawCalls = 0;
 // Hidden tab: pause, drop held input; the timer (connected to the document) restarts its baseline on return.
 document.addEventListener('visibilitychange', () => {
   live.clear();
+  if (document.hidden && started && !leaving) save(); // motes and relights since the last checkpoint are kept
   if (document.hidden && started && !menu.open && !leaving) menu.show('pause');
 });
 // Everything Luminance drives: the player light (intensity, radius, colour), the mote trail, bloom, the grade's
@@ -759,9 +775,10 @@ function frame(): void {
   // The caverns' end climbs out into the storm peaks.
   // The peaks' end descends into the core.
   if (biome !== 'core' && bossDeadT > 4 && running && game.x > arena.x1 - 4 && !leaving) {
-    leaving = true; if (biome === 'forest') progression.enterCity(); else if (biome === 'city') progression.enterCaverns(); else if (biome === 'caverns') progression.enterPeaks(); else progression.enterCore(); save();
+    leaving = true; if (biome === 'forest') progression.enterCity(); else if (biome === 'city') progression.enterCaverns(); else if (biome === 'caverns') progression.enterPeaks(); else progression.enterCore();
+    const hand = save() ? '' : `#run=${encodeURIComponent(JSON.stringify(progression.toJSON()))}`; // storage refused: carry the run in the URL
     veil.style.transition = 'opacity 1.2s ease-in'; veil.style.opacity = '1';
-    setTimeout(() => { location.href = `${location.pathname}?seed=${seed}&menu=0`; }, 1300);
+    setTimeout(() => { location.href = `${location.pathname}?seed=${seed}&menu=0${hand}`; }, 1300);
   }
   if (endLabel) {
     endAlpha = bossDeadT < (biome === 'core' ? HEART.deathTime + 17 : 11) ? Math.min(1, endAlpha + dt * 0.5) : Math.max(0, endAlpha - dt * 0.4);
@@ -780,7 +797,7 @@ function frame(): void {
   let near = false;
   for (const sh of shrines) {
     sh.g.visible = Math.abs(sh.x - game.x) < 90 && sh.when();
-    if (running && wantInteract && !near && sh.g.visible && Math.abs(sh.x - game.x) < 1.8) { near = true; seen.add('shrine'); menu.show('shrine'); }
+    if (running && !leaving && wantInteract && !near && sh.g.visible && Math.abs(sh.x - game.x) < 1.8) { near = true; seen.add('shrine'); menu.show('shrine'); }
   }
   trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
   if (running) {

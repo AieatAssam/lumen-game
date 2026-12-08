@@ -63,6 +63,15 @@ try {
   await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.keyboard.press('Enter')]); // Quit to menu: reloads
   await page.waitForFunction(() => window.__lumen?.ready, null, { timeout: 60000 });
   const sq = await page.evaluate(() => window.__lumen.screen()); check('Quit to menu returns to main menu', sq === 'main', String(sq) + ' ' + page.url());
+  // Continue after a boss kill: the saved seed is used and the boss stays dead.
+  await page.evaluate(() => localStorage.setItem('lumen.progress', JSON.stringify({ v: 2, seed: 7, bossDown: true, biome: 'city', motes: 3, total: 3, upgrades: {}, powers: ['dash', 'arc'], relit: [], taken: [], checkpoint: undefined })));
+  await load();
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); // Continue
+  await page.waitForTimeout(500);
+  const st = await page.evaluate(() => window.__lumen.state());
+  check('Continue keeps a dead boss dead', st.boss === 'dead' && !st.bossVis, JSON.stringify({ boss: st.boss, vis: st.bossVis }));
+  check('Continue uses the saved seed', await page.evaluate(() => window.__lumen.seed) === 7);
+  await page.evaluate(() => localStorage.removeItem('lumen.progress'));
   const uniq = [...new Set(errors)];
   check('no console errors', uniq.length === 0, uniq.slice(0, 3).join(' | '));
   await browser.close();
