@@ -33,14 +33,8 @@ export class Menu {
   private w = 1; private h = 1;
   private lum = 0.5;
 
-  private readonly shade: HTMLDivElement;
-
   constructor(private ft: FireText, private root: HTMLElement, private music: Music, private hooks: MenuHooks, private device: () => Device) {
     addEventListener('keydown', (e) => this.onKey(e));
-    // Soft darkening behind the text, so the scene stays visible but the words read.
-    this.shade = document.createElement('div');
-    this.shade.style.cssText = 'position:absolute;inset:0;display:none;background:radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.25) 55%, rgba(0,0,0,0) 85%);';
-    root.appendChild(this.shade);
   }
 
   get open(): boolean { return this.screen !== null; }
@@ -173,33 +167,38 @@ export class Menu {
     this.clear();
     const w = this.w, h = this.h, s = styleForLuminance(this.lum);
     const small = Math.min(w, h * 1.8);
+    // The figure stands mid-screen. On wide screens the shrine and pause lists move to a column on the left; on a
+    // phone the shrine list stays in the upper half. The scene behind is dimmed under the text (FireText.setDim).
+    const side = w > h * 1.2 && (this.screen === 'shrine' || this.screen === 'pause');
+    const phoneShrine = !side && (this.screen === 'shrine' || this.screen === 'pause') && h > w; // upper half, clear of the figure
+    const cx = side ? Math.max(w * 0.27, 240) : w / 2;
     if (this.screen === 'main') {
       const px = Math.min(168, Math.max(46, w * 0.16));
       this.addLabel('LUMEN', px, w / 2, h * 0.3, s, 1);
     } else {
       const title = { pause: 'PAUSED', controls: 'CONTROLS', settings: 'SETTINGS', shrine: 'SHRINE' }[this.screen!] ?? '';
-      this.addLabel(title, Math.min(72, Math.max(28, small * 0.07)), w / 2, h * 0.14, s, 1);
+      this.addLabel(title, Math.min(72, Math.max(28, small * 0.07)), cx, phoneShrine ? h * 0.08 : h * 0.14, s, 1);
     }
-    this.shade.style.display = 'block';
+    this.ft.setDim(this.screen === 'main' && w > h ? 0.5 : 0.72, cx / w, 0.45);
     if (this.screen === 'controls') this.controlsTable(w, h, Math.min(24, Math.max(14, w * 0.03)));
     this.items = this.itemsFor(this.screen!);
     this.sel = Math.max(0, Math.min(this.sel, this.items.length - 1));
     const itemPx = Math.min(36, Math.max(20, small * 0.045));
-    const top = this.screen === 'controls' ? h * 0.8 : this.screen === 'main' ? h * 0.5 : this.screen === 'shrine' ? h * 0.34 : h * 0.4;
-    // The shrine's list tightens to fit the screen, so a phone shows every upgrade.
-    const spacing = this.screen === 'shrine' ? Math.min(60, Math.max(34, (h * 0.93 - top) / this.items.length)) : Math.min(74, Math.max(46, h * 0.085));
-    if (this.screen === 'shrine') this.addLabel(`${this.hooks.shrine!.motes()} motes`, Math.min(30, Math.max(18, small * 0.04)), w / 2, h * 0.23, 'radiance', 0.95);
+    const top = this.screen === 'controls' ? h * 0.8 : this.screen === 'main' ? (h > w ? h * 0.64 : h * 0.5) : phoneShrine ? h * 0.2 : this.screen === 'shrine' ? h * 0.34 : h * 0.4;
+    // The shrine's list tightens to fit: on a phone, into the upper half, clear of the figure.
+    const spacing = this.screen === 'shrine' ? Math.min(60, Math.max(34, ((phoneShrine ? h * 0.52 : h * 0.93) - top) / this.items.length)) : this.screen === 'main' && h > w ? Math.min(56, h * 0.066) : Math.min(74, Math.max(46, h * 0.085));
+    if (this.screen === 'shrine') this.addLabel(`${this.hooks.shrine!.motes()} motes`, Math.min(30, Math.max(18, small * 0.04)), cx, phoneShrine ? h * 0.135 : h * 0.23, 'radiance', 1);
     this.items.forEach((item, i) => {
       const enabled = !item.enabled || item.enabled();
       const y = top + i * spacing;
-      const label = this.addLabel(this.sel === i ? `› ${item.text()} ‹` : item.text(), itemPx, w / 2, y, s, enabled ? 1 : 0.5);
+      const label = this.addLabel(this.sel === i ? `› ${item.text()} ‹` : item.text(), phoneShrine ? Math.min(itemPx, w / 17) : itemPx, cx, y, s, enabled ? 1 : 0.62);
       this.itemLabels[i] = label;
-      this.rects[i] = { x: w / 2, y, w: Math.max(260, label.width + 40), h: 52 };
+      this.rects[i] = { x: cx, y, w: Math.max(260, label.width + 40), h: 52 };
       const b = document.createElement('button');
       b.tabIndex = -1;
       b.setAttribute('aria-label', item.text());
       b.disabled = !enabled;
-      b.style.cssText = `position:absolute;left:${w / 2 - this.rects[i].w / 2}px;top:${y - 26}px;width:${this.rects[i].w}px;height:52px;background:none;border:0;padding:0;cursor:pointer;pointer-events:auto;outline:none;`;
+      b.style.cssText = `position:absolute;left:${cx - this.rects[i].w / 2}px;top:${y - 26}px;width:${this.rects[i].w}px;height:52px;background:none;border:0;padding:0;cursor:pointer;pointer-events:auto;outline:none;`;
       b.addEventListener('mouseenter', () => { if (this.sel !== i && enabled) { this.sel = i; this.music.tick(); this.build(); } });
       b.addEventListener('click', () => { this.sel = i; this.handle('confirm'); });
       this.root.appendChild(b);
@@ -211,7 +210,7 @@ export class Menu {
 
   private addHint(): void {
     const hint = this.device() === 'gamepad' ? 'D-pad to move, A to select, B to go back' : 'Arrows or W S to move, Enter to select, Esc to go back';
-    this.addLabel(hint, Math.max(13, Math.min(18, this.w * 0.03)), this.w / 2, this.h - 36, 'ember', 0.7);
+    this.addLabel(hint, Math.max(13, Math.min(18, this.w * 0.03)), this.w / 2, this.h - 36, 'flame', 0.9);
   }
 
   private addLabel(text: string, px: number, x: number, y: number, style: FireStyle, alpha: number): FireLabel {
@@ -229,7 +228,7 @@ export class Menu {
   }
 
   private clear(): void {
-    this.shade.style.display = 'none';
+    this.ft.setDim(0);
     for (const l of this.labels) this.ft.remove(l);
     this.labels = [];
     this.itemLabels = [];

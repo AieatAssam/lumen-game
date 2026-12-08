@@ -98,7 +98,7 @@ varying vec2 vUv;
 void main() {
   // Dark halo so the light reads on bright areas (the player's light near high Luminance).
   float a = texture2D(uSoft, vUv).a;
-  gl_FragColor = vec4(0.0, 0.0, 0.0, clamp(a * 0.85, 0.0, 1.0) * uAlpha);
+  gl_FragColor = vec4(0.0, 0.0, 0.0, clamp(a * 1.1, 0.0, 0.95) * uAlpha);
 }`;
 
 export class FireLabel {
@@ -176,10 +176,28 @@ export class FireLabel {
 export class FireText {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.OrthographicCamera(0, 1, 0, -1, -10, 10);
+  /** Darkens the scene behind open menus, drawn under the labels (a DOM layer on top would dim the text too). */
+  private readonly backdrop = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+    uniforms: { uDim: { value: 0 }, uCentre: { value: new THREE.Vector2(0.5, 0.5) } },
+    vertexShader: vertex,
+    // Deepest where the text sits, easing toward the edges so the scene still frames the menu.
+    fragmentShader: /* glsl */ `uniform float uDim; uniform vec2 uCentre; varying vec2 vUv;
+      void main() { float r = length((vUv - uCentre) * vec2(1.6, 1.0)); gl_FragColor = vec4(0.0, 0.0, 0.0, uDim * mix(0.9, 0.55, smoothstep(0.15, 0.9, r))); }`,
+    transparent: true, depthTest: false, depthWrite: false,
+  }));
+  constructor() { this.backdrop.renderOrder = -1; this.backdrop.visible = false; this.scene.add(this.backdrop); }
+
+  /** Scene dimming behind menus, 0..1, darkest around (cx, cy) in 0..1 screen units (y down). */
+  setDim(d: number, cx = 0.5, cy = 0.5): void {
+    const u = (this.backdrop.material as THREE.ShaderMaterial).uniforms;
+    u.uDim.value = d; u.uCentre.value.set(cx, 1 - cy);
+    this.backdrop.visible = d > 0;
+  }
 
   resize(w: number, h: number): void {
     this.camera.left = 0; this.camera.right = w; this.camera.top = 0; this.camera.bottom = -h;
     this.camera.updateProjectionMatrix();
+    this.backdrop.scale.set(w, h, 1); this.backdrop.position.set(w / 2, -h / 2, -1);
   }
 
   /** Add a label to the UI scene, centred at (x, y) CSS pixels. */
