@@ -183,6 +183,14 @@ These carry the same weight as the rest of the brief.
 - **Atmospheric music.** A synthesised, generative ambient score from the first screen on (menu included), per biome, adding voices as Luminance rises. No audio files.
 - **Fire and light typography.** All text (menu, HUD, prompts, overlays other than the debug overlay) is rendered as fire or light, generated in code: no font files or web-font downloads, so build the letterforms from a system font stack or procedural glyphs and render them with shader or filter effects. The style evolves with progression: faint ember script at low Luminance, living flame, then white-gold radiance, with an electric, lightning-like treatment in the storm biome and late game. Text must stay legible.
 
+## Additions from the user (8 Dec 2026, on movement feel)
+
+User feedback, verbatim: "jumping and sticking to walls is very awkward. animation for running looks funny like a robot in cartoon. make wall jump not require directional move".
+
+- **Wall jump needs no direction.** Jump on or just off a wall always kicks away from it; a held direction only shades the arc. Chained wall jumps work with jump alone (wall coyote time and momentum carried through the input lock).
+- **Walls do not fight the player.** The slide engages when falling against a wall and releases cleanly; the jump is snappy (faster fall than rise, variable height kept).
+- **An organic run.** Pelvis bob and surge, torso pitch, soft knees with heel strike and toe-off, loose arm swing with elbow lag, a stable head, spring follow-through and slight stride-to-stride variation; cadence tied to ground speed with no foot slide.
+
 ## Acceptance criteria
 
 - No asset files in the repo beyond code and shaders.

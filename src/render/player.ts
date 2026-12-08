@@ -93,6 +93,12 @@ const approach = (v: number, t: number, step: number) => (v < t ? Math.min(v + s
 const mix = THREE.MathUtils.lerp;
 const sstep = THREE.MathUtils.smoothstep;
 const frac = (x: number) => x - Math.floor(x);
+/** 0..1, smooth from stride to stride: a hash per cycle, eased between neighbours. */
+function strideNoise(c: number): number {
+  const h = (n: number) => frac(Math.sin(n * 127.1 + 311.7) * 43758.5453);
+  const n = Math.floor(c), f = frac(c);
+  return mix(h(n), h(n + 1), f * f * (3 - 2 * f));
+}
 
 /**
  * Gait for one foot at cycle position u (0..1): stance while u < D, the foot moving back at exactly the ground
@@ -283,16 +289,16 @@ export class Player {
     if (this.dashAge >= 0 && this.dashAge < COMBAT.dashWindup) leanTarget -= 0.3;
     else if (this.dashAge >= 0 && this.dashAge < COMBAT.dashTime) leanTarget = 0.75;
     p.lean = sp.lean.step(leanTarget, 70, 11, dt);
-    p.head = sp.head.step(-0.55 * p.lean, 90, 12, dt);
+    p.head = sp.head.step(-0.7 * p.lean, 90, 12, dt); // the head stays near level
 
-    // Arms swing against the legs (left arm forward with the right leg), elbows bend more in a run.
-    const halfS = Math.max(0.05, p.S / 2);
-    const nL = gaitFoot(frac(p.cyc), p.S, p.D, p.H).x / halfS;
-    const nR = gaitFoot(frac(p.cyc + 0.5), p.S, p.D, p.H).x / halfS;
-    const amp = mix(0.32, 0.8, p.runK) * (1 - p.idle);
-    const elb = mix(0.2, 1.3, p.runK);
+    // Arms swing against the legs as a smooth pendulum, a beat behind them (left arm forward with the right leg);
+    // the forearm lags the upper arm through softer springs. Amplitude varies a little from stride to stride.
+    const lagC = p.cyc - 0.05;
+    const nL = Math.cos(2 * Math.PI * lagC), nR = -nL;
+    const amp = mix(0.3, 0.75, p.runK) * (1 - p.idle) * (1 + 0.12 * (strideNoise(p.cyc) - 0.5));
+    const elb = mix(0.25, 1.25, p.runK);
     let aL = -amp * nL + 0.06 * p.idle, aR = -amp * nR - 0.04 * p.idle;
-    let eL = mix(elb + 0.3 * Math.max(0, aL), 0.15, p.idle), eR = mix(elb + 0.3 * Math.max(0, aR), 0.15, p.idle);
+    let eL = mix(elb + 0.35 * Math.max(0, aL), 0.15, p.idle), eR = mix(elb + 0.35 * Math.max(0, aR), 0.15, p.idle);
     // Air: arms rise on the way up, open out for balance on the way down. Wall: the back hand reaches up the wall.
     aL = mix(aL, mix(1.0, 1.8, p.rise), p.air); aR = mix(aR, mix(-0.9, 0.7, p.rise), p.air);
     eL = mix(eL, mix(0.35, 0.6, p.rise), p.air); eR = mix(eR, mix(0.3, 0.8, p.rise), p.air);
@@ -301,9 +307,10 @@ export class Player {
     // Swing: the near arm coils up and back with the body (anticipation), snaps down through the arc at the strike,
     // and a soft spring carries it on past the target (follow-through) before the gait takes it back.
     this.atkT = Math.max(0, this.atkT - dt); this.atkAge += dt;
-    let armK = 220, armC = 20;
+    let armK = 150, armC = 15, elbK = 0.45; // loose shoulders, looser elbows: follow-through
     if (this.atkT > 0) {
       const t = COMBAT.attackTime - this.atkT;
+      elbK = 1;
       if (t < COMBAT.attackStrike) { aR = 3.5; eR = 1.5; aL = -0.6; eL = 0.9; armK = 260; }
       else if (t < COMBAT.attackStrike + 0.1) { aR = 0.35; eR = 0.1; aL = 0.9; eL = 0.4; armK = 900; armC = 34; }
       else { aR = 0.7; eR = 0.35; armK = 120; armC = 13; }
@@ -321,7 +328,7 @@ export class Player {
     this.light.intensity = this.lightBase * this.dimK * glow; this.leak.intensity = this.light.intensity * 0.5;
     p.armL = sp.armL.step(aL, armK, armC, dt); p.armR = sp.armR.step(aR, armK, armC, dt);
     this.flashAge += dt; this.flash.intensity = this.flashPeak * Math.exp(-this.flashAge * 16);
-    p.elbowL = sp.elbowL.step(eL, armK, armC, dt); p.elbowR = sp.elbowR.step(eR, armK, armC, dt);
+    p.elbowL = sp.elbowL.step(eL, armK * elbK, armC * Math.sqrt(elbK), dt); p.elbowR = sp.elbowR.step(eR, armK * elbK, armC * Math.sqrt(elbK), dt);
     // The arc's head follows the swing: still during the coil, a fast sweep at the strike, then it fades in place.
     {
       const t = this.atkAge - COMBAT.attackStrike;
@@ -372,15 +379,22 @@ export class Player {
     const lift = gait.map((g) => g.lift * (1 - p.idle));
     const gy = gx.map(groundAt);
 
-    // Hip: lowest at mid-stance in a run (the leg loads), highest at mid-stance in a walk (the leg vaults).
-    const w = Math.cos(4 * Math.PI * (u0 - p.D / 2));
-    const bob = (1 - p.idle) * (p.runK * -0.045 * w + (1 - p.runK) * 0.016 * w);
-    const hipGround = Math.min(gy[0], gy[1]) + mix(0.8, 0.72, p.runK * (1 - p.idle)) + bob - p.crouch;
+    // Pelvis: lowest just after each foot lands (the knee takes the load), surging back at the catch and forward
+    // at push-off; the torso pitches with it a beat later and the head counters both to stay level. Stance knees
+    // never lock straight. A small stride-to-stride variation keeps it from looking machined.
+    const go = (1 - p.idle) * (1 - p.air);
+    const nz = 1 + 0.25 * (strideNoise(p.cyc) - 0.5);
+    const step2 = 4 * Math.PI * (u0 - p.D / 2);
+    const w = Math.cos(step2);
+    const bob = go * nz * (p.runK * -0.05 * w + (1 - p.runK) * 0.018 * w);
+    const hipGround = Math.min(gy[0], gy[1]) + mix(0.78, mix(0.75, 0.69, p.runK), 1 - p.idle) + bob - p.crouch;
     const hipY = mix(hipGround, 0.8 - p.crouch, p.air);
-    k.hip.x = 0.03 * p.runK; k.hip.y = hipY;
-    const sL = Math.sin(p.lean), cL = Math.cos(p.lean);
+    k.hip.x = 0.03 * p.runK + go * mix(0.012, 0.03, p.runK) * Math.sin(step2); k.hip.y = hipY;
+    const lean = p.lean + go * nz * mix(0.025, 0.05, p.runK) * Math.cos(step2 - 0.9);
+    const sL = Math.sin(lean), cL = Math.cos(lean);
     k.shoulder.x = k.hip.x + TORSO * sL; k.shoulder.y = hipY + TORSO * cL;
-    k.headC.x = k.shoulder.x + NECK * Math.sin(p.lean + p.head); k.headC.y = k.shoulder.y + NECK * Math.cos(p.lean + p.head);
+    const headA = p.lean + p.head - 0.8 * (lean - p.lean);
+    k.headC.x = k.shoulder.x + NECK * Math.sin(headA); k.headC.y = k.shoulder.y + NECK * Math.cos(headA);
 
     // Feet in the air, relative to the hip: knees up on the rise, legs reaching down on the fall, one foot
     // braced back against the wall in a slide.
@@ -388,14 +402,31 @@ export class Player {
       { x: mix(mix(0.14, 0.24, p.rise), -0.22, p.wallK), y: mix(mix(-0.7, -0.52, p.rise), -0.58, p.wallK) },
       { x: mix(mix(-0.08, -0.2, p.rise), 0.1, p.wallK), y: mix(mix(-0.77, -0.66, p.rise), -0.77, p.wallK) },
     ];
+    const us = [u0, frac(p.cyc + 0.5)];
     for (let i = 0; i < 2; i++) {
-      const fx = mix(gx[i], k.hip.x + airFoot[i].x, p.air);
-      const fy = mix(gy[i] + lift[i], hipY + airFoot[i].y, p.air);
+      // Foot roll: heel strikes with the toe up (more in a walk), rolls flat, then the heel peels up and the foot
+      // pivots on a planted toe to push off; early in the swing the toe still trails down.
+      const u = us[i];
+      let roll: number, peel = 0;
+      if (u < p.D) {
+        const q = u / p.D;
+        roll = q < 0.18 ? -mix(0.35, 0.15, p.runK) * (1 - q / 0.18) : q > 0.6 ? mix(0.6, 1.0, p.runK) * sstep(q, 0.6, 1) : 0;
+      } else {
+        const sw = (u - p.D) / (1 - p.D);
+        roll = mix(mix(0.6, 1.0, p.runK), 0.9, sstep(sw, 0, 0.35));
+        peel = 0.12 * Math.sin(mix(0.6, 1.0, p.runK)) * (1 - sstep(sw, 0, 0.3));
+      }
+      roll *= go;
+      const groundToe = { x: gx[i] + 0.12, y: gy[i] };
+      let fx: number, fy: number;
+      if (roll > 0 && u < p.D) { fx = groundToe.x - 0.12 * Math.cos(roll); fy = groundToe.y + 0.12 * Math.sin(roll); }
+      else { fx = gx[i]; fy = gy[i] + lift[i] + peel * go; }
+      fx = mix(fx, k.hip.x + airFoot[i].x, p.air);
+      fy = mix(fy, hipY + airFoot[i].y, p.air);
       k.foot[i].x = fx; k.foot[i].y = fy;
       twoBone(k.hip, k.foot[i], LEG, LEG, k.knee[i]);
-      // Toe: flat on the ground in stance, hanging and pointing down in swing and in the air.
-      const drop = Math.min(1, lift[i] * 6 * (1 - p.air) + p.air * 0.8);
-      k.toe[i].x = fx + 0.12 * Math.cos(drop); k.toe[i].y = fy - 0.12 * Math.sin(drop) * 0.7;
+      const a = mix(u < p.D ? roll : Math.max(roll, Math.min(1, lift[i] * 6)), 0.8, p.air);
+      k.toe[i].x = k.foot[i].x + 0.12 * Math.cos(a); k.toe[i].y = k.foot[i].y - 0.12 * Math.sin(a);
     }
     const along = (a: number, len: number, base: V2, out: V2) => { out.x = base.x + len * Math.sin(a); out.y = base.y - len * Math.cos(a); };
     const arms: [number, number][] = [[p.armL, p.elbowL], [p.armR, p.elbowR]];

@@ -78,6 +78,8 @@ export class LiveInput {
 export interface DemoStep { to: number; move: number; jump?: boolean; attack?: boolean; dash?: boolean }
 /** Crawlers a demo places: x positions (the test level's own crawlers are left out of demos). */
 export const DEMOS: Record<string, { startX: number; steps: DemoStep[]; crawlers?: number[] }> = {
+  // Gait review: a walk, a start into a full run, a stop, a turn back.
+  gait: { startX: -20, steps: [{ to: 1.6, move: 0.4 }, { to: 3.4, move: 1 }, { to: 4.0, move: 0 }, { to: 5.2, move: -1 }, { to: 6, move: 0 }] },
   'run-jump': {
     startX: 0,
     steps: [{ to: 0.95, move: 1 }, { to: 1.3, move: 1, jump: true }, { to: 4.5, move: 1 }, { to: 5, move: 0 }],
