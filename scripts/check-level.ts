@@ -237,7 +237,10 @@ function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false, lift 
     edges[n] = expand(n);
     for (const m of edges[n]) if (!reached.has(m)) { reached.add(m); queue.push(m); }
   }
-  const goal = (n: number) => n < surfaces.length && surfaces[n].x1 >= lv.arena.x0;
+  // The goal is the exit itself (arena.x1 - 4, where the game leaves the biome), not the arena's entrance: the route
+  // must run on through the boss's wake point and the arena floor (a wall inside the arena used to pass).
+  const exitX = lv.arena.x1 - 4;
+  const goal = (n: number) => n < surfaces.length && surfaces[n].x0 <= exitX && surfaces[n].x1 >= exitX;
   const rev = new Map<number, number[]>();
   for (const n of reached) for (const m of edges[n]) { let l = rev.get(m); if (!l) rev.set(m, l = []); l.push(n); }
   const back = new Set<number>([...reached].filter(goal)), bq = [...back];
@@ -251,6 +254,11 @@ function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false, lift 
     const x = n < surfaces.length ? surfaces[n].x0 : boxes[wallInfo[n - surfaces.length].b].cx;
     if (process.env.DEBUG) { const dump = (m: number, dep: number): void => { if (dep > 12) return; console.log(" ".repeat(dep), m, m < surfaces.length ? surfaces[m] : wallInfo[m - surfaces.length], edges[m]); for (const e of edges[m] ?? []) if (e > m - 1 || dep < 2) dump(e, dep + 1); }; dump(n, 0); }
     return { ok: false, why: `trapped: ${where} (chunk ${LevelData.indexAt(x)}, ${lv.chunk(LevelData.indexAt(x)).section}) cannot reach the arena` };
+  }
+  // Required pickups: the core's Nova orb (the final fight needs it) hangs over reached ground.
+  if (lv.biome === 'core') {
+    const nx = lv.restSpots().find((x) => x > lv.arena.x0 / 2) ?? lv.arena.x0 - 20;
+    if (![...reached].some((n) => n < surfaces.length && nx >= surfaces[n].x0 && nx <= surfaces[n].x1)) return { ok: false, why: `Nova orb at x ${nx.toFixed(2)} over ground the search never reached` };
   }
   // Every power-up hangs over ground the search reached, and from which the arena is still reached.
   for (const u of lv.powerUps()) if (![...reached].some((n) => n < surfaces.length && u.x >= surfaces[n].x0 && u.x <= surfaces[n].x1 && Math.abs(surfaces[n].y(u.x) - hAt(u.x)) < 0.3))
@@ -288,10 +296,11 @@ assert.ok(!ENVELOPE.singleWallClimb, 'envelope changed: a single wall can now be
 // 3. The verifier catches what it must: a level with one chunk replaced by an impossible obstacle fails.
 class Edited extends LevelData {
   edit?: (c: ChunkData) => void;
-  constructor(seed: number, edit: (c: ChunkData) => void, biome: 'forest' | 'caverns' | 'peaks' | 'core' = 'forest') { super(seed, biome); this.edit = edit; }
+  constructor(seed: number, edit: (c: ChunkData) => void, biome: 'forest' | 'caverns' | 'peaks' | 'core' = 'forest', at = 20) { super(seed, biome); this.edit = edit; this.at = at; }
+  at: number;
   override chunk(i: number): ChunkData {
     const c = super.chunk(i);
-    if (i === 20 && this.edit && !(c as { edited?: boolean }).edited) { this.edit(c); (c as { edited?: boolean }).edited = true; }
+    if (i === this.at && this.edit && !(c as { edited?: boolean }).edited) { this.edit(c); (c as { edited?: boolean }).edited = true; }
     return c;
   }
 }
@@ -308,6 +317,13 @@ const mustFail: [string, (c: ChunkData) => void][] = [
   ['a pocket with a floor, too deep to climb out of', (c) => { plain(c); pitIn(c, 14, 3, ENVELOPE.heldApex + 1); }],
   ['a narrow pocket beside the path (jumpable, but a trap)', (c) => { plain(c); pitIn(c, 14, 1.5, ENVELOPE.heldApex + 1); }],
 ];
+// Review finding 11: a wall inside the arena, past its entrance and before the boss and the exit, must fail.
+{
+  const lv0 = new LevelData(1), wx = lv0.arena.x0 + 7;
+  const r = verify(new Edited(1, (c) => { const h = lv0.height(wx); c.boxes.push({ cx: wx, cy: h + 4, hx: 0.6, hy: 9, kind: 'wall' }); }, 'forest', LevelData.indexAt(wx)));
+  assert.ok(!r.ok, 'verifier passed a level with a wall across the arena');
+  console.log(`check-level: rejects a wall across the arena: ${(r as { why: string }).why}`);
+}
 for (const [what, edit] of mustFail) {
   const r = verify(new Edited(1, edit));
   assert.ok(!r.ok, `verifier passed a level with ${what}`);
