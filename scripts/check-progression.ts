@@ -37,7 +37,7 @@ assert.ok(luminanceFor(LUM_MOTES * 0.25) < 0.25, 'slow at first: a quarter of th
   assert.ok(back.relit.has('brazier-7'));
   assert.ok(back.taken.has('m12.50'));
   assert.equal(back.luminance, p.luminance);
-  assert.throws(() => Progression.fromJSON({ ...p.toJSON(), v: 2 as 1 }));
+  assert.throws(() => Progression.fromJSON({ ...p.toJSON(), v: 3 as 1 }));
 }
 
 // Every upgrade has a positive cost per level.
