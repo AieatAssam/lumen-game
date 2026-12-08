@@ -192,7 +192,7 @@ export class Menu {
     this.items.forEach((item, i) => {
       const enabled = !item.enabled || item.enabled();
       const y = top + i * spacing;
-      const label = this.addLabel(this.sel === i ? `› ${item.text()} ‹` : item.text(), itemPx, w / 2, y, s, enabled ? 1 : 0.35);
+      const label = this.addLabel(this.sel === i ? `› ${item.text()} ‹` : item.text(), itemPx, w / 2, y, s, enabled ? 1 : 0.5);
       this.itemLabels[i] = label;
       this.rects[i] = { x: w / 2, y, w: Math.max(260, label.width + 40), h: 52 };
       const b = document.createElement('button');
