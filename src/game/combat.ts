@@ -248,3 +248,35 @@ export function arcChain(x: number, y: number, targets: { x: number; y: number }
   }
   return out;
 }
+
+// Gravity Well (the Geode's gift): a point of collapse cast ahead. For its hold it drags enemies (and loose debris)
+// in and holds them reeling; then it detonates, striking everything inside. Enemies held in a well take Arc from each
+// other: a bolt that strikes one held enemy leaps to every other one held. Upgrades: a wider pull, then the
+// detonation's debris orbits the figure as a shield that turns hits.
+export const WELL = { cooldown: 5, cast: 3.2, radius: [3.4, 5.0], pull: 9, hold: 1.25, damage: 3, shield: 3, shieldTime: 10 };
+export const wellLevel = (powers: Set<string>, lv: (id: string) => number): number => (powers.has('well') ? 1 + lv('wellRadius') + lv('wellShield') : 0);
+export const wellRadius = (level: number): number => WELL.radius[level >= 2 ? 1 : 0];
+
+/** Pull toward the well at (wx, wy) on something at (x, y): a velocity, strongest near the rim's inside, 0 outside. */
+export function wellPull(x: number, y: number, wx: number, wy: number, r: number, out: { vx: number; vy: number }): boolean {
+  const dx = wx - x, dy = wy - y, d = Math.hypot(dx, dy);
+  if (d > r || d < 1e-4) { out.vx = out.vy = 0; return d <= r; }
+  const k = WELL.pull * Math.min(1, d / 0.8) * (0.4 + 0.6 * (1 - d / r));
+  out.vx = (dx / d) * k; out.vy = (dy / d) * k;
+  return true;
+}
+
+/** Arc through a well: every target the chain strikes that is held passes the bolt to every other held target. */
+export function arcThroughWell(chain: [number, number][], held: Set<number>): [number, number][] {
+  if (held.size < 2) return chain;
+  const hit = new Set(chain.map(([, b]) => b)), out = chain.slice();
+  for (const [, b] of chain) if (held.has(b)) for (const h of held) if (!hit.has(h)) { hit.add(h); out.push([b, h]); }
+  return out;
+}
+
+/** The orbiting debris shield turns one hit per piece while it lasts. Returns true if the hit was turned. */
+export function shieldTurns(s: { shield: number; shieldT: number }): boolean {
+  if (s.shield <= 0 || s.shieldT <= 0) return false;
+  s.shield--;
+  return true;
+}

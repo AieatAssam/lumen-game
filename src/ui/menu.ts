@@ -132,7 +132,7 @@ export class Menu {
 
   /** Controls as a table. Actions and keys come from BINDINGS, so the screen cannot drift from input.ts. */
   private controlsTable(w: number, h: number, px: number): void {
-    const names: Record<GameAction, string> = { left: 'Move left', right: 'Move right', jump: 'Jump', attack: 'Attack', dash: 'Flare Dash', arc: 'Arc', interact: 'Interact', pause: 'Pause' };
+    const names: Record<GameAction, string> = { left: 'Move left', right: 'Move right', jump: 'Jump', attack: 'Attack', dash: 'Flare Dash', arc: 'Arc', well: 'Gravity Well', interact: 'Interact', pause: 'Pause' };
     const cols = [0.06, 0.4, 0.7].map((f) => w * f);
     const rows: string[][] = [['Action', 'Keyboard', 'Gamepad']];
     for (const a of Object.keys(BINDINGS) as GameAction[]) {

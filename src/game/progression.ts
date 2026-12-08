@@ -31,6 +31,8 @@ export const UPGRADES: UpgradeDef[] = [
   { id: 'dashChain', name: 'Flare Dash: chain of 3', costs: [12], power: 'dash', requires: 'dashLong' },
   { id: 'arcChain', name: 'Arc: chain of 8', costs: [10], power: 'arc' },
   { id: 'arcFork', name: 'Arc: forks', costs: [16], power: 'arc', requires: 'arcChain' },
+  { id: 'wellRadius', name: 'Gravity Well: wider pull', costs: [12], power: 'well' },
+  { id: 'wellShield', name: 'Gravity Well: debris shield', costs: [18], power: 'well', requires: 'wellRadius' },
 ];
 
 export interface ProgressionJSON {
@@ -53,7 +55,7 @@ export class Progression {
   /** Every mote ever collected: this sets Luminance and never drops. */
   total = 0;
   upgrades: Record<string, number> = {};
-  powers = new Set<string>(); // 'dash' is added when the ash forest's boss dies, 'arc' when the city's does
+  powers = new Set<string>(); // 'dash' is added when the ash forest's boss dies, 'arc' when the city's does, 'well' when the caverns' does
   /** The biome the player is in: finishing the forest moves it to the city. */
   biome: 'forest' | 'city' | 'caverns' = 'forest';
   checkpoint: number | undefined;

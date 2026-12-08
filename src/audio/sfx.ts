@@ -86,3 +86,31 @@ export function sfxArc(o: Bus, n: number, t = o.ctx.currentTime): void {
     src.connect(hp); hp.connect(env(o, ti, 0.5, 0.05 + Math.random() * 0.04)); src.start(ti); src.stop(ti + 0.1);
   }
 }
+
+/** Gravity Well opening: a sub tone sinking while reversed noise rushes inward over the hold. */
+export function sfxWellCast(o: Bus, hold: number, t = o.ctx.currentTime): void {
+  const osc = o.ctx.createOscillator(); osc.type = 'sine';
+  osc.frequency.setValueAtTime(110, t); osc.frequency.exponentialRampToValueAtTime(38, t + hold);
+  const g = o.ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35, t + hold * 0.8); g.gain.exponentialRampToValueAtTime(0.0001, t + hold + 0.05);
+  osc.connect(g); g.connect(o.out); osc.start(t); osc.stop(t + hold + 0.1);
+  const src = o.ctx.createBufferSource(); src.buffer = noise(o.ctx, hold);
+  const bp = o.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 2;
+  bp.frequency.setValueAtTime(4000, t); bp.frequency.exponentialRampToValueAtTime(220, t + hold);
+  const gn = o.ctx.createGain(); gn.gain.setValueAtTime(0.0001, t); gn.gain.exponentialRampToValueAtTime(0.18, t + hold * 0.9); gn.gain.exponentialRampToValueAtTime(0.0001, t + hold);
+  src.connect(bp); bp.connect(gn); gn.connect(o.out); src.start(t); src.stop(t + hold);
+}
+
+/** Gravity Well detonation: a low boom, a noise crack, and a scatter of crystal tones. */
+export function sfxWellBoom(o: Bus, t = o.ctx.currentTime): void {
+  const osc = o.ctx.createOscillator(); osc.type = 'sine';
+  osc.frequency.setValueAtTime(90, t); osc.frequency.exponentialRampToValueAtTime(28, t + 0.9);
+  osc.connect(env(o, t, 0.7, 1.0)); osc.start(t); osc.stop(t + 1.0);
+  const src = o.ctx.createBufferSource(); src.buffer = noise(o.ctx, 0.5);
+  const lp = o.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(6000, t); lp.frequency.exponentialRampToValueAtTime(300, t + 0.5);
+  src.connect(lp); lp.connect(env(o, t, 0.4, 0.5)); src.start(t); src.stop(t + 0.5);
+  for (let i = 0; i < 7; i++) {
+    const ti = t + 0.03 + i * 0.045 + Math.random() * 0.03, c = o.ctx.createOscillator(); c.type = 'triangle';
+    c.frequency.value = [1568, 1760, 2093, 2349, 2637, 3136, 3520][i] * (1 + (Math.random() - 0.5) * 0.01);
+    c.connect(env(o, ti, 0.05, 0.9 + Math.random() * 0.8)); c.start(ti); c.stop(ti + 1.8);
+  }
+}

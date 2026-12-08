@@ -21,6 +21,8 @@ export interface PromptCtx {
   affordable: boolean;
   /** Arc is unlocked (the Undertow is dead). */
   arcUnlocked?: boolean;
+  /** Gravity Well is unlocked (the Geode is dead). */
+  wellUnlocked?: boolean;
   /** Flare Dash is unlocked (the ash forest's boss is dead). */
   dashUnlocked: boolean;
 }
@@ -45,6 +47,7 @@ export const PROMPTS: PromptTrigger[] = [
   // Flare Dash: taught the moment the boss's death unlocks it.
   { id: 'dash', when: (c) => c.dashUnlocked, done: 'dash', text: (d) => `Flare Dash is yours:   ${actionKeys('dash', d)}   streak through anything, untouchable` },
   { id: 'arc', when: (c) => !!c.arcUnlocked, done: 'arc', text: (d) => `Arc is yours:   ${actionKeys('arc', d)}   lightning leaps from foe to foe` },
+  { id: 'well', when: (c) => !!c.wellUnlocked, done: 'well', text: (d) => `Gravity Well is yours:   ${actionKeys('well', d)}   pull them in, then Arc them all` },
   { id: 'mote', when: (c) => c.nearMote && !c.seen.has('mote'), done: 'mote', text: () => 'Gather the light: walk into the motes' },
   { id: 'shrine', when: (c) => c.nearShrine && c.seen.has('mote') && !c.seen.has('shrine'), done: 'shrine', text: (d) => `${actionKeys('interact', d)}   kindle the shrine` },
   { id: 'upgrade', when: (c) => c.affordable && c.seen.has('shrine') && !c.seen.has('upgrade'), done: 'upgrade', text: () => 'Motes can buy light: spend them at a shrine' },

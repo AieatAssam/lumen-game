@@ -17,7 +17,8 @@ import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
 import { Menu } from './ui/menu';
 import { PromptHUD } from './ui/prompts';
 import { Music } from './audio/music';
-import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt } from './audio/sfx';
+import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt, sfxWellBoom, sfxWellCast } from './audio/sfx';
+import { WellFx } from './render/well';
 import { Progression, SAVE_KEY, type ProgressionJSON } from './game/progression';
 import { Motes } from './render/motes';
 import { applyUpgrades, shrineRows } from './game/upgrades';
@@ -35,7 +36,7 @@ import { geodeAgent, type GeodeState } from './game/geode';
 import { undertowAgent, type UndertowState } from './game/undertow';
 import type { BossState } from './game/boss';
 import { ArcBolts } from './render/arc';
-import { arcLevel } from './game/combat';
+import { arcLevel, WELL, wellLevel } from './game/combat';
 import { bossAgent } from './game/bossAgent';
 import { RelightFx, firePoint } from './render/relight';
 
@@ -132,7 +133,7 @@ const levelCrawlers: number[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) levelCrawlers.push(...world.level.chunk(i).crawlers);
 const levelShards: number[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) levelShards.push(...world.level.chunk(i).shards);
-const crawlers = new Crawlers(scene, game.phys, world.ground, fx, demo ? DEMOS[demo].crawlers ?? [] : fxMode ? [] : levelCrawlers,
+const crawlers = new Crawlers(scene, game.phys, world.ground, fx, demo ? DEMOS[demo].crawlers ?? [] : q.get('pack') ? q.get('pack')!.split(',').map((v) => START_X + Number(v)) : fxMode ? [] : levelCrawlers, // ?pack=: crawlers at these x for captures
   demo || fxMode ? [] : q.get('shard') ? [START_X + Number(q.get('at') || 0) + 4] : levelShards);
 game.enemies = crawlers;
 const levelFlyers: number[] = [];
@@ -167,6 +168,7 @@ const onRelit = (id: string) => {
   seen.add('relight');
 };
 game.onTick = () => {
+  wellFx?.step(DT, game.well);
   motes.step(DT, game.x, game.y, onMote);
   relightNear(stream.landmarks.values(), game.x, game.dashing, progression.relit, onRelit);
 };
@@ -183,6 +185,7 @@ boss.onDeath = (x, y) => {
   motes.spawnDrop(x, y, 12);
   if (biome === 'forest') { progression.powers.add('dash'); game.dashUnlocked = true; }
   else if (biome === 'city') { progression.powers.add('arc'); applyArc(); }
+  else { progression.powers.add('well'); applyArc(); }
   bossDeadT = 0;
   save();
 };
@@ -193,7 +196,18 @@ const fxLight = new THREE.PointLight(0xffb070, 0, 7, 2);
 scene.add(fxLight);
 // Arc: bolts and their two lights exist only in the city (the forest's light count is unchanged).
 const arcBolts = biome !== 'forest' ? new ArcBolts(scene) : null;
-function applyArc(): void { game.arcLevel = arcLevel(progression.powers, (id) => progression.level(id)); }
+function applyArc(): void { game.arcLevel = arcLevel(progression.powers, (id) => progression.level(id)); game.wellLevel = wellLevel(progression.powers, (id) => progression.level(id)); }
+if (q.get('well')) { progression.powers.add('well'); for (let k = 1; k < Number(q.get('well')); k++) progression.upgrades[k === 1 ? 'wellRadius' : 'wellShield'] = 1; }
+// Gravity Well: its core, debris and light exist only in the caverns (other biomes' light count is unchanged).
+const wellFx = biome === 'caverns' ? new WellFx(scene, game.phys, fx, world.ground) : null;
+game.onWell = (kind, x, y) => {
+  const o = music.effectsBus();
+  if (kind === 'cast') { wellFx?.cast(x, y, game.well!.r); if (o) sfxWellCast(o, WELL.hold); seen.add('well'); return; }
+  wellFx?.boom(x, y, game.well!.r);
+  const v = tmpV.set(x, y, 0).project(camera); post.impacts.hit(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, 1.8);
+  world.player.flashAt(x, y, 80);
+  if (o) sfxWellBoom(o);
+};
 if (q.get('arc')) { progression.powers.add('arc'); for (let k = 1; k < Number(q.get('arc')); k++) progression.upgrades[k === 1 ? 'arcChain' : 'arcFork'] = 1; }
 applyArc();
 game.onHurt = () => { const o = music.effectsBus(); if (o) sfxPlayerHurt(o); };
@@ -211,6 +225,7 @@ const sample = (t: number): RawInput => {
     return { move: game.x < 56 ? 1 : 0, jump: false, attack: false, dash: false };
   }
   if (demo) return demoInput(demo, t);
+  if (q.get('wcast') && t >= Number(q.get('wcast')) && t < Number(q.get('wcast')) + 0.05) return { move: 0, jump: false, attack: false, dash: false, well: true }; // capture: a Gravity Well at a set time
   if (q.get('cast') && t >= Number(q.get('cast')) && t < Number(q.get('cast')) + 0.05) return { move: 0, jump: false, attack: false, dash: false, arc: true }; // capture: one Arc cast at a set time
   const r = live.sample();
   if (!gate) return r;
@@ -470,6 +485,7 @@ function frame(): void {
     affordable: UPGRADES.some((u) => progression.canBuy(u.id)),
     dashUnlocked: game.dashUnlocked && (biome !== 'forest' || bossDeadT > 4),
     arcUnlocked: game.arcLevel > 0,
+    wellUnlocked: game.wellLevel > 0,
   }, luminance, window.innerWidth, window.innerHeight, startX, running);
   moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
   world.player.updateMatrices();
@@ -538,6 +554,14 @@ function frame(): void {
   arcBolts?.update(running ? dt : 0);
   if (boss.glow > 0.02) { fxLight.position.set(boss.glowX, boss.glowY, 0.8); fxLight.intensity = 70 * boss.glow; fxLight.distance = 18; } else fxLight.distance = 7;
   boss.cull(camera.position.x);
+  if (wellFx) {
+    const pp = world.player.group.position, ls = wellFx.render(alpha, game.well, running ? dt : 0, game.shieldT > 0 ? game.shield : 0, pp.x, pp.y);
+    if (ls > 0 && game.well) {
+      const w = game.well, c = tmpV.set(w.x, w.y, 0).project(camera), u = c.x * 0.5 + 0.5, v = c.y * 0.5 + 0.5;
+      const up = tmpV.set(w.x, w.y + 1, 0).project(camera).y * 0.5 + 0.5 - v; // one metre in screen heights
+      post.impacts.lens(u, v, up * w.r * 0.32, ls);
+    } else post.impacts.lens(0, 0, 0, 0);
+  }
   post.impacts.update(stepMode ? 1 / 60 : dt, camera.aspect, frames < 3 || benchFight);
   if (frames === 1) fx.prewarm(6); // after one rendered frame, so embers collide against real depth
   else if (frames > 1) fx.update(stepMode ? Math.max(0, window.__lumen.target - fx.time) : dt, stepMode ? 1e6 : undefined);

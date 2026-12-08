@@ -109,5 +109,14 @@ console.log('check-world: arena flat, open and walkable on 200 seeds');
     for (let i = 0; i < 44; i++) { for (const l of cv.chunk(i).landmarks) ids.add(l.id); for (const b of ['forest', 'city'] as const) for (const l of new LevelData(seed, b).chunk(i).landmarks) others.add(l.id); }
     assert.ok(ids.size > 0 && [...ids].every((id) => !others.has(id) && id.includes(':caverns:')), `seed ${seed}: cavern landmark ids are their own`);
   }
-  console.log('check-world: city -> caverns transition, save round trip (arc and its upgrade), distinct cavern ids');
+  // The Geode's death gives Gravity Well; it and its upgrades survive the save, and the upgrades wait for the power.
+  const { wellLevel } = await import('../src/game/combat.ts');
+  assert.equal(back.canBuy('wellRadius'), false, 'Gravity Well upgrades wait for the Geode');
+  back.powers.add('well'); back.collect(60);
+  assert.ok(back.buy('wellRadius') && !back.canBuy('wellRadius'), 'the radius upgrade buys once');
+  assert.ok(back.buy('wellShield'), 'the shield follows the radius');
+  const again = Progression.fromJSON(JSON.parse(JSON.stringify(back.toJSON())) as ProgressionJSON);
+  assert.ok(again.powers.has('well') && again.level('wellRadius') === 1 && again.level('wellShield') === 1);
+  assert.equal(wellLevel(again.powers, (id) => again.level(id)), 3, 'the well at full strength after the round trip');
+  console.log('check-world: city -> caverns transition, save round trip (arc, Gravity Well and their upgrades), distinct cavern ids');
 }

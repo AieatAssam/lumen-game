@@ -157,3 +157,26 @@ console.log('combat: ok');
   assert.ok(tt >= SHARD.notice + SHARD.telegraph - 0.02, 'a longer telegraph than a crawler');
   console.log(`check-combat: Shardback guards its front (hp ${SHARD.hp}), dash and Arc pierce, telegraph ${SHARD.telegraph}s`);
 }
+
+// Gravity Well: pulls inside its radius only; Arc leaps between held enemies; the debris shield turns hits.
+{
+  const W = await import('../src/game/combat.ts');
+  const v = { vx: 0, vy: 0 };
+  assert.ok(W.wellPull(2, 0, 0, 0, W.wellRadius(1), v) && v.vx < 0, 'inside the radius: pulled toward the well');
+  assert.ok(!W.wellPull(W.wellRadius(1) + 0.5, 0, 0, 0, W.wellRadius(1), v) && v.vx === 0, 'outside: untouched');
+  assert.ok(W.wellRadius(2) > W.wellRadius(1), 'the radius upgrade widens the pull');
+  assert.equal(W.wellLevel(new Set(['arc']), () => 1), 0, 'Gravity Well locked until the Geode dies');
+  // Three enemies spaced wider than an Arc hop: Arc alone reaches the first; held in a well, all three.
+  const { ARC, arcChain } = W;
+  const T = [0, 1, 2].map((i) => ({ x: 3 + i * (ARC.hop + 1), y: 0 }));
+  const alone = arcChain(0, 0, T, 1);
+  assert.equal(alone.length, 1, 'Arc alone cannot hop the gaps');
+  const held = W.arcThroughWell(alone, new Set([0, 1, 2]));
+  assert.deepEqual(new Set(held.map(([, b]) => b)), new Set([0, 1, 2]), 'held in a well, every enemy takes the Arc');
+  assert.equal(W.arcThroughWell(alone, new Set([0])).length, 1, 'one held enemy passes it to no one');
+  const sh = { shield: W.WELL.shield, shieldT: 5 };
+  let turned = 0; for (let i = 0; i < 5; i++) if (W.shieldTurns(sh)) turned++;
+  assert.equal(turned, W.WELL.shield, 'each shard of the shield turns one hit');
+  assert.ok(!W.shieldTurns({ shield: 2, shieldT: 0 }), 'an expired shield turns nothing');
+  console.log(`check-combat: Gravity Well pulls within ${W.wellRadius(1)} m (${W.wellRadius(2)} m upgraded); Arc through a well reaches ${held.length} of 3 (alone ${alone.length}); shield turns ${turned} hits`);
+}

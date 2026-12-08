@@ -11,7 +11,7 @@ export interface ArcTarget { x: number; y: number; hit: (dmg: number, dir: numbe
 import type { BossActor } from './bossActor';
 import type { UndertowActor } from './undertowActor';
 import type { GeodeActor } from './geodeActor';
-import { ARC, arcChain } from './combat';
+import { ARC, arcChain, arcThroughWell, shieldTurns, WELL, wellPull, wellRadius } from './combat';
 
 /** An impact for the frame loop to dress (sparks, ripple, sound). kind: 'hit' on an enemy, 'kill', 'hurt' on the player. */
 export interface Impact { x: number; y: number; strength: number; kind: 'hit' | 'kill' | 'hurt' }
@@ -51,6 +51,12 @@ export class Game {
   /** Arc level (0: locked); see arcChain. */
   arcLevel = 0;
   arcCd = 0;
+  /** Gravity Well level (0: locked), cooldown, the live well, and the debris shield. */
+  wellLevel = 0; wellCd = 0;
+  well: { x: number; y: number; t: number; r: number } | null = null;
+  shield = 0; shieldT = 0;
+  /** Gravity Well events for the frame loop to dress: opened, detonated (x, y). */
+  onWell?: (kind: 'cast' | 'boom', x: number, y: number) => void;
   /** Bolts of the last Arc cast (x0, y0, x1, y1), taken by the renderer. */
   arcBolts: [number, number, number, number][] | null = null;
   /** Hit-stop seconds left: the world holds still. Camera trauma 0..1 (shake is trauma squared). */
@@ -114,15 +120,15 @@ export class Game {
     while (this.acc >= DT) {
       this.acc -= DT;
       const raw = sample(this.simTime); // per tick, so scripted demos are independent of frame timing
-      this.step({ move: raw.move, jumpPressed: raw.jump && !this.prevJump, jumpHeld: raw.jump, attack: raw.attack && !this.prevAttack, dash: raw.dash && !this.prevDash, arc: !!raw.arc && !this.prevArc });
-      this.prevJump = raw.jump; this.prevAttack = raw.attack; this.prevDash = raw.dash; this.prevArc = !!raw.arc;
+      this.step({ move: raw.move, jumpPressed: raw.jump && !this.prevJump, jumpHeld: raw.jump, attack: raw.attack && !this.prevAttack, dash: raw.dash && !this.prevDash, arc: !!raw.arc && !this.prevArc, well: !!raw.well && !this.prevWell });
+      this.prevJump = raw.jump; this.prevAttack = raw.attack; this.prevDash = raw.dash; this.prevArc = !!raw.arc; this.prevWell = !!raw.well;
     }
     return this.acc / DT;
   }
 
   /** One fixed tick. Public so checks and demos can drive the simulation deterministically. */
-  private prevArc = false;
-  step(input: Input & { dash?: boolean; arc?: boolean }): void {
+  private prevArc = false; private prevWell = false;
+  step(input: Input & { dash?: boolean; arc?: boolean; well?: boolean }): void {
     this.prevX = this.x; this.prevY = this.y; this.prevCamX = this.camX; this.prevCamY = this.camY;
     this.trauma = Math.max(0, this.trauma - 1.5 * DT);
     if (this.hitStop > 0) { // hit-stop: everything holds this pose; the clock still runs so demos stay in sync
@@ -175,6 +181,13 @@ export class Game {
       this.boss?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit); }
     this.arcCd = Math.max(0, this.arcCd - DT);
     if (input.arc && this.arcLevel > 0 && this.arcCd === 0 && this.combat.hp > 0) this.castArc();
+    this.wellCd = Math.max(0, this.wellCd - DT); this.shieldT = Math.max(0, this.shieldT - DT);
+    if (input.well && this.wellLevel > 0 && this.wellCd === 0 && !this.well && this.combat.hp > 0) {
+      this.well = { x: this.x + this.facing * WELL.cast, y: this.y + 0.4, t: 0, r: wellRadius(this.wellLevel) };
+      this.wellCd = WELL.cooldown;
+      this.onWell?.('cast', this.well.x, this.well.y);
+    }
+    if (this.well) this.stepWell();
     this.enemies?.step(DT, this.x, this.y, this.combat.hp > 0, this.hurtFn);
     this.flyers?.step(DT, this.x, this.y, this.combat.hp > 0, this.hurtFn);
     this.boss?.step(DT, this.x, this.y - CHAR_FOOT, this.combat.hp > 0, this.hurtFn);
@@ -195,7 +208,9 @@ export class Game {
     const T: ArcTarget[] = [];
     this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
     const ox = this.x + this.facing * 0.3, oy = this.y + 0.35;
-    const chain = arcChain(ox, oy, T, this.arcLevel);
+    let chain = arcChain(ox, oy, T, this.arcLevel);
+    const w = this.well;
+    if (w) { const held = new Set<number>(); T.forEach((t, i) => { if (Math.hypot(t.x - w.x, t.y - w.y) <= w.r) held.add(i); }); chain = arcThroughWell(chain, held); }
     this.arcCd = ARC.cooldown; this.pending.arc = true;
     if (!chain.length) { this.arcBolts = [[ox, oy, ox + this.facing * 2.2, oy - 0.6]]; return; } // a fizzle into the ground
     const id = ++this.strikeId;
@@ -204,9 +219,32 @@ export class Game {
     this.hitStop = Math.max(this.hitStop, 0.05);
   }
 
+  /** The live well drags enemies in and holds them; at the end of its hold it detonates on everything inside. */
+  private readonly pullV = { vx: 0, vy: 0 };
+  private stepWell(): void {
+    const w = this.well!;
+    w.t += DT;
+    // Inside the radius: drawn onto a slow orbit round the core (held apart, so Arc visibly leaps between them).
+    const grab = (x: number, y: number, hold: (vx: number, vy: number) => void) => {
+      if (!wellPull(x, y, w.x, w.y, w.r, this.pullV)) return;
+      const a = Math.atan2(y - w.y, x - w.x) + 0.5, tx = w.x + Math.cos(a) * 1.4, ty = w.y + Math.sin(a) * 0.9;
+      const vx = (tx - x) * 5, vy = (ty - y) * 5, k = Math.min(1, WELL.pull / (Math.hypot(vx, vy) + 1e-6));
+      hold(vx * k, vy * k);
+    };
+    if (w.t < WELL.hold) { this.enemies?.held(grab); this.flyers?.held(grab); return; }
+    const id = ++this.strikeId;
+    this.enemies?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage, this.facing, id, this.onEnemyHit, true);
+    this.flyers?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage, this.facing, id, this.onEnemyHit);
+    if (this.wellLevel >= 3) { this.shield = WELL.shield; this.shieldT = WELL.shieldTime; }
+    this.hitStop = Math.max(this.hitStop, 0.07); this.trauma = Math.min(1, this.trauma + 0.6);
+    this.onWell?.('boom', w.x, w.y);
+    this.well = null;
+  }
+
   /** A hit on the player: knock away from the source, brief invulnerability, dim the light; respawn at zero health. */
   private readonly hurtFn = (amount: number, fromX: number) => this.damagePlayer(amount, fromX);
   damagePlayer(amount: number, fromX: number): void {
+    if (this.combat.invuln <= 0 && this.combat.hp > 0 && shieldTurns(this)) { this.combat.invuln = 0.5; this.impact(this.x, this.y + 0.3, 0.5, 'hit'); return; } // a shard of the shield takes it
     if (takeDamage(this.combat, amount) === 0) return;
     this.impact(this.x, this.y + 0.3, 0.8, 'hurt');
     this.knock = (this.x >= fromX ? 1 : -1) * COMBAT.hurtKnock;

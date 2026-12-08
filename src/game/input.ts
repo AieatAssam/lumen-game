@@ -1,12 +1,12 @@
 // Keyboard and gamepad. Bindings live in one table: the controls screen reads it, so it cannot drift from the code.
 // Touch arrives in Milestone 6.
-export interface RawInput { move: number; jump: boolean; attack: boolean; dash: boolean; arc?: boolean }
+export interface RawInput { move: number; jump: boolean; attack: boolean; dash: boolean; arc?: boolean; well?: boolean }
 
-export type GameAction = 'left' | 'right' | 'jump' | 'attack' | 'dash' | 'arc' | 'interact' | 'pause';
+export type GameAction = 'left' | 'right' | 'jump' | 'attack' | 'dash' | 'arc' | 'well' | 'interact' | 'pause';
 export type MenuAction = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back';
 export type Device = 'keyboard' | 'gamepad';
 
-/** Standard gamepad mapping: 0 A, 1 B, 2 X, 5 RB, 7 RT, 9 Start, 12-15 d-pad up/down/left/right. */
+/** Standard gamepad mapping: 0 A, 1 B, 2 X, 4 LB, 5 RB, 6 LT, 7 RT, 9 Start, 12-15 d-pad up/down/left/right. */
 export const BINDINGS: Record<GameAction, { keys: string[]; pad: number[]; name: string }> = {
   left: { keys: ['ArrowLeft', 'KeyA'], pad: [14], name: 'Move left' },
   right: { keys: ['ArrowRight', 'KeyD'], pad: [15], name: 'Move right' },
@@ -14,6 +14,7 @@ export const BINDINGS: Record<GameAction, { keys: string[]; pad: number[]; name:
   attack: { keys: ['KeyJ', 'KeyX'], pad: [2], name: 'Attack (light pulse in the facing direction)' },
   dash: { keys: ['ShiftLeft', 'KeyC', 'ShiftRight', 'KeyL'], pad: [5, 7], name: 'Flare Dash (invulnerable streak through enemies)' },
   arc: { keys: ['KeyQ', 'KeyV', 'KeyI'], pad: [1, 4], name: 'Arc (chain lightning to the nearest enemies)' },
+  well: { keys: ['KeyF', 'KeyB', 'KeyO'], pad: [6], name: 'Gravity Well (pulls enemies in, then detonates; held foes pass Arc between them)' },
   interact: { keys: ['KeyE'], pad: [3], name: 'Interact (at a shrine)' },
   pause: { keys: ['Escape'], pad: [9], name: 'Pause' },
 };
@@ -29,7 +30,7 @@ export function keyName(code: string): string {
   return named[code] ?? code.replace(/^Key/, '').replace(/^Digit/, '');
 }
 
-const PAD_NAMES: Record<number, string> = { 0: 'A', 1: 'B', 2: 'X', 3: 'Y', 4: 'LB', 5: 'RB', 7: 'RT', 9: 'Start', 12: 'D-pad up', 13: 'D-pad down', 14: 'D-pad left', 15: 'D-pad right' };
+const PAD_NAMES: Record<number, string> = { 0: 'A', 1: 'B', 2: 'X', 3: 'Y', 4: 'LB', 5: 'RB', 6: 'LT', 7: 'RT', 9: 'Start', 12: 'D-pad up', 13: 'D-pad down', 14: 'D-pad left', 15: 'D-pad right' };
 export function padName(i: number): string { return PAD_NAMES[i] ?? `button ${i}`; }
 
 export class LiveInput {
@@ -55,7 +56,7 @@ export class LiveInput {
       const ax = pad.axes[0] ?? 0;
       if (Math.abs(ax) > 0.25) move = Math.abs(ax) > Math.abs(move) ? Math.sign(ax) * Math.min(1, Math.abs(ax)) : move;
     }
-    return { move, jump: held('jump'), attack: held('attack'), dash: held('dash'), arc: held('arc') };
+    return { move, jump: held('jump'), attack: held('attack'), dash: held('dash'), arc: held('arc'), well: held('well') };
   }
 
   /** Gamepad presses that happened since the last call, as menu actions. Also records the device in use. */

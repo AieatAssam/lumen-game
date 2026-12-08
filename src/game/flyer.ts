@@ -163,6 +163,10 @@ export class Flyers {
   }
   freeze(): void { for (const f of this.list) if (this.on(f)) f.freeze(); }
 
+  /** Gravity Well: each live flyer the well grabs is dragged along (vx, vy) and held reeling. */
+  held(grab: (x: number, y: number, hold: (vx: number, vy: number) => void) => void): void {
+    for (const f of this.list) if (this.on(f) && f.s.mode !== 'dead') grab(f.x, f.y, (vx, vy) => { f.vx = vx; f.vy = vy; f.knock = 0; f.s.mode = 'stagger'; f.s.t = 0; });
+  }
   /** A strike sweeping x from xa to xb at height y; flyers are tall targets, a jump reaches them. */
   strike(xa: number, xb: number, y: number, dmg: number, fromDir: number, id: number, onHit: (h: CrawlerHit) => void): number {
     const lo = Math.min(xa, xb) - 0.6, hi = Math.max(xa, xb) + 0.6;

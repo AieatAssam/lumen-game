@@ -280,6 +280,10 @@ export class Crawlers {
     for (const c of this.list) if (this.on(c) && c.s.mode !== 'dead') out.push({ x: c.x, y: c.y + 0.3, hit: (d, dir, id) => { if (c.strike(d, dir, id, true) > 0) { this.hit.x = c.x; this.hit.y = c.y + 0.3; this.hit.killed = c.s.mode === 'dead'; onHit(this.hit); } } });
   }
   freeze(): void { for (const c of this.list) if (this.on(c)) c.freeze(); }
+  /** Gravity Well: each live crawler the well grabs is dragged along (vx, vy) and held reeling. */
+  held(grab: (x: number, y: number, hold: (vx: number, vy: number) => void) => void): void {
+    for (const c of this.list) if (this.on(c) && c.s.mode !== 'dead') grab(c.x, c.y + 0.3, (vx, vy) => { c.knock = vx; c.vy = vy + 0.4; c.s.mode = 'stagger'; c.s.t = 0; });
+  }
 
   /**
    * A strike sweeping play-plane x from xa to xb at height y (swing or dash). Calls onHit for each crawler hit.

@@ -129,8 +129,14 @@ class RippleEffect extends Effect {
     super('RippleEffect', /* glsl */ `
       uniform vec4 uRings[${RIPPLES}];
       uniform float uAspect;
+      uniform vec4 uLens; // Gravity Well: xy centre (uv), z radius (uv height), w strength
       void mainUv(inout vec2 uv) {
         vec2 off = vec2(0.0);
+        if (uLens.w > 1e-4) { // gravitational lensing: the image bends in toward the well, an Einstein ring at the rim
+          vec2 d = (uv - uLens.xy) * vec2(uAspect, 1.0);
+          float dist = length(d) + 1e-5, R = uLens.z;
+          off -= d / dist * uLens.w * R * R / max(dist, R * 0.45) * exp(-dist * dist / (9.0 * R * R));
+        }
         for (int i = 0; i < ${RIPPLES}; i++) {
           vec4 r = uRings[i];
           float k = r.z / ${RIPPLE_LIFE.toFixed(3)};
@@ -150,7 +156,7 @@ class RippleEffect extends Effect {
       }
       void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) { outputColor = inputColor; }`, {
       blendFunction: BlendFunction.SET,
-      uniforms: new Map<string, THREE.Uniform>([['uRings', new THREE.Uniform(rings)], ['uAspect', new THREE.Uniform(16 / 9)]]),
+      uniforms: new Map<string, THREE.Uniform>([['uRings', new THREE.Uniform(rings)], ['uAspect', new THREE.Uniform(16 / 9)], ['uLens', new THREE.Uniform(new THREE.Vector4())]]),
     });
     this.rings = rings;
   }
@@ -185,9 +191,11 @@ export class Impacts {
     r.set(u, v, 0, strength);
     this.ca = Math.min(0.03, this.ca + 0.014 * strength);
   }
-  /** Ages rings and enables the pass only while one is alive. */
+  /** Gravity Well lensing at screen uv (y up), radius in screen heights; strength 0 turns it off. */
+  lens(u: number, v: number, r: number, strength: number): void { (this.ripple.uniforms.get('uLens')!.value as THREE.Vector4).set(u, v, r, strength); }
+  /** Ages rings and enables the pass only while one is alive (or a well bends the light). */
   update(dt: number, aspect: number, forceOn = false): void {
-    let alive = false;
+    let alive = (this.ripple.uniforms.get('uLens')!.value as THREE.Vector4).w > 1e-4;
     for (const r of this.ripple.rings) { r.z = Math.min(RIPPLE_LIFE, r.z + dt); alive ||= r.z < RIPPLE_LIFE; }
     this.ripple.uniforms.get('uAspect')!.value = aspect;
     this.pass.enabled = alive || forceOn;
