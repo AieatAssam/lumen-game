@@ -489,6 +489,16 @@ function resize(): void {
   renderer.setSize(window.innerWidth, window.innerHeight);
   post.pinSSAO(window.innerWidth, window.innerHeight);
   post.composer.setSize(window.innerWidth, window.innerHeight);
+  // After a resize the composer's stable depth target comes back incomplete (attachments of different sizes: the depth
+  // blit fails every frame and the picture smears; any window resize did this before dynamic resolution made it
+  // routine). Rebuild its depth targets at the new size and hand the passes the new depth texture.
+  const c = post.composer as unknown as { inputBuffer: THREE.WebGLRenderTarget; outputBuffer: THREE.WebGLRenderTarget; depthRenderTarget: THREE.WebGLRenderTarget | null; passes: { setDepthTexture(t: THREE.Texture): void }[]; createDepthTexture(): void };
+  if (c.depthRenderTarget) {
+    for (const rt of [c.inputBuffer, c.outputBuffer, c.depthRenderTarget]) rt.depthTexture?.dispose();
+    c.depthRenderTarget.dispose();
+    c.createDepthTexture();
+    for (const pass of c.passes) pass.setDepthTexture(c.depthRenderTarget.depthTexture!);
+  }
   ft.resize(window.innerWidth, window.innerHeight);
   menu.resize(window.innerWidth, window.innerHeight);
 }
