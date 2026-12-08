@@ -280,6 +280,12 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
   clusters.forEach((g, i) => band(`cluster${i}`, g, crystalMat, 120, false, true));
   hanging.forEach((g, i) => band(`hang${i}`, g, crystalMat, 80, false, true));
   band('crystal', dormant, dormantMat, 16, false, true);
+  { // a bridge beam: crystals lying across the play plane (along z), top at y 0, with smaller ones hanging under
+    const parts: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 4; i++) { const c = crystal(rng, range(rng, 0.13, 0.22), range(rng, 1.4, 2.4)); c.rotateX(Math.PI / 2 + range(rng, -0.12, 0.12)); c.translate((rng() - 0.5) * 0.3, -0.2 - rng() * 0.15, -1.2 + rng() * 0.4); parts.push(c); }
+    for (let i = 0; i < 2; i++) { const c = crystal(rng, 0.08, range(rng, 0.4, 0.9)); c.rotateX(Math.PI); c.translate((rng() - 0.5) * 0.3, -0.35, (rng() - 0.5) * 1.2); parts.push(c); }
+    band('beam', faceted(mergeGeometries(parts)!), crystalMat, 160, false, true);
+  }
   stalactites.forEach((g, i) => band(`stalactite${i}`, g, cave, 320, false));
   stalagmites.forEach((g, i) => band(`stalagmite${i}`, g, cave, 160, false));
   columns.forEach((g, i) => { band(`column${i}`, g, cave, 24, true); band(`columnFar${i}`, g, cave, 90, false); });
@@ -315,7 +321,7 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
   const dressing: Dressing = {
     ground: cave, blocks: caveBlock, bands, overlay: crystals,
     *blockGeometry(boxes, groundY, chunkSeed, d: ChunkData) {
-      const b = yield* chunkBlocksGeometry(boxes, groundY, chunkSeed);
+      const b = yield* chunkBlocksGeometry(boxes.filter((x) => x.kind !== 'bridge'), groundY, chunkSeed);
       yield;
       const v = vaultChunk(d.x0, d.x1);
       if (!b) return v;
@@ -324,6 +330,9 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
       return g;
     },
     *near(d, { rng, ground: g, put, blocked }) {
+      // Crystal bridges: long crystals laid side by side along each bridge, their tops flush with its top.
+      for (const b of d.boxes) if (b.kind === 'bridge') for (let x = b.cx - b.hx + 0.3; x < b.cx + b.hx; x += 0.55)
+        put('beam', { x, y: b.cy + b.hy - 0.02, z: range(rng, -0.2, 0.2), s: range(rng, 0.85, 1.1), ry: range(rng, -0.15, 0.15) });
       // Stalactites hanging from the vault over the strip and behind it; a few in front of the lens, out of focus.
       for (let k = 0; k < 34; k++) {
         const z = k < 5 ? range(rng, 3, 9) : range(rng, 2.5, -38), x = range(rng, d.x0, d.x1);

@@ -272,14 +272,14 @@ assert.ok(!ENVELOPE.singleWallClimb, 'envelope changed: a single wall can now be
 // 3. The verifier catches what it must: a level with one chunk replaced by an impossible obstacle fails.
 class Edited extends LevelData {
   edit?: (c: ChunkData) => void;
-  constructor(seed: number, edit: (c: ChunkData) => void) { super(seed); this.edit = edit; }
+  constructor(seed: number, edit: (c: ChunkData) => void, biome: 'forest' | 'caverns' = 'forest') { super(seed, biome); this.edit = edit; }
   override chunk(i: number): ChunkData {
     const c = super.chunk(i);
     if (i === 20 && this.edit && !(c as { edited?: boolean }).edited) { this.edit(c); (c as { edited?: boolean }).edited = true; }
     return c;
   }
 }
-const plain = (c: ChunkData) => { const b = baseHeight(1); c.heights.forEach((_, k) => { c.heights[k] = b(c.x0 + k * STEP); }); c.boxes.length = 0; c.pits.length = 0; c.features.length = 0; c.crawlers.length = 0; };
+const plain = (c: ChunkData, biome: 'forest' | 'caverns' = 'forest') => { const b = baseHeight(1, biome); c.heights.forEach((_, k) => { c.heights[k] = b(c.x0 + k * STEP); }); c.boxes.length = 0; c.pits.length = 0; c.features.length = 0; c.crawlers.length = 0; };
 const pitIn = (c: ChunkData, u0: number, w: number, floorBelow: number) => {
   const floor = c.heights[Math.round(u0 / STEP)] - floorBelow;
   for (let k = Math.round(u0 / STEP) + 1; k < Math.round((u0 + w) / STEP); k++) c.heights[k] = floor;
@@ -296,6 +296,17 @@ for (const [what, edit] of mustFail) {
   const r = verify(new Edited(1, edit));
   assert.ok(!r.ok, `verifier passed a level with ${what}`);
   if (what.includes('narrow')) assert.match(r.why, /trapped/, 'a side pocket must be reported as a trap');
+  console.log(`check-level: rejects ${what}: ${(r as { why: string }).why}`);
+}
+
+// The caverns' generator must never leave a trap: a hollow too deep to climb out of fails, as does a chasm too wide
+// for a jump plus Flare Dash.
+for (const [what, edit] of [
+  ['a cavern hollow too deep to climb out of', (c: ChunkData) => { plain(c, 'caverns'); pitIn(c, 14, 4, ENVELOPE.heldApex + 1); }],
+  ['a cavern chasm wider than jump plus dash', (c: ChunkData) => { plain(c, 'caverns'); const w = ENVELOPE.flatReach + ENVELOPE.dashReach + 0.5, f = pitIn(c, 10, w, 14); c.pits.push({ x0: c.x0 + 10, x1: c.x0 + 10 + w, floor: f, ember: false }); }],
+] as [string, (c: ChunkData) => void][]) {
+  const r = verify(new Edited(1, edit, 'caverns'));
+  assert.ok(!r.ok, `verifier passed a cavern level with ${what}`);
   console.log(`check-level: rejects ${what}: ${(r as { why: string }).why}`);
 }
 
@@ -337,4 +348,22 @@ assert.ok(minutes > 8 && minutes < 12, `estimated traversal ${minutes.toFixed(1)
     if (seed <= 40 && !verify(new LevelData(seed, 'city'), false).ok) needDash++;
   }
   console.log(`check-level: city ${SEEDS} seeds completable with Flare Dash (${cn} nodes, ${((performance.now() - t1) / 1000).toFixed(1)} s); dash required on ${needDash} of the first ${Math.min(40, SEEDS)}`);
+}
+
+// 6. The crystal caverns: completable and escapable over the same seeds with Flare Dash; count where it is required
+// and how much the level climbs (its vertical range).
+{
+  const t1 = performance.now();
+  let needDash = 0, cn = 0, rise = 0;
+  const secs: Record<string, number> = {};
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const lv = new LevelData(seed, 'caverns');
+    const r = verify(lv);
+    if (!r.ok) { console.error(`check-level: caverns seed ${seed}: ${r.why}`); process.exit(1); }
+    cn += r.nodes;
+    for (let i = 0; i < LEVEL_CHUNKS; i++) { const c = lv.chunk(i); secs[c.section] = (secs[c.section] ?? 0) + 1; for (const b of c.boxes) if (b.kind !== 'end') rise = Math.max(rise, b.cy + b.hy - c.heights[0]); }
+    if (seed <= 40 && !verify(new LevelData(seed, 'caverns'), false).ok) needDash++;
+  }
+  console.log(`check-level: caverns ${SEEDS} seeds completable and escapable with Flare Dash (${cn} nodes, ${((performance.now() - t1) / 1000).toFixed(1)} s); dash required on ${needDash} of the first ${Math.min(40, SEEDS)}; highest climb ${rise.toFixed(1)} m; sections ${JSON.stringify(secs)}`);
+  assert.ok(needDash > 0, 'the caverns never require Flare Dash');
 }

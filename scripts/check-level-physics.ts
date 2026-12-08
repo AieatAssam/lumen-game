@@ -57,3 +57,12 @@ for (const w of [LIMITS.chimneyMin, LIMITS.chimneyMax]) {
 }
 // Lowest cave roof, jumped under.
 run({ name: `cave roof ${LIMITS.headroom} m`, heights: flat, boxes: [[16, 34, LIMITS.headroom, 8]], jumpAt: 20, done: (x, f, g) => g && x > 36 });
+// Caverns: a crystal bridge (thin slab) between two widest gaps over a chasm, and climbing out of the deepest hollow.
+{
+  const a = 20, b = a + LIMITS.gapMax, c = b + 3, e = c + LIMITS.gapMax;
+  // Onto the slab across the widest gap (leaving it is the same gap mirrored, crossed above).
+  run({ name: `crystal bridge 0.35 m thick across a ${LIMITS.gapMax} m gap`, heights: (x) => (x > a + 0.01 && x < e - 0.01 ? -14 : 0), boxes: [[b, c, -0.35, 0]], jumpAt: a - 0.15, done: (x, f, g) => g && x > b + 0.3 && f > -0.05 });
+  // The agent jumps once: let it drop in first, then the jump at the far wall is its one jump.
+  const h0 = 20, h1 = 26, dep = LIMITS.stepMax;
+  run({ name: `hollow ${dep.toFixed(2)} m deep`, heights: (x) => (x > h0 && x < h1 ? -dep : 0), boxes: [], jumpAt: h1 - 1.2, done: (x, f, g) => g && x > h1 + 0.5 && f > -0.1 });
+}

@@ -47,7 +47,7 @@ export const LIMITS = {
 };
 
 /** Axis-aligned block on the play plane: centre (cx, cy), half extents (hx, hy). */
-export type BoxKind = 'wall' | 'step' | 'overhang' | 'ceiling' | 'end';
+export type BoxKind = 'wall' | 'step' | 'overhang' | 'ceiling' | 'end' | 'bridge';
 export interface Box { cx: number; cy: number; hx: number; hy: number; kind: BoxKind }
 /** Objects the player relights. `id` is stable and derived from seed, kind and position; ry: the prop's turn. */
 export type LandmarkKind = 'brazier' | 'lamp' | 'emberTree' | 'streetLamp' | 'crystal';
@@ -55,7 +55,8 @@ export interface Landmark { id: string; kind: LandmarkKind; x: number; y: number
 /** water: surface height of flooded pits (city); shallow: a wading pool whose floor is walkable, not a hazard. */
 export interface Pit { x0: number; x1: number; floor: number; ember: boolean; water?: number; shallow?: boolean }
 export type Section = 'tutorial' | 'rolling' | 'gap' | 'steps' | 'shaft' | 'cave' | 'encounter' | 'rest' | 'arena'
-  | 'street' | 'rooftops' | 'flooded' | 'collapsed' | 'interior';
+  | 'street' | 'rooftops' | 'flooded' | 'collapsed' | 'interior'
+  | 'ledges' | 'bridge' | 'chasm' | 'tunnel' | 'hollow';
 
 export interface ChunkData {
   index: number; x0: number; x1: number; section: Section; difficulty: number;
@@ -93,6 +94,7 @@ export const chunkRng = (seed: number, i: number, salt = 0): Rng => mulberry32(h
 export function baseHeight(seed: number, biome: Biome = 'forest'): (x: number) => number {
   const n = valueNoise2D(seed ^ 0x51ed);
   if (biome === 'city') return (x: number) => fbm2(n, x * 0.022, 0.5, 3) * 1.6; // streets: long, gentle grades
+  if (biome === 'caverns') return (x: number) => fbm2(n, x * 0.03, 2.5, 4) * 1.8 + fbm2(n, x * 0.4, 9.5, 2) * 0.2; // cave floor
   return (x: number) => fbm2(n, x * 0.045, 0.5, 4) * 3.2 + fbm2(n, x * 0.4, 9.5, 2) * 0.25;
 }
 
@@ -214,6 +216,111 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
   }
 
   if (biome === 'city') { citySections(); placeMotes(); return c; }
+  if (biome === 'caverns') { cavernSections(); placeMotes(); return c; }
+  // The crystal caverns: vertical as well as horizontal. Ledges climbing to a high shelf and dropping back, wall-jump
+  // shafts, crystal bridges over lethal chasms, chasms only Flare Dash crosses, low tunnels, and hollows in the floor
+  // shallow enough to climb out of (a pit is either lethal, with respawn, or climbable: never a trap).
+  function cavernSections(): void {
+    let section: Section;
+    if (g % 6 === 3) section = 'rest';
+    else {
+      const w: [Section, number][] = [['ledges', 1.1], ['shaft', 0.7 + 0.6 * d], ['bridge', 0.9 + 0.3 * d], ['chasm', 0.7 + 0.5 * d], ['tunnel', 0.7], ['hollow', 0.6], ['encounter', 0.9 + 0.5 * d]];
+      let t = rng() * w.reduce((a, [, v]) => a + v, 0);
+      section = w[w.length - 1][0];
+      for (const [k, v] of w) { if ((t -= v) < 0) { section = k; break; } }
+    }
+    c.section = section;
+    const A = PAD, B = CHUNK - PAD;
+    const crys = (u: number) => landmark('crystal', u, -range(rng, 1.4, 2.2));
+    switch (section) {
+      case 'ledges': {
+        // Up a stair of ledges to a shelf, then down a second stair on the far side.
+        flatten(A, B, 3.5);
+        let u = snap(range(rng, A + 1, A + 3)), prev = maxIn(u - 2, u);
+        const u0 = u, up = 2 + (rng() < 0.4 + 0.4 * d ? 1 : 0);
+        for (let i = 0; i < up + 2; i++) {
+          const down = i >= up;
+          const wd = snap(i === up - 1 ? range(rng, 3, 5) : range(rng, 2, 3));
+          const rise = down ? -range(rng, 0.9, LIMITS.stepMax) : range(rng, 0.8, LIMITS.stepMax * (0.75 + 0.25 * d));
+          const top = Math.max(prev + rise, maxIn(u, u + wd) + 0.5);
+          if (top - prev > LIMITS.stepMax || u + wd > B - 1) break;
+          c.boxes.push(box(x0 + u, x0 + u + wd, minIn(u, u + wd) - 2, top, 'step'));
+          prev = top; u += wd;
+        }
+        feature(u0, u);
+        if (rng() < 0.5) crys(range(rng, A, u0));
+        break;
+      }
+      case 'shaft': {
+        // A wall-jump shaft: in under a rock shelf, kick up between its face and the cavern wall, over and down.
+        const w = snap(range(rng, LIMITS.chimneyMin, LIMITS.chimneyMax));
+        const H = range(rng, LIMITS.wallMin, LIMITS.wallMin + (LIMITS.wallMax - LIMITS.wallMin) * (0.4 + 0.6 * d));
+        const ov = snap(range(rng, 3, 5.5)), bw = snap(range(rng, 3, 5));
+        const wf = snap(Math.min(B - bw, A + 1 + ov + w + range(rng, 0, 3)));
+        const top = maxIn(wf - w - 1, wf + bw) + H;
+        c.boxes.push(box(x0 + wf, x0 + wf + bw, minIn(wf, wf + bw) - 2, top, 'wall'));
+        const o1 = wf - w, o0 = o1 - ov;
+        c.boxes.push(box(x0 + o0, x0 + o1, maxIn(o0 - 0.5, wf) + LIMITS.headroom, top + 0.8, 'overhang'));
+        feature(o0, wf + bw);
+        break;
+      }
+      case 'bridge': {
+        // A crystal bridge across a lethal chasm, a jump onto it from each rim.
+        const g1 = snap(range(rng, LIMITS.gapMin, LIMITS.gapMax)), bl = snap(range(rng, 3, 6)), g2 = snap(range(rng, LIMITS.gapMin, LIMITS.gapMax));
+        const u0 = snap(range(rng, A + 3, B - 3 - g1 - bl - g2));
+        flatten(u0 - 3, u0 + g1 + bl + g2 + 3, 2);
+        const rim = at(u0);
+        pit(u0, g1 + bl + g2);
+        c.boxes.push(box(x0 + u0 + g1, x0 + u0 + g1 + bl, rim - 0.35, rim + range(rng, -0.2, 0.4), 'bridge'));
+        if (rng() < 0.5) crys(u0 - 2);
+        break;
+      }
+      case 'chasm': {
+        // A chasm: past the opening, often one only Flare Dash crosses; otherwise a long jump.
+        const dash = index >= CITY_INTRO + 2 && rng() < 0.45 + 0.3 * d;
+        const gap = dash ? snap(range(rng, LIMITS.dashGapMin, LIMITS.dashGapMax)) : snap(LIMITS.gapMin + (LIMITS.gapMax - LIMITS.gapMin) * Math.min(1, (0.4 + 0.6 * d) * range(rng, 0.7, 1)));
+        const u = snap(range(rng, A + 6, B - 6 - gap));
+        flatten(u - 5, u + gap + 5, 2);
+        pit(u, gap);
+        if (rng() < 0.6) crys(range(rng, A, u - 2));
+        break;
+      }
+      case 'tunnel': {
+        // A low tunnel through the rock: the roof just over a jump.
+        const u0 = snap(range(rng, A + 1, A + 4)), u1 = snap(Math.min(B - 1, u0 + range(rng, 12, 20)));
+        flatten(u0, u1, 2.5);
+        const bottom = maxIn(u0 - 0.5, u1 + 0.5) + LIMITS.headroom + range(rng, 0.2, 0.6);
+        c.boxes.push(box(x0 + u0, x0 + u1, bottom, bottom + range(rng, 3, 6), 'ceiling'));
+        feature(u0, u1);
+        if (rng() < 0.4) crawlers(1, A + 2, B - 2);
+        break;
+      }
+      case 'hollow': {
+        // A hollow in the floor, shallow enough to climb out of from anywhere in it.
+        const w = snap(range(rng, 3, 6)), u = snap(range(rng, A + 6, B - 6 - w));
+        flatten(u - 3, u + w + 3, 2);
+        const dep = range(rng, 0.8, LIMITS.stepMax), rim = at(u);
+        for (let k = Math.round(u / STEP) + 1; k < Math.round((u + w) / STEP); k++) heights[k] = rim - dep;
+        feature(u, u + w);
+        crys(u + w / 2);
+        break;
+      }
+      case 'encounter': {
+        flatten(A + 2, B - 2, 3);
+        crawlers(4 + Math.floor(d * 5 * rng() + 2 * d), A + 2, B - 2); // swarms Arc chains through
+        for (let n = rng() < 0.4 + 0.4 * d ? 2 : 1; n > 0; n--) c.flyers.push(x0 + range(rng, A + 4, B - 4));
+        if (rng() < 0.5) crys(range(rng, A, B));
+        break;
+      }
+      case 'rest': {
+        const u = snap(range(rng, 12, 20));
+        flatten(u - 5, u + 5, 3);
+        c.rest = x0 + u;
+        crys(u + 1.8);
+        break;
+      }
+    }
+  }
   function citySections(): void {
     let section: Section;
     if (g % 6 === 3) section = 'rest';
