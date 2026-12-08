@@ -184,8 +184,15 @@ export class LevelStream {
   get pending(): number { return this.jobs; }
 
   /** Brings the chunk sets in line with the camera. Colliders and blocks follow at once; geometry is queued. */
+  private span = '';
+  /** A job was queued since the last work(). */
+  private dirty = true;
   update(camX: number): void {
     this.camX = camX;
+    // Most frames the wanted chunk spans are unchanged: skip the set work (no per-frame sets or arrays).
+    const key = `${LevelData.indexAt(camX - NEAR_BEHIND)},${LevelData.indexAt(camX + NEAR_AHEAD)},${LevelData.indexAt(camX - MID_BEHIND)},${LevelData.indexAt(camX + MID_AHEAD)}`;
+    if (key === this.span) return;
+    this.span = key;
     const want = (behind: number, ahead: number) => {
       const s = new Set<number>();
       for (let i = LevelData.indexAt(camX - behind); i <= LevelData.indexAt(camX + ahead); i++) s.add(i);
@@ -197,6 +204,7 @@ export class LevelStream {
     for (const i of [...this.mid.keys()]) if (!wm.has(i)) this.dropMid(i);
     for (const i of wn) if (!this.near.has(i)) { this.addNear(i); changed = true; }
     for (const i of wm) if (!this.mid.has(i)) this.mid.set(i, { job: this.midJob(i), ready: false });
+    this.dirty = true;
     if (changed) {
       this.ground.boxes.length = 0;
       const ks = [...this.near.keys()].sort((p, q) => p - q);
@@ -206,6 +214,8 @@ export class LevelStream {
 
   /** Runs queued jobs, nearest chunk first, for up to budget ms (Infinity: all of them). */
   work(budget = BUDGET_MS): void {
+    if (this.jobs === 0 && !this.dirty) { for (const b of this.bands.values()) b.refresh(); return; } // nothing queued: no sorting
+    this.dirty = false;
     const t0 = performance.now();
     const order = (m: Map<number, { job?: Generator<void> }>) => [...m.entries()].filter(([, c]) => c.job).sort((p, q) => Math.abs(this.centre(p[0]) - this.camX) - Math.abs(this.centre(q[0]) - this.camX));
     let left = 0;

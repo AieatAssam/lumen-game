@@ -899,7 +899,7 @@ function frame(): void {
   cpuMs += (performance.now() - t0 - cpuMs) * 0.05;
   if (overlayOn && frames % 6 === 0) {
     overlay.textContent = [
-      `frame   ${(cpuMs).toFixed(1)} ms cpu (submit)   bench ${window.__lumen.frameMs.toFixed(1)} ms gpu`,
+      `frame   ${(cpuMs).toFixed(1)} ms cpu (submit)${window.__lumen.frameMs ? `   flushed ${window.__lumen.frameMs.toFixed(1)} ms (?diag)` : ''}`,
       `draws   ${drawCalls}   seed ${seed}   luminance ${luminance.toFixed(2)}`,
       `tier    ${tier} (${tierFrom})   res scale ${renderer.getPixelRatio().toFixed(1)} (${renderer.domElement.width}x${renderer.domElement.height})${dynres.enabled ? ' dynamic' : ' fixed'}   frame ${dynres.ms.toFixed(1)} ms (${(1000 / Math.max(dynres.ms, 1)).toFixed(0)} fps, target ${(1000 / TARGET_MS).toFixed(0)})`,
       `fx      ${fx.liveCount().toLocaleString()} / ${fx.capacity.toLocaleString()} particles`,
@@ -1058,14 +1058,18 @@ function benchStreamFrame(f0: number): void {
 
 // Times back-to-back frames with a pipeline flush, so the number reflects GPU cost, not vsync.
 function benchmark(): void {
-  const gl = renderer.getContext();
-  const px = new Uint8Array(4);
-  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-  const n = 60, t0 = performance.now();
-  for (let i = 0; i < n; i++) { fx.benchStep(); post.composer.render(); ft.render(renderer); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
-  window.__lumen.frameMs = (performance.now() - t0) / n;
-  // Particle passes alone, timed on the GPU when the timer-query extension exists.
-  window.__lumen.fxMs = { sim: gpuMs(() => fx.benchStep()), draw: gpuMs(() => fx.render(renderer, post.composer.inputBuffer)) };
+  // The flushed frames and timer queries stall the page (synchronous readbacks): only on request (benchmarks, step
+  // captures, ?diag), never on a player's load. The overlay and the tier choice use live frame intervals.
+  if (stepMode || q.has('bench') || q.has('diag')) {
+    const gl = renderer.getContext();
+    const px = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const n = 60, t0 = performance.now();
+    for (let i = 0; i < n; i++) { fx.benchStep(); post.composer.render(); ft.render(renderer); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+    window.__lumen.frameMs = (performance.now() - t0) / n;
+    // Particle passes alone, timed on the GPU when the timer-query extension exists.
+    window.__lumen.fxMs = { sim: gpuMs(() => fx.benchStep()), draw: gpuMs(() => fx.render(renderer, post.composer.inputBuffer)) };
+  }
   if (q.get('bench') === 'passes') benchPasses(30);
   // scripts/bench.mjs: the pass breakdown on demand (after the script has stepped the sim to the moment it wants),
   // with fight=true holding the impact passes on and a shockwave and sparks burst every block.

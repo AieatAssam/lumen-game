@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
 
-const PORT = 4173;
+const PORT = Number(process.env.PORT ?? 4173);
 const QUERY = process.argv[2] ?? 'still=1';
 const URL = `http://localhost:${PORT}/?${QUERY}`;
 const OUT = process.argv[3] ?? 'screenshots/lumen.png';
