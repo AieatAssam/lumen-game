@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ashForestFx, buildAshForest, CAMERA_DISTANCE, followMoon, streamLevel } from './world/ashForest';
 import { LevelData, START_X, LEVEL_CHUNKS } from './world/levelgen';
+import { boxMesh } from './world/level';
 import { Particles, spawnParams, TIER_CAPACITY, type Tier } from './render/particles';
 import { worldUniforms } from './render/materials';
 import { VolumetricPass } from './render/volumetric';
@@ -20,7 +21,9 @@ import { Crawlers } from './game/crawler';
 // URL: ?seed=<int>&luminance=<0..1>&still=1 (still freezes shader time), ?demo=run-jump|wall|ledge (scripted input,
 // skips the menu), ?tier=high|medium|low (particle capacity), ?fx=sparks|embers|smoke|shockwave|all|stress (scripted effects,
 // skips the menu), ?menu=0 (start playing), ?screen=main|pause|controls|settings (open a menu for capture), ?overlay=1 (F3 debug overlay),
-// ?at=<metres> (start that far along the level from the usual start, on the nearest safe ground; for screenshots).
+// ?at=<metres> (start that far along the level from the usual start, on the nearest safe ground; for screenshots),
+// ?glide=<m/s> (the camera travels along the level at that speed, the player left behind: streaming checks),
+// ?bench=stream (with glide: per-frame cost while chunks stream, against the same frames standing still).
 const music = new Music();
 const q = new URLSearchParams(location.search);
 const seed = Number.parseInt(q.get('seed') ?? '1', 10) || 1;
@@ -74,7 +77,7 @@ if (off.has('shadowupdate')) { renderer.shadowMap.autoUpdate = false; renderer.s
 
 // Debug: ?zoom=<n> narrows the lens to inspect the figure up close (camera distance unchanged).
 camera.fov = 18 / Math.max(1, Number(q.get('zoom') ?? 1) || 1);
-const startX = demo ? DEMOS[demo].startX : safeStart(START_X + (Number(q.get('at')) || 0));
+const startX = demo && q.get('at') === null ? DEMOS[demo].startX : safeStart(START_X + (Number(q.get('at')) || 0));
 const game = new Game(world.ground, world.player, camera, startX);
 const stream = streamLevel(world, game.phys, startX);
 game.onTeleport = (x) => { stream.update(x); stream.flush(); };
@@ -196,19 +199,32 @@ fx.onTick = (t) => {
   fxNext = t + (fxMode === 'sparks' ? 1.5 : 3);
 };
 fx.compile();
-renderer.compile(scene, camera); // every mesh kind the stream uses exists now (empty bands included): no compiles mid-play
+// Compile every program the level can need now, for the target the scene really renders into (the composer's linear
+// buffer): a block mesh stands in for blocks not yet streamed; crawlers all exist from load. No compiles mid-play.
+{
+  const sample = boxMesh({ cx: startX, cy: world.ground.height(startX) - 40, hx: 1, hy: 1, kind: 'step' }, world.assets.blockRock);
+  scene.add(sample);
+  renderer.setRenderTarget(post.composer.inputBuffer);
+  renderer.compile(scene, camera);
+  renderer.setRenderTarget(null);
+  scene.remove(sample); sample.geometry.dispose();
+}
 if (q.get('nocloak') === '1') world.player.setCloakVisible(false);
 const timer = new THREE.Timer();
 const tmpV = new THREE.Vector3();
 let dashGlow = 0;
 let benchFight = false;
 let endLabel: FireLabel | undefined, endAlpha = 0;
+const glide = q.get('glide') !== null ? Number(q.get('glide')) : -1;
+let glideT0 = Infinity, programs0 = 0;
+const streamStats = { still: [] as number[], moving: [] as number[], work: [] as number[] };
 let frames = 0;
 let cpuMs = 0, drawCalls = 0;
 addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && started && !menu.open) menu.show('pause');
 });
 function frame(): void {
+  const f0 = performance.now();
   timer.update();
   const dt = stepMode ? Math.max(0, window.__lumen.target - game.simTime + 1e-6) : timer.getDelta();
   const t = still ? 0 : stepMode ? game.simTime : timer.getElapsed();
@@ -247,6 +263,11 @@ function frame(): void {
   game.render(alpha);
   // ?focus=crawler: the camera frames the first crawler instead of the player (inspecting the creature).
   const focusC = q.get('focus') === 'crawler' ? crawlers.list[0] : undefined;
+  if (glide >= 0 && frames > 20 && glideT0 === Infinity && q.get('bench') !== 'stream') glideT0 = stepMode ? game.simTime : timer.getElapsed();
+  if (glide >= 0 && frames > 20) { // travel along the level at the glide speed, framing the play plane as in play
+    const gx = startX + glide * Math.max(0, (stepMode ? game.simTime : timer.getElapsed()) - glideT0);
+    camera.position.set(gx, world.ground.height(gx) + 1.7, camera.position.z); camera.lookAt(gx, world.ground.height(gx) + 1.9, 0); camera.updateMatrixWorld();
+  }
   if (focusC) { camera.position.x = focusC.mesh.position.x; camera.position.y = focusC.mesh.position.y + 0.8; camera.lookAt(camera.position.x, camera.position.y - 0.4, 0); camera.updateMatrixWorld(); }
   if (!started) { // main menu: the figure stays in frame, the camera drifts slowly around it, as in the look test
     camera.position.x += 1.2 * Math.sin(t * 0.03);
@@ -258,6 +279,7 @@ function frame(): void {
   world.player.updateMatrices();
   // Level streaming: chunk sets follow the camera; geometry builds in a slice of each frame (all at once in step mode,
   // so captures are deterministic). Crawlers wake only inside the loaded window; the moon's shadow follows.
+  const w0 = performance.now();
   stream.update(camera.position.x);
   stream.work(stepMode ? Infinity : undefined);
   followMoon(world, camera.position.x);
@@ -283,8 +305,10 @@ function frame(): void {
   window.__lumen.programs = renderer.info.programs?.length ?? 0;
   const sp = focusC ? tmpV.set(focusC.mesh.position.x, focusC.mesh.position.y, 0).project(camera) : world.player.group.position.clone().setY(world.player.group.position.y + 0.9).project(camera);
   window.__lumen.px = sp.x * 0.5 + 0.5; window.__lumen.py = 0.5 - sp.y * 0.5;
+  if (glide >= 0) { window.__lumen.px = 0.5; window.__lumen.py = 0.5; }
 
   const t0 = performance.now();
+  if (frames > 20 && glide >= 0) streamStats.work.push(t0 - w0);
   renderer.info.reset();
   post.composer.render();
   ft.render(renderer);
@@ -300,6 +324,7 @@ function frame(): void {
       game.info,
     ].join('\n');
   }
+  if (q.get('bench') === 'stream' && glide >= 0 && frames > 20) benchStreamFrame(f0);
   if (++frames === 20) benchmark();
   requestAnimationFrame(frame);
 }
@@ -389,6 +414,22 @@ function benchFightAB(n: number): void {
   const im = ab((on) => { benchFight = on; if (on) post.impacts.hit(0.5, 0.5, 1); post.impacts.update(0, camera.aspect, on); });
   benchFight = false; post.impacts.update(1, camera.aspect, false);
   console.info(`Lumen bench fight: ${crawlers.list.length} crawlers, frame ${base.toFixed(2)} ms; cost (ms) crawlers ${cr}, effects light ${li}, impact passes ${im}; crawler step+render ${cpu.toFixed(3)} ms CPU per tick`);
+}
+
+// ?bench=stream: each frame's cost with the GPU flushed (readPixels), first 4 s standing still, then gliding; logs
+// percentiles of both and of the stream's own CPU work per frame.
+function benchStreamFrame(f0: number): void {
+  const gl = renderer.getContext(), px = new Uint8Array(4);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  const ms = performance.now() - f0, el = timer.getElapsed();
+  if (glideT0 === Infinity) { streamStats.still.push(ms); if (streamStats.still.length >= 240) { glideT0 = el; streamStats.work.length = 0; programs0 = renderer.info.programs?.length ?? 0; } return; }
+  streamStats.moving.push(ms);
+  if (streamStats.moving.length === Number(q.get('frames') ?? 1200)) {
+    const pc = (a: number[], p: number) => [...a].sort((x, y) => x - y)[Math.floor(a.length * p)].toFixed(2);
+    const fmt = (a: number[]) => `p50 ${pc(a, 0.5)} p95 ${pc(a, 0.95)} p99 ${pc(a, 0.99)} max ${Math.max(...a).toFixed(2)}`;
+    console.info(`Lumen bench stream: glide ${glide} m/s to x ${camera.position.x.toFixed(0)}; frame still ${fmt(streamStats.still)}; frame streaming ${fmt(streamStats.moving)}; stream work ${fmt(streamStats.work)} ms; programs ${programs0} before gliding, ${renderer.info.programs?.length} after`);
+    if (renderer.info.programs!.length > programs0) console.info(`Lumen bench stream: new programs ${renderer.info.programs!.slice(programs0).map((p) => `${p.name} ${p.cacheKey.slice(0, 300)}`).join(' | ')}`);
+  }
 }
 
 // Times back-to-back frames with a pipeline flush, so the number reflects GPU cost, not vsync.
