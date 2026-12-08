@@ -151,3 +151,26 @@ export function sfxNova(o: Bus, t = o.ctx.currentTime): void {
     c.connect(env(o, t + i * 0.02, 0.07, 2.5)); c.start(t + i * 0.02); c.stop(t + 2.6);
   }
 }
+
+/** The Heart's flare: a roaring swell of filtered noise and a falling growl as the walls of fire roll out. */
+export function sfxFlare(o: Bus, t = o.ctx.currentTime): void {
+  const src = o.ctx.createBufferSource(); src.buffer = noise(o.ctx, 1.6);
+  const bp = o.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.2; bp.frequency.setValueAtTime(300, t); bp.frequency.exponentialRampToValueAtTime(1800, t + 0.3); bp.frequency.exponentialRampToValueAtTime(200, t + 1.6);
+  src.connect(bp); bp.connect(env(o, t, 0.5, 1.6)); src.start(t); src.stop(t + 1.6);
+  const g = o.ctx.createOscillator(); g.type = 'sawtooth'; g.frequency.setValueAtTime(110, t); g.frequency.exponentialRampToValueAtTime(40, t + 1.2);
+  const lp = o.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 400;
+  g.connect(lp); lp.connect(env(o, t, 0.25, 1.2)); g.start(t); g.stop(t + 1.3);
+}
+/** Cinders striking the floor: a hiss and crackle per mark. */
+export function sfxCinders(o: Bus, n: number, t = o.ctx.currentTime): void {
+  for (let i = 0; i < n; i++) {
+    const ti = t + i * 0.04, src = o.ctx.createBufferSource(); src.buffer = noise(o.ctx, 0.5);
+    const hp = o.ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2500 + i * 400;
+    src.connect(hp); hp.connect(env(o, ti, 0.18, 0.5)); src.start(ti); src.stop(ti + 0.5);
+  }
+}
+/** Light poured into the Heart: a bell that climbs with how full it is. */
+export function sfxPour(o: Bus, fill: number, t = o.ctx.currentTime): void {
+  const f = 294 * Math.pow(2, fill * 2);
+  for (const [k, a] of [[1, 0.12], [2, 0.05], [3.01, 0.03]] as const) { const c = o.ctx.createOscillator(); c.frequency.value = f * k; c.connect(env(o, t, a, 1.2)); c.start(t); c.stop(t + 1.3); }
+}

@@ -20,7 +20,7 @@ import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
 import { Menu } from './ui/menu';
 import { PromptHUD } from './ui/prompts';
 import { Music } from './audio/music';
-import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt, sfxWellBoom, sfxWellCast, sfxDilate, sfxNova, sfxNovaCharge } from './audio/sfx';
+import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt, sfxWellBoom, sfxWellCast, sfxDilate, sfxNova, sfxNovaCharge, sfxFlare, sfxCinders, sfxPour } from './audio/sfx';
 import { WellFx } from './render/well';
 import { Progression, SAVE_KEY, type ProgressionJSON } from './game/progression';
 import { Motes } from './render/motes';
@@ -169,6 +169,11 @@ const boss = biome === 'city' ? new UndertowActor(scene, fx, arena, arena.x0 + 2
   : biome === 'peaks' ? new TempestActor(scene, fx, arena, arena.x0 + 24, seed) : biome === 'core' ? new HeartActor(scene, fx, arena, arena.x0 + 24, seed) : new BossActor(scene, fx, arena, arena.x0 + 32, seed);
 game.boss = boss;
 game.onRespawn = () => boss.reset();
+if (boss instanceof HeartActor) {
+  boss.onFlare = () => { const o = music.effectsBus(); if (o) sfxFlare(o); };
+  boss.onRain = (n) => { const o = music.effectsBus(); if (o) sfxCinders(o, n); };
+  boss.onPour = (k) => { const o = music.effectsBus(); if (o) sfxPour(o, k); };
+}
 if ('onBolt' in boss) boss.onBolt = () => music.thunder(40, true, game.worldScale); // its own bolts, close overhead
 game.onCheckpoint = (x) => { progression.checkpoint = x; save(); };
 // Per simulation tick (not per frame, so a slow frame cannot carry the body past a mote or a landmark): motes drift
@@ -244,7 +249,7 @@ boss.onDeath = (x, y) => {
   else if (biome === 'city') { progression.powers.add('arc'); applyArc(); }
   else if (biome === 'caverns') { progression.powers.add('well'); applyArc(); }
   else if (biome === 'peaks') { progression.powers.add('dilation'); applyArc(); }
-  else if (biome === 'core') { progression.done = true; const o = music.effectsBus(); if (o) sfxNova(o); }
+  else if (biome === 'core') { progression.done = true; const o = music.effectsBus(); if (o) sfxNova(o); music.resolve(); }
   bossDeadT = 0;
   save();
 };
@@ -733,6 +738,7 @@ function frame(): void {
   arcBolts?.update(running ? dt : 0);
   if (boss.glow > 0.02) { fxLight.position.set(boss.glowX, boss.glowY, 0.8); fxLight.intensity = 70 * boss.glow; fxLight.distance = 18; } else fxLight.distance = 7;
   boss.cull(camera.position.x);
+  if (boss instanceof HeartActor) music.setHeart(boss.engaged, boss.fill);
   if (boss instanceof HeartActor && bossDeadT < 0) flood.style.opacity = String(0.3 * boss.fill ** 3); // its light overwhelming the screen
   if (novaLight) {
     const ch = game.novaT >= 0 ? Math.min(1, game.novaT / novaCharge(game.novaLevel)) : 0;

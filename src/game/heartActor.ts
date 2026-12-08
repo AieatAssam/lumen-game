@@ -55,6 +55,8 @@ export class HeartActor {
   private readonly hit: CrawlerHit = { x: 0, y: 0, killed: false };
   onSlam?: (x: number, y: number) => void;
   onDeath?: (x: number, y: number) => void;
+  /** Its flare left, its cinders fell, light was poured in (sounds). */
+  onFlare?: () => void; onRain?: (n: number) => void; onPour?: (fill: number) => void;
 
   constructor(scene: THREE.Scene, private readonly fx: Particles, private readonly arena: Arena & { floor: number }, readonly homeX: number, seed: number) {
     this.s = newHeart(homeX, seed);
@@ -102,7 +104,8 @@ export class HeartActor {
     if (alive) heartHits(s, px, feetY - f, (fromX) => hurt(1, fromX));
     const entered = s.mode !== this.prevMode ? s.mode : null;
     this.prevMode = s.mode;
-    if (entered === 'flare') this.onSlam?.(s.x, f + s.y);
+    if (entered === 'flare') { this.onSlam?.(s.x, f + s.y); this.onFlare?.(); }
+    if (entered === 'rain') this.onRain?.(s.marks.length);
     if (entered === 'rain') for (const m of s.marks) { Object.assign(_p, { x: m, y: f + 6, z: 0, bx: 0.3, by: 0.5, bz: 0.3, vx: 0, vy: -16, vz: 0, velSpread: 1, temperature: 2400, brightness: 40, life: 0.4, size: 0.012, resting: false, randomAge: false }); this.fx.burst('ember', 60, _p); Object.assign(_p, { y: f + 0.1, vy: 3, velSpread: 3, life: 0.6 }); this.fx.burst('spark', 80, _p); }
     if (entered === 'dead') this.onDeath?.(this.x, this.y);
     this.x = s.x; this.y = f + s.y + (this.engaged ? 0.12 * Math.sin(this.age * 1.3) : 0);
@@ -132,7 +135,7 @@ export class HeartActor {
   }
 
   private pour(d: number, onHit: (h: CrawlerHit) => void): number {
-    if (d > 0) { this.hitFlash = 1.5; this.hit.x = this.x; this.hit.y = this.y; this.hit.killed = this.dead; onHit(this.hit); }
+    if (d > 0) { this.onPour?.(this.fill); this.hitFlash = 1.5; this.hit.x = this.x; this.hit.y = this.y; this.hit.killed = this.dead; onHit(this.hit); }
     return d;
   }
 

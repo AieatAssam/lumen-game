@@ -19,6 +19,7 @@ const D2 = 73.42;
 /** D minor pentatonic-leaning set: D F G A C, plus Bb for colour. Semitones above D. */
 const SCALE = [0, 3, 5, 7, 10, 12, 15, 17];
 const CITY_SCALE = [-5, -4, 0, 2, 7, 8, 12]; // A phrygian over the A1 drone: colder, closer
+const CORE_SCALE = [0, 2, 4, 7, 9, 12, 14, 16]; // D major pentatonic over a D1 hum: the warmest of the five, resolving
 const PEAK_SCALE = [-5, -3, -2, 0, 2, 3, 7, 9]; // A aeolian over an A1 drone: open, cold, the ninth up top
 const CAVE_SCALE = [-2, 0, 2, 4, 5, 9, 10, 14]; // C lydian over a C2 drone: suspended, glassy, the raised fourth
 const midi = (semi: number, octave: number) => D2 * Math.pow(2, (octave - 2) + semi / 12);
@@ -38,6 +39,8 @@ export class Music {
   private get city(): boolean { return this.biome === 'city'; }
   private get caves(): boolean { return this.biome === 'caverns'; }
   private get peaks(): boolean { return this.biome === 'peaks'; }
+  private get core(): boolean { return this.biome === 'core'; }
+  private heartHum?: { o: OscillatorNode; g: GainNode };
   private verb?: ConvolverNode;
   private noise?: AudioBuffer;
   private gale?: { gain: GainNode; bp: BiquadFilterNode[] };
@@ -101,7 +104,7 @@ export class Music {
     const drift = ctx.createOscillator(); drift.frequency.value = 0.031;
     const driftAmt = ctx.createGain(); driftAmt.gain.value = 9;
     drift.connect(driftAmt);
-    const root = this.city ? D2 * 0.75 : this.caves ? D2 * Math.pow(2, -2 / 12) : this.peaks ? D2 * Math.pow(2, -5 / 12) : D2; // the peaks' a fourth under (A1) // the city's drone a fourth below (A1); the caverns' a tone below (C2)
+    const root = this.city ? D2 * 0.75 : this.caves ? D2 * Math.pow(2, -2 / 12) : this.peaks ? D2 * Math.pow(2, -5 / 12) : this.core ? D2 / 2 : D2; // the core an octave under (D1) // the peaks' a fourth under (A1) // the city's drone a fourth below (A1); the caverns' a tone below (C2)
     for (const [f, a] of [[root, 0.09], [root * 1.5, 0.05]] as const) {
       const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
       driftAmt.connect(o.detune);
@@ -165,6 +168,34 @@ export class Music {
       }
       this.gale = { gain: howl, bp: bps };
     }
+    if (this.core) {
+      // The core: a deep hum (D1 and its octave, beating slowly against a detuned twin), a molten rumble that swells and
+      // ebbs, and the pop of gas breaking through the lava.
+      wg.gain.value = 0.02;
+      for (const [f, a] of [[D2 / 2, 0.11], [D2 / 2 + 0.35, 0.08], [D2, 0.05]] as const) {
+        const o = ctx.createOscillator(); o.frequency.value = f; const g = ctx.createGain(); g.gain.value = a;
+        o.connect(g); g.connect(this.musicBus); o.start();
+      }
+      const rumble = ctx.createBufferSource(); rumble.buffer = noiseBuf; rumble.loop = true; rumble.playbackRate.value = 0.3;
+      const lpr = ctx.createBiquadFilter(); lpr.type = 'lowpass'; lpr.frequency.value = 90;
+      const rgn = ctx.createGain(); rgn.gain.value = 0.16;
+      const sw = ctx.createOscillator(); sw.frequency.value = 0.09; const swa = ctx.createGain(); swa.gain.value = 0.08;
+      sw.connect(swa); swa.connect(rgn.gain); sw.start();
+      rumble.connect(lpr); lpr.connect(rgn); rgn.connect(this.musicBus); rumble.start();
+      const pop = () => {
+        if (!this.ctx) return;
+        const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.setValueAtTime(60 + Math.random() * 90, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.25);
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.06 + Math.random() * 0.06, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+        o.connect(g); g.connect(this.musicBus); g.connect(verb); o.start(t); o.stop(t + 0.32);
+        window.setTimeout(pop, 300 + Math.random() * 2500);
+      };
+      pop();
+      // The heart's own voice: silent until it wakes, rising with the light poured into it (setHeart).
+      const ho = ctx.createOscillator(); ho.type = 'triangle'; ho.frequency.value = D2; const hg = ctx.createGain(); hg.gain.value = 0;
+      ho.connect(hg); hg.connect(this.musicBus); hg.connect(verb); ho.start();
+      this.heartHum = { o: ho, g: hg };
+    }
     if (this.caves) {
       // Resonance: the wind through two narrow cave modes that wander slowly, and a deep rumble under everything.
       for (const [f, q, a, r] of [[112, 28, 0.5, 0.021], [237, 34, 0.35, 0.017], [530, 40, 0.18, 0.029]] as const) {
@@ -210,7 +241,15 @@ export class Music {
       o.connect(g); g.connect(this.musicBus); g.connect(verb); o.start();
       this.voiceGains.push({ thr, gain: g, level });
     };
-    if (this.peaks) { // the peaks' layers: open fifths over A, then the ninth and the minor seventh, a high glint
+    if (this.core) { // the core's layers, the fullest: D major built up to a ninth chord with a shimmer above
+      voice(0.1, 'sine', midi(0, 2), 0.06);      // D2
+      voice(0.25, 'sine', midi(7, 2), 0.04);     // A2
+      voice(0.4, 'triangle', midi(4, 3), 0.03);  // F#3, the major third
+      voice(0.55, 'sine', midi(0, 4), 0.025);    // D4
+      voice(0.7, 'triangle', midi(2, 4), 0.022); // E4, the ninth
+      voice(0.82, 'sine', midi(9, 4), 0.02);     // B4, the sixth
+      voice(0.92, 'sine', midi(4, 5), 0.014);    // F#5 shimmer
+    } else if (this.peaks) { // the peaks' layers: open fifths over A, then the ninth and the minor seventh, a high glint
       voice(0.12, 'sine', midi(-5, 3), 0.05);    // A2
       voice(0.3, 'sine', midi(2, 3), 0.032);     // E3
       voice(0.5, 'triangle', midi(9, 3), 0.024); // B3, the ninth
@@ -235,7 +274,7 @@ export class Music {
     if (!this.ctx) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
-    const scale = this.city ? CITY_SCALE : this.caves ? CAVE_SCALE : this.peaks ? PEAK_SCALE : SCALE;
+    const scale = this.city ? CITY_SCALE : this.caves ? CAVE_SCALE : this.peaks ? PEAK_SCALE : this.core ? CORE_SCALE : SCALE;
     const pick = scale[Math.floor(Math.random() * scale.length)];
     const oct = 3 + Math.floor(Math.random() * 2);
     const o = ctx.createOscillator();
@@ -250,6 +289,29 @@ export class Music {
     o.start(t); o.stop(t + 12);
     // Next note: 3 to 7 seconds, longer as Luminance rises the world is no less quiet, just less empty.
     this.noteTimer = window.setTimeout(() => this.scheduleNote(), (3 + Math.random() * 4) * 1000);
+  }
+
+  /** The core's heart: its voice sounds while it is engaged and climbs an octave as it fills (0..1). */
+  setHeart(on: boolean, fill: number): void {
+    if (!this.ctx || !this.heartHum) return;
+    const t = this.ctx.currentTime;
+    this.heartHum.g.gain.setTargetAtTime(on ? 0.03 + 0.05 * fill : 0, t, 0.4);
+    this.heartHum.o.frequency.setTargetAtTime(D2 * Math.pow(2, fill), t, 0.3);
+  }
+
+  /** The ending: a suspended chord over D that swells, then resolves to the major (4th to 3rd, 9th to the octave). */
+  resolve(): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const play = (n: number, oct: number, a: number, t0: number, t1: number) => {
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = midi(n, oct); const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t + t0); g.gain.linearRampToValueAtTime(a, t + t0 + 2); g.gain.setValueAtTime(a, t + t1 - 1.5); g.gain.linearRampToValueAtTime(0, t + t1);
+      o.connect(g); g.connect(this.musicBus); if (this.verb) g.connect(this.verb); o.start(t + t0); o.stop(t + t1 + 0.1);
+    };
+    for (const [n, o] of [[0, 2], [7, 2], [0, 3], [7, 3]] as const) play(n, o, 0.06, 0, 22); // D and A throughout
+    play(5, 3, 0.05, 0, 7); play(4, 3, 0.05, 6.5, 22);  // G to F#: the suspension resolves
+    play(2, 5, 0.025, 0, 7); play(0, 5, 0.025, 6.5, 22); // E to D above
+    play(4, 5, 0.018, 8, 22); play(9, 5, 0.012, 10, 22); // then F# and B shimmering over it
   }
 
   /** Storm peaks: the gale swells with a gust (0..1). */
