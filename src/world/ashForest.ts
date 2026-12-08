@@ -8,18 +8,26 @@ import { spawnParams, type Particles, type Emitter } from '../render/particles';
 import { farGroundGeometry, makeGround, type Ground } from './terrain';
 import { treeGeometry } from './trees';
 import { LevelData, LEVEL_X0, LEVEL_X1, type Biome } from './levelgen';
-import { LevelStream, type StreamAssets } from './stream';
+import { LevelStream, type Dressing } from './stream';
+import { forestDressing, type StreamAssets } from './forestDressing';
 import type { Physics } from '../game/physics';
 
 export const CAMERA_DISTANCE = 28;
 
-export interface AshForest {
+/** What every biome's world gives the game: scene, camera, key light, player, ground, level, its stream dressing,
+ * and the stone its shrines are cut from. */
+export interface World {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   moon: THREE.DirectionalLight;
   player: Player;
   ground: Ground;
   level: LevelData;
+  dressing: Dressing;
+  stone: THREE.Material;
+}
+
+export interface AshForest extends World {
   /** Smouldering light at the nearest burning stump (moved by ashForestFx). */
   coalLight: THREE.PointLight;
   assets: StreamAssets;
@@ -160,12 +168,12 @@ export function buildAshForest(seed: number, biome: Biome = 'forest'): AshForest
   player.updateMatrices();
   scene.add(player.group);
 
-  return { scene, camera, moon, player, ground, level, coalLight, assets };
+  return { scene, camera, moon, player, ground, level, coalLight, assets, dressing: forestDressing(assets), stone: blockRock };
 }
 
 /** Starts streaming the level into the scene around x; builds the first window at once. */
-export function streamLevel(world: AshForest, phys: Physics, x: number): LevelStream {
-  const stream = new LevelStream(world.level, world.ground, phys, world.assets);
+export function streamLevel(world: World, phys: Physics, x: number): LevelStream {
+  const stream = new LevelStream(world.level, world.ground, phys, world.dressing);
   world.scene.add(stream.group);
   stream.update(x);
   stream.flush();
@@ -174,7 +182,7 @@ export function streamLevel(world: AshForest, phys: Physics, x: number): LevelSt
 
 const TEXEL = 140 / 4096;
 /** Keeps the moon's shadow frustum centred on the camera, moved in whole shadow-map texels so shadows do not swim. */
-export function followMoon(world: AshForest, camX: number): void {
+export function followMoon(world: World, camX: number): void {
   const x = Math.round(camX / TEXEL) * TEXEL, m = world.moon;
   if (m.target.position.x === x) return;
   const dx = x - m.target.position.x;

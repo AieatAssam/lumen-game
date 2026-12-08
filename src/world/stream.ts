@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import type RAPIER from '@dimforge/rapier2d-compat';
-import { mulberry32, range, type Rng } from '../rng';
+import { type Rng } from '../rng';
 import type { Physics } from '../game/physics';
 import { CHUNK, chunkRng, LevelData, LEVEL_X0, SAMPLES, STEP, type ChunkData, type Landmark } from './levelgen';
-import { chunkBlocksGeometry } from './level';
 import { groundRows, PATCH_Z_FAR, type Ground } from './terrain';
 
 // Streams the level around the camera, chunk by chunk, in two windows:
@@ -16,7 +15,6 @@ import { groundRows, PATCH_Z_FAR, type Ground } from './terrain';
 
 export const NEAR_BEHIND = 56, NEAR_AHEAD = 72, MID_BEHIND = 130, MID_AHEAD = 150;
 const BUDGET_MS = 1.0;
-const CAST_TREES = 4;
 
 interface Placement { x: number; y: number; z: number; s: number; ry: number; tilt?: number; lie?: number }
 
@@ -130,12 +128,26 @@ class Patch {
   }
 }
 
-/** Shared assets the stream instantiates. */
-export interface StreamAssets {
-  ash: THREE.Material; bark: THREE.Material; rock: THREE.Material; blockRock: THREE.Material;
-  trees: THREE.BufferGeometry[]; rocks: THREE.BufferGeometry[]; stump: THREE.BufferGeometry;
-  emberTree: THREE.BufferGeometry; brazier: THREE.BufferGeometry; lamp: THREE.BufferGeometry;
+/** What a biome puts on the stream: the ground and block materials, the instanced kinds it places (one band each;
+ * landmark kinds included), the block geometry, and the per-chunk dressing jobs. */
+export interface Dressing {
+  ground: THREE.Material; blocks: THREE.Material;
+  bands: { key: string; geo: THREE.BufferGeometry; mat: THREE.Material; cap: number; shadows: boolean }[];
+  blockGeometry(boxes: ChunkData['boxes'], groundY: (x: number, z: number) => number, seed: number, d: ChunkData): Generator<void, THREE.BufferGeometry | undefined>;
+  /** Near dressing of one chunk; landmarks are placed by the stream itself. */
+  near(d: ChunkData, ctx: NearCtx): Generator<void>;
+  /** Mid-background dressing of one chunk. */
+  mid(d: ChunkData, ctx: { rng: Rng; ground: Ground; seed: number; put: (key: string, p: Placement) => void }): Generator<void>;
 }
+export interface NearCtx {
+  rng: Rng; ground: Ground; seed: number;
+  put: (key: string, p: Placement) => void;
+  /** True where a prop would stand in a pit or a block near the play plane. */
+  blocked: (x: number, z: number, pad: number) => boolean;
+  /** Hot spots for the biome's particle pool (forest: burning stumps and ember trees). */
+  stumps: THREE.Vector3[]; embers: THREE.Vector3[];
+}
+export type { Placement };
 
 interface NearChunk { data: ChunkData; colliders: RAPIER.Collider[]; patch?: Patch; blocks?: THREE.Mesh; job?: Generator<void>; ready: boolean; stumps: THREE.Vector3[]; embers: THREE.Vector3[] }
 interface MidChunk { job?: Generator<void>; ready: boolean }
@@ -159,20 +171,10 @@ export class LevelStream {
   /** Last update's camera x and the window it implies. */
   camX = 0;
 
-  constructor(private readonly level: LevelData, private readonly ground: Ground, private readonly phys: Physics, private readonly a: StreamAssets) {
+  constructor(private readonly level: LevelData, private readonly ground: Ground, private readonly phys: Physics, private readonly a: Dressing) {
     const span = (b: number, f: number) => Math.ceil((b + f) / CHUNK) + 2;
-    for (let i = 0; i < span(NEAR_BEHIND, NEAR_AHEAD); i++) { const p = new Patch(a.ash); this.pool.push(p); this.group.add(p.mesh); }
-    const band = (key: string, geo: THREE.BufferGeometry, mat: THREE.Material, cap: number, shadows: boolean) => {
-      const b = new Band(geo, mat, cap, shadows); this.bands.set(key, b); this.group.add(b.mesh);
-    };
-    // Shadow casters cost a draw per shadow pass (the moon, and six for the figure's cube map), so few kinds cast:
-    // trees near the plane in CAST_TREES shapes, props and blocks. Rocks, foreground and far trees only receive.
-    a.trees.forEach((g, i) => { if (i < CAST_TREES) band(`tree${i}`, g, a.bark, 96, true); band(`treeFar${i}`, g, a.bark, 256, false); });
-    a.rocks.forEach((g, i) => band(`rockFar${i}`, g, a.rock, 420, false));
-    band('stump', a.stump, a.bark, 16, true);
-    band('emberTree', a.emberTree, a.bark, 16, true);
-    band('brazier', a.brazier, a.rock, 16, true);
-    band('lamp', a.lamp, a.rock, 32, true);
+    for (let i = 0; i < span(NEAR_BEHIND, NEAR_AHEAD); i++) { const p = new Patch(a.ground); this.pool.push(p); this.group.add(p.mesh); }
+    for (const b of a.bands) { const band = new Band(b.geo, b.mat, b.cap, b.shadows); this.bands.set(b.key, band); this.group.add(band.mesh); }
   }
 
   get liveNear(): number { return [...this.near.values()].filter((c) => c.ready).length; }
@@ -253,55 +255,20 @@ export class LevelStream {
     const blocked = (x: number, z: number, pad: number) => z > -8 && (d.pits.some((p) => x > p.x0 - pad && x < p.x1 + pad) || g.boxes.some((b) => Math.abs(x - b.cx) < b.hx + pad && z > -7));
     const lists = new Map<string, Placement[]>();
     const put = (key: string, p: Placement) => { let l = lists.get(key); if (!l) lists.set(key, l = []); l.push(p); };
-    const nT = this.a.trees.length, nR = this.a.rocks.length;
-    // Composition: clearings, open forest or dense stands, decided per chunk.
-    const r = rng(), mood = r < 0.22 ? 0.25 : r < 0.5 ? 2.2 : 1;
-    // Foreground, out of focus, framing the shot.
-    for (let x = d.x0 + rng() * 18; x < d.x1; x += range(rng, 14, 22)) {
-      const z = range(rng, 4, 6);
-      if (mood < 0.5 && rng() < 0.5) continue;
-      put(`treeFar${Math.floor(rng() * nT)}`, { x, y: g.groundY(x, z), z, s: range(rng, 0.8, 0.95), ry: rng() * 6.28 });
-    }
-    // Near trees (shadow casters, kept few).
-    const nNear = Math.round(4.5 * mood * range(rng, 0.7, 1.3));
-    for (let k = 0; k < nNear; k++) {
-      const z = range(rng, -2.6, -30), x = range(rng, d.x0, d.x1);
-      if (blocked(x, z, 1.5)) continue;
-      put(`tree${Math.floor(rng() * CAST_TREES)}`, { x, y: g.groundY(x, z), z, s: range(rng, 0.8, 1.25), ry: rng() * 6.28 });
-    }
-    yield;
-    // Rocks: a few casting near the plane, many more as dressing.
-    for (let k = 0; k < 44; k++) {
-      const z = range(rng, 4, -32), x = range(rng, d.x0, d.x1);
-      if ((z > -2.5 && z < 2) || blocked(x, z, 0.5)) continue;
-      const s = range(rng, 0.15, 0.9) * (z < -10 ? 1.8 : 1);
-      put(`rockFar${k % nR}`, { x, y: g.groundY(x, z) - s * 0.3, z, s, ry: rng() * 6.28, tilt: range(rng, -0.3, 0.3) });
-    }
-    // Burning stump: the strip's own at x 2.3; elsewhere about one chunk in three.
-    const stump = (x: number, z: number) => {
-      put('stump', { x, y: g.groundY(x, z), z, s: 1, ry: rng() * 6.28 });
-      c.stumps.push(new THREE.Vector3(x, g.groundY(x, z) + 1.6, z));
-    };
-    if (d.x0 <= 2.3 && d.x1 > 2.3) stump(2.3, -0.9);
-    else if (rng() < 0.33) { const x = range(rng, d.x0 + 3, d.x1 - 3), z = -range(rng, 1.0, 1.8); if (!blocked(x, z, 2.5)) stump(x, z); }
-    // Fallen trunks lying in the near background.
-    if (rng() < 0.4) {
-      const z = -range(rng, 3.5, 14), x = range(rng, d.x0, d.x1);
-      if (!blocked(x, z, 3)) put(`tree${Math.floor(rng() * CAST_TREES)}`, { x, y: g.groundY(x, z) + 0.25, z, s: range(rng, 0.45, 0.7), ry: range(rng, -0.6, 0.6), lie: Math.PI / 2 * (rng() < 0.5 ? 1 : -1) * range(rng, 0.92, 1) });
-    }
+    yield* this.a.near(d, { rng, ground: g, seed: this.level.seed, put, blocked, stumps: c.stumps, embers: c.embers });
     // Landmarks (inert until relit).
     const marks: Landmark[] = [];
     for (const l of d.landmarks) {
       const y = g.groundY(l.x, l.z);
       marks.push({ ...l, y }); // y: the ground under it (the chunk data holds the play-plane height)
       put(l.kind, { x: l.x, y, z: l.z, s: 1, ry: l.ry });
+      if (this.bands.has(`${l.kind}:2`)) put(`${l.kind}:2`, { x: l.x, y, z: l.z, s: 1, ry: l.ry }); // a second part (a lamp's lens)
       if (l.kind === 'emberTree') c.embers.push(new THREE.Vector3(l.x, y + 2.2, l.z));
     }
     yield;
-    // Blocks.
     // Blocks, merged: one mesh per chunk.
-    const bg = yield* chunkBlocksGeometry(d.boxes, g.groundY, this.level.seed * 977 + i);
-    if (bg) { c.blocks = new THREE.Mesh(bg, this.a.blockRock); c.blocks.castShadow = c.blocks.receiveShadow = true; }
+    const bg = yield* this.a.blockGeometry(d.boxes, g.groundY, this.level.seed * 977 + i, d);
+    if (bg) { c.blocks = new THREE.Mesh(bg, this.a.blocks); c.blocks.castShadow = c.blocks.receiveShadow = true; }
     // Ground patch.
     const patch = this.pool.pop()!;
     patch.chunk = i; c.patch = patch;
@@ -315,26 +282,12 @@ export class LevelStream {
     this.collectSpots();
   }
 
-  /** Mid-background tree lines and cliffs for one chunk. Keys are -1 - i so they never collide with near parts. */
+  /** Mid-background dressing for one chunk. Keys are -1 - i so they never collide with near parts. */
   private *midJob(i: number): Generator<void> {
-    const d = this.level.chunk(i), g = this.ground, rng: Rng = chunkRng(this.level.seed, i, 3);
+    const d = this.level.chunk(i), rng: Rng = chunkRng(this.level.seed, i, 3);
     const lists = new Map<string, Placement[]>();
     const put = (key: string, p: Placement) => { let l = lists.get(key); if (!l) lists.set(key, l = []); l.push(p); };
-    const nT = this.a.trees.length, nR = this.a.rocks.length;
-    // Stands thicken and thin over a few hundred metres.
-    const dens = 0.45 + 1.3 * (0.5 + 0.5 * Math.sin(d.x0 * 0.011 + this.level.seed) * Math.sin(d.x0 * 0.0037 + 2));
-    const n = Math.round(15 * dens);
-    for (let k = 0; k < n; k++) {
-      const z = -30 - Math.pow(rng(), 1.2) * 330, x = range(rng, d.x0, d.x1);
-      put(`treeFar${Math.floor(rng() * nT)}`, { x, y: g.groundY(x, z), z, s: range(rng, 0.7, 1.2), ry: rng() * 6.28 });
-      if (k % 5 === 4) yield;
-    }
-    // Cliffs far behind, about one chunk in two: low enough that the moonlit sky, the ridges and the fog shafts stay
-    // open above them (the approved look is lit from behind; big near cliffs turned whole sections black).
-    if (rng() < 0.5) {
-      const z = range(rng, -160, -300), x = range(rng, d.x0, d.x1), s = range(rng, 14, 28);
-      put(`rockFar${Math.floor(rng() * nR)}`, { x, y: g.groundY(x, z) - s * 0.35, z, s, ry: rng() * 6.28 });
-    }
+    yield* this.a.mid(d, { rng, ground: this.ground, seed: this.level.seed, put });
     for (const [k, l] of lists) this.bands.get(k)!.set(-1 - i, matrices(l));
     const m = this.mid.get(i);
     if (m) m.ready = true;

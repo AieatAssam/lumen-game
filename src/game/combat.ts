@@ -77,6 +77,17 @@ export function tryDash(s: CombatState, unlocked = DASH_UNLOCKED): boolean {
 }
 
 /**
+ * One tick of a Flare Dash's motion, t seconds after it began: a short gather (slow, rise damped), then a flat streak
+ * at dash speed; on its last tick the body leaves at running speed (follow-through). The game, the movement envelope
+ * and the level verifier all move a dash with this, so the levels are checked against the dash the player has.
+ */
+export function dashMotion(s: { vx: number; vy: number }, dir: number, t: number, dt: number, runSpeed: number): void {
+  s.vx = dir * (t < COMBAT.dashWindup ? 1.5 : COMBAT.dashSpeed);
+  s.vy = t < COMBAT.dashWindup ? Math.max(0, s.vy) * 0.5 : 0;
+  if (t + dt >= COMBAT.dashTime - 1e-9) s.vx = dir * runSpeed;
+}
+
+/**
  * Applies damage. Ignored while invulnerable or dead. Returns the damage dealt (0 if ignored).
  * A hit grants the invulnerability window.
  */

@@ -77,6 +77,26 @@ function ashForestLUT(saturation: number, size = 32): LookupTexture {
   return new LookupTexture(data, size);
 }
 
+// Drowned-city grade: teal-green shadows and mid-tones, sodium-amber highlights (the lamps and lit windows pull warm),
+// a firmer S-curve than the forest, blacks lifted toward teal like a night print.
+function cityLUT(saturation: number, size = 32): LookupTexture {
+  const data = new Float32Array(size * size * size * 4);
+  let i = 0;
+  for (let b = 0; b < size; b++) for (let g = 0; g < size; g++) for (let r = 0; r < size; r++) {
+    let c = [r / (size - 1), g / (size - 1), b / (size - 1)];
+    const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    const warm = Math.max(0, c[0] - c[2]) / Math.max(1e-3, Math.max(c[0], c[1], c[2])); // how sodium-orange it is
+    c = c.map((v) => l + (v - l) * saturation * (1 + 0.25 * warm));
+    const sh = Math.max(0, 1 - l * 2.6), hi = Math.min(1, Math.max(0, (l - 0.3) / 0.7));
+    const shadowTint = [-0.016, 0.01, 0.012], highTint = [0.05, 0.022, -0.04];
+    c = c.map((v, k) => v + shadowTint[k] * sh * (1 - warm) + highTint[k] * hi * (0.4 + 0.6 * warm));
+    c = c.map((v) => { const x = Math.min(1, Math.max(0, v)); return x + 0.24 * x * (1 - x) * (2 * x - 1); });
+    c = [0.008 + c[0] * 0.988, 0.013 + c[1] * 0.984, 0.014 + c[2] * 0.982];
+    data[i++] = c[0]; data[i++] = c[1]; data[i++] = c[2]; data[i++] = 1;
+  }
+  return new LookupTexture(data, size);
+}
+
 const RIPPLES = 4;
 const RIPPLE_LIFE = 0.45;
 
@@ -170,9 +190,12 @@ export interface PostChain {
 export function createPost(
   renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera,
   volumetric: VolumetricPass, particles: Pass, focusDistance: number, exposure: number, lensDirt: number, saturation: number,
+  biome: 'forest' | 'city' = 'forest', afterRender?: Pass,
 ): PostChain {
+  const gradeLUT = biome === 'city' ? cityLUT : ashForestLUT;
   const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: Number(new URLSearchParams(location.search).get('msaa') ?? 2) });
   composer.addPass(new RenderPass(scene, camera));
+  if (afterRender) composer.addPass(afterRender); // the city's water, drawn over this frame's opaque copy
 
   // 1. SSAO
   const normalPass = new NormalPass(scene, camera);
@@ -211,7 +234,7 @@ export function createPost(
   // 7-8. Tone mapping, grade, vignette, grain; chromatic aberration on impacts only (first, so it reads the HDR input).
   const grain = new GrainEffect(0.06);
   const ca = new ImpactCAEffect();
-  const lut = new LUT3DEffect(ashForestLUT(saturation), { tetrahedralInterpolation: true });
+  const lut = new LUT3DEffect(gradeLUT(saturation), { tetrahedralInterpolation: true });
   const gradePass = new EffectPass(camera, ca,
     new ToneMappingEffect({ mode: ToneMappingMode.AGX }),
     lut,
@@ -219,6 +242,6 @@ export function createPost(
     grain,
   );
   composer.addPass(gradePass);
-  const setSaturation = (s: number) => lut.setLUT(ashForestLUT(s));
+  const setSaturation = (s: number) => lut.setLUT(gradeLUT(s));
   return { composer, bloom, grain, impacts: new Impacts(ripple, ripplePass, ca), setSaturation, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, impact: ripplePass, bloom: bloomPass, grade: gradePass } };
 }

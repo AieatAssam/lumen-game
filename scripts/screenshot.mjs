@@ -25,6 +25,7 @@ const ready = new Promise((resolve, reject) => {
 });
 
 let exitCode = 0;
+const errors = [];
 try {
   await ready;
   const browser = await chromium.launch({
@@ -32,7 +33,6 @@ try {
   });
   const [vw, vh] = (process.env.VIEWPORT ?? '1920x1080').split('x').map(Number);
   const page = await browser.newPage({ viewport: { width: vw, height: vh }, deviceScaleFactor: 1 });
-  const errors = [];
   page.on('console', (m) => { if (m.text().startsWith('Lumen bench')) console.log(m.text()); if (m.type() === 'error' || m.type() === 'warning') errors.push(`[${m.type()}] ${m.text()}`); });
   page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`));
   await page.goto(URL, { waitUntil: 'load' });
@@ -58,6 +58,7 @@ try {
   await browser.close();
 } catch (err) {
   console.error(err);
+  if (errors.length) console.error([...new Set(errors)].slice(0, 8).join('\n').slice(0, 6000));
   exitCode = 1;
 } finally {
   server.kill();

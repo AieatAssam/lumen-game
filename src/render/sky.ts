@@ -73,3 +73,56 @@ export function createSky(moonDir: THREE.Vector3, seedOffset: { value: THREE.Vec
   sky.renderOrder = -1;
   return sky;
 }
+
+// Drowned-city sky: a low, rain-heavy overcast lit from below by a sodium glow over the drowned districts on the
+// horizon, a cold teal zenith, the moon only a smear behind the cloud, and curtains of rain darkening the distance.
+export function createCitySky(moonDir: THREE.Vector3, seedOffset: { value: THREE.Vector3 }, time: { value: number }): THREE.Mesh {
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: true,
+    uniforms: { uMoonDir: { value: moonDir }, uSeedOffset: seedOffset, uTime: time },
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition;
+        gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      ${noiseGLSL}
+      uniform vec3 uMoonDir, uSeedOffset;
+      uniform float uTime;
+      varying vec3 vDir;
+      void main() {
+        vec3 d = normalize(vDir);
+        float h = d.y;
+        float az = atan(d.x, -d.z);
+        vec3 zen = vec3(0.0018, 0.0042, 0.0048);
+        vec3 hor = vec3(0.011, 0.016, 0.016);
+        vec3 col = mix(hor, zen, smoothstep(-0.02, 0.3, h));
+        // Sodium glow of drowned districts, patchy along the horizon, reflected up by the cloud base.
+        float districts = 0.3 + 0.7 * smoothstep(-0.2, 0.7, fbm(vec3(az * 3.0, 0.0, 4.0) + uSeedOffset, 3));
+        float glow = exp(-max(h + 0.01, 0.0) * 16.0) * districts;
+        col += vec3(0.075, 0.035, 0.009) * glow;
+        float cm = dot(d, uMoonDir);
+        col += vec3(0.5, 0.7, 0.75) * (0.0035 * exp((cm - 1.0) * 60.0) + 0.0012 * exp((cm - 1.0) * 8.0));
+        // Overcast deck: dense, slow, its base lit by the city glow and the hidden moon.
+        if (h > -0.05) {
+          vec2 uv = d.xz / (h + 0.08) * 1.4 + uSeedOffset.xy + vec2(uTime * 0.006, uTime * 0.001);
+          float c = fbm(vec3(uv * 0.6, 2.0), 6);
+          float c2 = fbm(vec3(uv * 2.2, 5.0 + uTime * 0.01), 3);
+          float cov = smoothstep(-0.45, 0.35, c + 0.25 * c2);
+          float thin = 1.0 - smoothstep(-0.1, 0.6, c);
+          vec3 base = vec3(0.004, 0.007, 0.0075) + vec3(0.05, 0.024, 0.006) * glow * 1.8 + vec3(0.35, 0.5, 0.55) * 0.02 * exp((cm - 1.0) * 14.0) * thin;
+          col = mix(col, base * (0.7 + 0.5 * c2), cov * 0.95 * smoothstep(-0.05, 0.05, h));
+        }
+        // Rain curtains: soft vertical bands toward the horizon.
+        float curtain = smoothstep(0.25, 0.0, h) * (0.5 + 0.5 * fbm(vec3(az * 14.0, uTime * 0.05, 1.0), 2));
+        col = mix(col, hor * 1.2 + vec3(0.02, 0.01, 0.003) * glow, curtain * 0.35);
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(4800, 64, 32), mat);
+  sky.frustumCulled = false;
+  sky.renderOrder = -1;
+  return sky;
+}

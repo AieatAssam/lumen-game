@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Pass } from 'postprocessing';
 import { mulberry32 } from '../rng';
+import { worldUniforms } from './materials';
 
 // Volumetric fog. A half-resolution ray march integrates height fog with noise, moon in-scatter
 // shadowed by the moon's shadow map (the light shafts) and the
@@ -30,6 +31,8 @@ uniform float uPlayerNear, uPlayerFar, uMoonScatter;
 uniform mat4 uMoonShadowMatrix;
 uniform vec3 uCamPos, uMoonDir, uMoonColor, uAmbient, uPlayerPos, uPlayerColor, uSeedOffset;
 uniform float uPlayerRadius, uGround, uHaze, uTime, uMarchDist;
+uniform vec4 uLamps[4];
+uniform vec3 uSodium;
 uniform vec2 uRes;
 varying vec2 vUv;
 out vec4 outColor;
@@ -130,6 +133,21 @@ void main() {
       float sig = density(p);
       S += uPlayerColor * att * vis * sig * dtp * exp(-sig * t) * 0.0796; // isotropic phase 1/4pi
     }
+  }
+  // Street lamps (drowned city): closed-form in-scatter of a point source in a locally uniform medium along the
+  // whole ray, weighted toward the downward cone under the lamp head. Unshadowed; cheap enough for four.
+  for (int i = 0; i < 4; i++) {
+    vec4 L = uLamps[i];
+    if (L.w <= 0.0) continue;
+    vec3 lq = L.xyz - ro;
+    float bq = dot(lq, rd);
+    float hq = max(sqrt(max(dot(lq, lq) - bq * bq, 0.0)), 0.12);
+    float ang = atan((tEnd - bq) / hq) - atan(-bq / hq);
+    vec3 pc = ro + rd * clamp(bq, 0.0, tEnd);
+    vec3 dv = (pc - L.xyz) / max(length(pc - L.xyz), 1e-3);
+    float cone = 0.2 + 0.8 * smoothstep(0.25, 0.85, -dv.y);
+    float sig = density(L.xyz - vec3(0.0, 1.5, 0.0));
+    S += uSodium * L.w * sig * ang / hq * 0.0796 * cone * exp(-sig * max(bq, 0.0));
   }
   outColor = vec4(S, T);
 }`;
@@ -254,6 +272,8 @@ export class VolumetricPass extends Pass {
         tNoise: { value: bakeNoise3D(Math.floor(seedOffset.x * 1e4)) },
         uTime: time,
         uRes: { value: new THREE.Vector2() },
+        uLamps: worldUniforms.uLamps,
+        uSodium: worldUniforms.uSodium,
       },
     });
     this.comp = new THREE.ShaderMaterial({

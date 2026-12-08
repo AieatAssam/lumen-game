@@ -26,6 +26,10 @@ export const START_X = 0;
 const PAD = 4;
 /** Pits drop this far below the lower rim; falling 4 m into one kills. */
 const PIT_DEPTH = 14, PIT_KILL = 10;
+/** Deep water: the surface sits this far under the lower rim; sinking this far under the surface drowns. */
+const WATER_DROP = 0.4, WATER_KILL = 0.7;
+/** Wading pools: floor this far under the street, water this far over the floor. */
+export const WADE_DEPTH = 0.5, WADE_WATER = 0.38;
 
 /** Generator limits, from the envelope with margins (the verifier uses the raw controller, so it tests with headroom). */
 export const LIMITS = {
@@ -43,10 +47,12 @@ export const LIMITS = {
 export type BoxKind = 'wall' | 'step' | 'overhang' | 'ceiling' | 'end';
 export interface Box { cx: number; cy: number; hx: number; hy: number; kind: BoxKind }
 /** Objects the player relights. `id` is stable and derived from seed, kind and position; ry: the prop's turn. */
-export type LandmarkKind = 'brazier' | 'lamp' | 'emberTree';
+export type LandmarkKind = 'brazier' | 'lamp' | 'emberTree' | 'streetLamp';
 export interface Landmark { id: string; kind: LandmarkKind; x: number; y: number; z: number; ry: number }
-export interface Pit { x0: number; x1: number; floor: number; ember: boolean }
-export type Section = 'tutorial' | 'rolling' | 'gap' | 'steps' | 'shaft' | 'cave' | 'encounter' | 'rest' | 'arena';
+/** water: surface height of flooded pits (city); shallow: a wading pool whose floor is walkable, not a hazard. */
+export interface Pit { x0: number; x1: number; floor: number; ember: boolean; water?: number; shallow?: boolean }
+export type Section = 'tutorial' | 'rolling' | 'gap' | 'steps' | 'shaft' | 'cave' | 'encounter' | 'rest' | 'arena'
+  | 'street' | 'rooftops' | 'flooded' | 'collapsed' | 'interior';
 
 export interface ChunkData {
   index: number; x0: number; x1: number; section: Section; difficulty: number;
@@ -79,8 +85,9 @@ function hash(seed: number, i: number, salt = 0): number {
 export const chunkRng = (seed: number, i: number, salt = 0): Rng => mulberry32(hash(seed, i, salt));
 
 /** The Milestone 1 ground: gentle rolling ash, from the seed alone. */
-export function baseHeight(seed: number): (x: number) => number {
+export function baseHeight(seed: number, biome: Biome = 'forest'): (x: number) => number {
   const n = valueNoise2D(seed ^ 0x51ed);
+  if (biome === 'city') return (x: number) => fbm2(n, x * 0.022, 0.5, 3) * 1.6; // streets: long, gentle grades
   return (x: number) => fbm2(n, x * 0.045, 0.5, 4) * 3.2 + fbm2(n, x * 0.4, 9.5, 2) * 0.25;
 }
 
@@ -93,7 +100,7 @@ const box = (x0: number, x1: number, y0: number, y1: number, kind: BoxKind): Box
 
 /** Builds one chunk. Pure: the result depends only on (seed, index). */
 export function generateChunk(seed: number, index: number, biome: Biome = 'forest'): ChunkData {
-  const base = baseHeight(seed);
+  const base = baseHeight(seed, biome);
   const x0 = LEVEL_X0 + index * CHUNK, x1 = x0 + CHUNK;
   const rng = chunkRng(seed, index, 1);
   const heights = new Float32Array(SAMPLES + 1);
@@ -112,11 +119,18 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
       heights[k] += (level - heights[k]) * w;
     }
   };
-  const pit = (u0: number, w: number) => {
-    const floor = Math.min(at(u0), at(u0 + w)) - PIT_DEPTH;
+  const pit = (u0: number, w: number, water = false) => {
+    const rim = Math.min(at(u0), at(u0 + w)), floor = rim - PIT_DEPTH;
     for (let k = Math.round(u0 / STEP) + 1; k < Math.round((u0 + w) / STEP); k++) heights[k] = floor;
-    c.pits.push({ x0: x0 + u0, x1: x0 + u0 + w, floor, ember: rng() < 0.5 });
+    c.pits.push({ x0: x0 + u0, x1: x0 + u0 + w, floor, ember: !water && rng() < 0.5, ...(water ? { water: rim - WATER_DROP } : {}) });
     feature(u0, u0 + w);
+  };
+  // A wading pool: the street dips WADE_DEPTH over [u0, u1] on gentle ramps and floods; walkable, not a hazard.
+  const wade = (u0: number, u1: number) => {
+    const lvl = at((u0 + u1) / 2);
+    flatten(u0 - 2, u1 + 2, 2, lvl);
+    for (let k = 0; k <= SAMPLES; k++) { const u = k * STEP; heights[k] -= WADE_DEPTH * Math.min(smooth((u - u0 + 1.5) / 1.5), smooth((u1 + 1.5 - u) / 1.5)); }
+    c.pits.push({ x0: x0 + u0 - 1.5, x1: x0 + u1 + 1.5, floor: lvl - WADE_DEPTH, ember: false, water: lvl - WADE_DEPTH + WADE_WATER, shallow: true });
   };
   // Crawlers in [u0, u1], kept clear of every obstacle by their patrol range plus room to fight.
   const crawlers = (n: number, u0: number, u1: number) => {
@@ -153,7 +167,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
     // The city opens on a quiet street: the start's rest spot and nothing to fight.
     if (index === 0) c.section = 'tutorial';
     else c.section = 'rest';
-    if (START_X >= x0 && START_X < x1) { c.rest = START_X; flatten(START_X - x0 - 6, START_X - x0 + 6, 3); landmark('lamp', START_X - x0 + 2, -1.4); }
+    if (START_X >= x0 && START_X < x1) { c.rest = START_X; flatten(START_X - x0 - 6, START_X - x0 + 6, 3); landmark('streetLamp', START_X - x0 + 2, -1.4); }
     placeMotes();
     return c;
   }
@@ -192,6 +206,118 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
     if (index === LEVEL_CHUNKS - ARENA_CHUNKS) flatten(10, CHUNK + 10, 8, level); else flatten(-10, CHUNK, 1e-3, level);
     if (index === LEVEL_CHUNKS - 1) c.boxes.push(box(x1 - 1, x1 + 1, level - 20, level + 40, 'end'));
     return c;
+  }
+
+  if (biome === 'city') { citySections(); placeMotes(); return c; }
+  function citySections(): void {
+    let section: Section;
+    if (g % 6 === 3) section = 'rest';
+    else {
+      const w: [Section, number][] = [['street', 1.1 - 0.5 * d], ['encounter', 0.8 + 0.6 * d], ['rooftops', 1 + 0.6 * d], ['flooded', 1.1], ['shaft', 0.5 + 0.7 * d], ['collapsed', 0.6 + 0.3 * d], ['interior', 0.7]];
+      let t = rng() * w.reduce((a, [, v]) => a + v, 0);
+      section = w[w.length - 1][0];
+      for (const [k, v] of w) { if ((t -= v) < 0) { section = k; break; } }
+    }
+    c.section = section;
+    const A = PAD, B = CHUNK - PAD;
+    const lamp = (u: number) => landmark('streetLamp', u, -range(rng, 1.3, 1.9));
+    switch (section) {
+      case 'street': {
+        flatten(A, B, 3);
+        if (rng() < 0.5) { const u0 = snap(range(rng, A + 6, B - 12)); wade(u0, u0 + snap(range(rng, 3, 6))); }
+        if (rng() < 0.4 + 0.4 * d) crawlers(1 + Math.floor(rng() * (1 + 2 * d)), A + 3, B - 3);
+        lamp(range(rng, A + 2, B - 2));
+        break;
+      }
+      case 'encounter': {
+        flatten(A + 2, B - 2, 3);
+        crawlers(3 + Math.floor(d * 3.5 * rng() + 1.5 * d), A + 2, B - 2);
+        if (rng() < 0.6) lamp(range(rng, A, B));
+        break;
+      }
+      case 'rooftops': {
+        // Up onto a run of roofs standing in deep water, roof to roof across the gaps, and down on the far side.
+        flatten(A, B, 2);
+        let u = snap(range(rng, A + 1, A + 3)), prev = maxIn(u - 2, u);
+        const u0 = u;
+        const n = 2 + (rng() < 0.4 + 0.3 * d ? 1 : 0);
+        for (let i = 0; i < n; i++) {
+          const wd = snap(range(rng, 3, 5.5));
+          const rise = i === 0 ? range(rng, 0.8, LIMITS.stepMax) : range(rng, -0.8, 0.6);
+          const top = Math.max(prev + rise, maxIn(u, u + wd) + 0.6);
+          if (top - prev > LIMITS.stepMax || u + wd > B - 2) break;
+          c.boxes.push(box(x0 + u, x0 + u + wd, minIn(u, u + wd) - 16, top, 'step'));
+          prev = top; u += wd;
+          if (i < n - 1) {
+            const gap = snap(LIMITS.gapMin + (LIMITS.gapMax - LIMITS.gapMin) * Math.min(1, (0.3 + 0.7 * d) * range(rng, 0.6, 1)));
+            if (u + gap + 3 > B - 2) break;
+            pit(u, gap, true);
+            u += gap;
+          }
+        }
+        feature(u0, u);
+        break;
+      }
+      case 'flooded': {
+        // A flooded street: wade in, cross a channel of deep water, wade out.
+        const u0 = snap(range(rng, A + 1, A + 3)), u3 = snap(range(rng, B - 3, B - 1));
+        flatten(u0 - 1, u3 + 1, 2);
+        const gap = snap(LIMITS.gapMin + (LIMITS.gapMax - LIMITS.gapMin) * Math.min(1, (0.25 + 0.6 * d) * range(rng, 0.7, 1)));
+        const m = snap(range(rng, u0 + 7, u3 - 7 - gap));
+        wade(u0 + 1, m - 1.5);
+        pit(m, gap, true);
+        wade(m + gap + 1.5, u3 - 1);
+        feature(m - 1, m + gap + 1);
+        if (rng() < 0.6) lamp(range(rng, A, u0 + 2));
+        break;
+      }
+      case 'collapsed': {
+        // Inside a gutted ground floor: its ceiling overhead, the floor fallen into the flooded basement.
+        const u0 = snap(range(rng, A + 1, A + 4)), u1 = snap(Math.min(B - 1, u0 + range(rng, 12, 17)));
+        flatten(u0 - 2, u1 + 2, 2.5);
+        const gap = snap(range(rng, LIMITS.gapMin, Math.min(1.25, LIMITS.gapMax)));
+        const m = snap((u0 + u1) / 2 - gap / 2);
+        pit(m, gap, true);
+        const clr = LIMITS.headroom + range(rng, 0.6, 1.0);
+        const bottom = maxIn(u0 - 0.5, u1 + 0.5) + clr;
+        c.boxes.push(box(x0 + u0, x0 + u1, bottom, bottom + range(rng, 2.5, 4), 'ceiling'));
+        feature(u0, u1);
+        break;
+      }
+      case 'interior': {
+        // A hall: a long ceiling, a counter or a fallen slab inside to climb over.
+        const u0 = snap(range(rng, A + 1, A + 3)), u1 = snap(Math.min(B - 1, u0 + range(rng, 13, 18)));
+        flatten(u0 - 2, u1 + 2, 2.5);
+        const sw = snap(range(rng, 2, 3.5)), su = snap(range(rng, u0 + 4, u1 - 4 - sw));
+        const st = maxIn(su, su + sw) + range(rng, 0.6, 1.1);
+        c.boxes.push(box(x0 + su, x0 + su + sw, minIn(su, su + sw) - 2, st, 'step'));
+        const bottom = Math.max(maxIn(u0 - 0.5, u1 + 0.5), st) + LIMITS.headroom + range(rng, 0.5, 0.9);
+        c.boxes.push(box(x0 + u0, x0 + u1, bottom, bottom + range(rng, 2.5, 4), 'ceiling'));
+        feature(u0, u1);
+        if (rng() < 0.5) crawlers(1, A + 2, B - 2);
+        break;
+      }
+      case 'shaft': {
+        // A light well between two buildings: in under a balcony slab, kick up between its face and the far wall.
+        const w = snap(range(rng, LIMITS.chimneyMin, LIMITS.chimneyMax));
+        const H = range(rng, LIMITS.wallMin, LIMITS.wallMin + (LIMITS.wallMax - LIMITS.wallMin) * (0.3 + 0.7 * d));
+        const ov = snap(range(rng, 3, 5.5)), bw = snap(range(rng, 3, 5));
+        const wf = snap(Math.min(B - bw, A + 1 + ov + w + range(rng, 0, 3)));
+        const top = maxIn(wf - w - 1, wf + bw) + H;
+        c.boxes.push(box(x0 + wf, x0 + wf + bw, minIn(wf, wf + bw) - 2, top, 'wall'));
+        const o1 = wf - w, o0 = o1 - ov;
+        c.boxes.push(box(x0 + o0, x0 + o1, maxIn(o0 - 0.5, wf) + LIMITS.headroom, top + 0.8, 'overhang'));
+        feature(o0, wf + bw);
+        break;
+      }
+      case 'rest': {
+        const u = snap(range(rng, 12, 20));
+        flatten(u - 5, u + 5, 3);
+        c.rest = x0 + u;
+        lamp(u + 1.5);
+        break;
+      }
+    }
   }
 
   // Generated sections. A rest spot every sixth chunk; the rest are drawn with weights that shift toward harder
@@ -308,7 +434,10 @@ export class LevelData {
   /** Feet below this die: inside a pit, PIT_KILL under its rims; elsewhere far below the ground. */
   killY(x: number): number {
     const c = this.chunk(LevelData.indexAt(x));
-    for (const p of c.pits) if (x > p.x0 && x < p.x1) return p.floor + PIT_DEPTH - PIT_KILL;
+    for (const p of c.pits) if (x > p.x0 && x < p.x1) {
+      if (p.shallow) break;
+      return p.water !== undefined ? p.water - WATER_KILL : p.floor + PIT_DEPTH - PIT_KILL;
+    }
     return this.height(x) - 30;
   }
   /** Checkpoints in order. */

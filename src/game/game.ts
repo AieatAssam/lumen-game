@@ -4,7 +4,7 @@ import { LEVEL, type Ground } from '../world/terrain';
 import { newMoveState, stepController, TUNING, type Events, type Input, type MoveState } from './controller';
 import { CHAR_FOOT, moveBody, Physics } from './physics';
 import type { RawInput } from './input';
-import { COMBAT, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
+import { COMBAT, dashMotion, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
 import type { Crawlers, CrawlerHit } from './crawler';
 import type { BossActor } from './bossActor';
 
@@ -130,11 +130,8 @@ export class Game {
     const dashing = this.combat.dashT > 0;
     let ev: Events;
     if (dashing) {
-      const t = COMBAT.dashTime - this.combat.dashT;
-      this.move.vx = this.dashDir * (t < COMBAT.dashWindup ? 1.5 : COMBAT.dashSpeed);
-      this.move.vy = t < COMBAT.dashWindup ? Math.max(0, this.move.vy) * 0.5 : 0;
+      dashMotion(this.move, this.dashDir, COMBAT.dashTime - this.combat.dashT, DT, TUNING.maxSpeed);
       ev = NO_EVENTS;
-      if (this.combat.dashT - DT <= 0) this.move.vx = this.dashDir * TUNING.maxSpeed;
     } else ev = stepController(this.move, input, this.phys.contacts, DT, TUNING);
     this.pending.jump ||= ev.jump;
     this.pending.wallJump ||= ev.wallJump;

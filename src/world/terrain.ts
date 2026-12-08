@@ -25,6 +25,7 @@ export function makeGround(level: LevelData): Ground {
   const n2 = valueNoise2D(seed ^ 0x7a11);
   const base = baseHeight(seed);
   const height = (x: number) => level.height(x);
+  if (level.biome === 'city') return makeCityGround(level);
   const groundY = (x: number, z: number) => {
     const back = Math.max(0, -z - 1.5); // 0 on the play strip
     const front = Math.max(0, z - 2.5);
@@ -39,6 +40,29 @@ export function makeGround(level: LevelData): Ground {
     const hills = THREE.MathUtils.smoothstep(back, 80, 500);
     if (hills > 0) y += hills * (fbm2(n2, x * 0.004 + 50, z * 0.004, 4) * 18 + 4);
     y -= front * front * 0.04; // falls away towards the camera
+    return y;
+  };
+  return { height, groundY, killY: (x) => level.killY(x), boxes: [], level };
+}
+
+/** Drowned-city water level: the drowned districts behind the streets, and the sea the far buildings stand in. */
+export const SEA_Y = -3.2;
+
+/** City ground: the play strip's street, levelling behind it to the district's own street height, then an embankment
+ * falling into the flood before the streamed patches end (the far ground is water). */
+function makeCityGround(level: LevelData): Ground {
+  const base = baseHeight(level.seed, 'city');
+  const n2 = valueNoise2D(level.seed ^ 0x7a11);
+  const height = (x: number) => level.height(x);
+  const groundY = (x: number, z: number) => {
+    const back = Math.max(0, -z - 1.5), front = Math.max(0, z - 2.5);
+    const near = back < 6 ? height(x) : 0;
+    let y = back < 6 ? near + (base(x) - near) * THREE.MathUtils.smoothstep(back, 0, 6) : base(x);
+    y += fbm2(n2, x * 0.3, z * 0.3, 3) * 0.03 * Math.min(1, back);       // settled paving
+    y += THREE.MathUtils.smoothstep(back, 3.2, 3.5) * 0.14;                 // the kerb of the pavement behind the street
+    const bank = THREE.MathUtils.smoothstep(back, 24, 37);
+    y = y + (SEA_Y - 1.5 - y) * bank;                                       // down into the flood
+    y -= front * front * 0.04;
     return y;
   };
   return { height, groundY, killY: (x) => level.killY(x), boxes: [], level };

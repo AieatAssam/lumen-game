@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { ashForestFx, buildAshForest, CAMERA_DISTANCE, followMoon, streamLevel } from './world/ashForest';
+import { ashForestFx, buildAshForest, CAMERA_DISTANCE, followMoon, streamLevel, type AshForest, type World } from './world/ashForest';
+import { buildCity, cityFx, setCityRenderer, type City } from './world/city';
+import { WaterPass } from './render/water';
 import { LevelData, START_X, LEVEL_CHUNKS, type Biome } from './world/levelgen';
 import { Particles, spawnParams, TIER_CAPACITY, type Tier } from './render/particles';
 import { worldUniforms } from './render/materials';
@@ -73,21 +75,23 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.info.autoReset = false;
 document.body.appendChild(renderer.domElement);
 
-const world = buildAshForest(seed, biome);
+if (biome === 'city') setCityRenderer(renderer);
+const world: World = biome === 'city' ? buildCity(seed) : buildAshForest(seed, biome);
 world.player.setLuminance(luminance);
 worldUniforms.uGlow.value = 0.6 + 1.2 * luminance; // embers and cracks flare as the world relights
 const { camera, scene } = world;
 
-const FOG = { ground: 0.008, haze: 0.0009 };
+const FOG = biome === 'city' ? { ground: 0.011, haze: 0.0013 } : { ground: 0.008, haze: 0.0009 };
 const volumetric = new VolumetricPass(camera, world.moon, world.player.light, world.player.leak, {
-  ...FOG, ambient: new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 140, moonScatter: 4,
+  ...FOG, ambient: biome === 'city' ? new THREE.Color(0.0011, 0.0019, 0.002) : new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 140, moonScatter: biome === 'city' ? 1.6 : 4,
 }, worldUniforms.uSeedOffset.value, worldUniforms.uTime);
 // SSAOEffect fills its noise texture with Math.random; seed it so the same seed gives the same frame.
 const mathRandom = Math.random;
 Math.random = mulberry32(seed ^ 0x55a0);
 const fx = new Particles(renderer, { tier, seed, camera, playerLight: world.player.light, moon: world.moon, fog: FOG, focus: CAMERA_DISTANCE });
-const post = createPost(renderer, scene, camera, volumetric, fx, CAMERA_DISTANCE, 1.0, Number(q.get('dirt') ?? 0.2),
-  0.8 + 0.55 * luminance); // luminance brings colour back into the world
+const post = createPost(renderer, scene, camera, volumetric, fx, CAMERA_DISTANCE, 1.0, Number(q.get('dirt') ?? (biome === 'city' ? 0.07 : 0.2)),
+  0.8 + 0.55 * luminance, // luminance brings colour back into the world
+  biome, biome === 'city' ? new WaterPass(scene, camera, (world as City).water) : undefined);
 Math.random = mathRandom;
 post.bloom.intensity = 0.7 + 0.9 * luminance;
 // Debug: ?off=ssao,vol,dof,bloom,grade disables passes; ?volonly=1 shows only fog in-scatter.
@@ -236,13 +240,13 @@ game.dashUnlocked = progression.powers.has('dash') || (!!demo && DEMOS[demo].ste
 let shrinePlace = (_x: number) => {};
 const shrineXs = [...world.level.restSpots().map((r) => r - 2.4), world.level.arena.x0 - 3];
 const shrines = shrineXs.map((x) => {
-  const g = buildShrine(world.assets.blockRock);
+  const g = buildShrine(world.stone);
   g.position.set(x, world.ground.height(x) - 0.05, -0.6);
   scene.add(g);
   return { x, g, when: (): boolean => true };
 });
 { // the shrine the boss's death raises, where it fell (inside the arena, clear of the end wall)
-  const g = buildShrine(world.assets.blockRock);
+  const g = buildShrine(world.stone);
   const sh = { x: 0, g, when: () => bossDeadT > 1.5 };
   g.visible = false; scene.add(g); shrines.push(sh);
   shrinePlace = (x: number) => { sh.x = Math.min(arena.x1 - 5, Math.max(arena.x0 + 6, x)); g.position.set(sh.x, world.ground.height(sh.x) - 0.05, -0.6); };
@@ -282,7 +286,7 @@ addEventListener('keydown', (e) => {
 });
 
 // Particles: the forest's embers, smoke, ash and dust; the player's trail of motes; scripted debug effects.
-const forestFx = ashForestFx(fx, world, stream);
+const forestFx = biome === 'city' ? cityFx(fx, world as City, stream, progression.relit) : ashForestFx(fx, world as AshForest, stream);
 const trailTemp = 1500 + 2900 * Math.pow(luminance, 0.9) + 600;
 const trail = fx.emitter('mote', spawnParams({ bx: 0.22, by: 0.45, bz: 0.15, vy: 0.2, velSpread: 0.35, temperature: trailTemp, brightness: 4 + 26 * luminance, life: 1.6 + 1.6 * luminance, size: 0.007 }), 3 + 70 * luminance);
 const fxP = spawnParams();
@@ -331,7 +335,7 @@ fx.compile();
 // buffer): a block mesh stands in for blocks not yet streamed; crawlers all exist from load. No compiles mid-play.
 {
   const sg = new THREE.BoxGeometry(2, 2, 2); sg.deleteAttribute('uv'); // blocks carry position and normal only
-  const sample = new THREE.Mesh(sg, world.assets.blockRock);
+  const sample = new THREE.Mesh(sg, world.stone);
   sample.position.set(startX, world.ground.height(startX) - 40, -2); sample.castShadow = sample.receiveShadow = true;
   scene.add(sample);
   renderer.setRenderTarget(post.composer.inputBuffer);
@@ -361,6 +365,7 @@ function applyLuminance(l: number): void {
   luminance = applied = l;
   world.player.setLuminance(l);
   worldUniforms.uGlow.value = 0.6 + 1.2 * l;
+  worldUniforms.uWindows.value = 0.035 + 0.12 * l; // the drowned city's windows come on as Luminance rises
   post.bloom.intensity = 0.7 + 0.9 * l;
   const sat = 0.8 + 0.55 * l;
   if (Math.abs(sat - satApplied) > 0.02) { post.setSaturation(sat); satApplied = sat; }

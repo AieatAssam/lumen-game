@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { Pass } from 'postprocessing';
 import { mulberry32, type Rng } from '../rng';
 import { wind, windGLSL } from './wind';
+import { worldUniforms } from './materials';
 
 // GPU particles. State lives in three RGBA32F textures (ping-ponged, written together through MRT):
-//   s0 = position xyz, age      s1 = velocity xyz, brightness      s2 = type (+8 when resting), temperature K, size m, life s
+//   s0 = position xyz, age      s1 = velocity xyz, brightness      s2 = type (+16 when resting), temperature K, size m, life s
 // The CPU never reads them back. Spawning writes small records (slot range + parameters) into a data texture;
 // the simulation pass initialises every slot inside a record's range from a hash of (slot, record seed), so
 // spawning allocates nothing and is deterministic. Slots come from two ring buffers: a small "ambient" ring
@@ -14,8 +15,8 @@ import { wind, windGLSL } from './wind';
 // and before bloom: particles do their own defocus (sprite grows by the circle of confusion), their own fog
 // (analytic transmittance matching the volumetric pass), soft depth fade, and emit HDR light into bloom.
 
-export type FxType = 'ember' | 'spark' | 'ash' | 'smoke' | 'mote' | 'dust' | 'ring';
-const TYPE_ID: Record<FxType, number> = { ember: 1, spark: 2, ash: 3, smoke: 4, mote: 5, dust: 6, ring: 7 };
+export type FxType = 'ember' | 'spark' | 'ash' | 'smoke' | 'mote' | 'dust' | 'ring' | 'rain' | 'splash';
+const TYPE_ID: Record<FxType, number> = { ember: 1, spark: 2, ash: 3, smoke: 4, mote: 5, dust: 6, ring: 7, rain: 8, splash: 9 };
 const AMBIENT_TYPES = new Set<FxType>(['ash', 'dust']);
 
 export type Tier = 'high' | 'medium' | 'low';
@@ -143,16 +144,16 @@ void main() {
     float age = flags >= 2.0 ? h3.y * life * 0.95 : 0.0;
     o0 = vec4(pos, age);
     o1 = vec4(vel, r4.y * exp2((h3.z - 0.5) * 3.0));
-    o2 = vec4(r0.z + 8.0 * resting, r4.x * (0.9 + 0.2 * h2.z), r4.z * (0.6 + 0.8 * h3.y), life);
+    o2 = vec4(r0.z + 16.0 * resting, r4.x * (0.9 + 0.2 * h2.z), r4.z * (0.6 + 0.8 * h3.y), life);
     return;
   }
 
-  float type = mod(s2.x, 8.0);
+  float type = mod(s2.x, 16.0);
   if (s2.w <= 0.0 || type < 0.5) { o0 = s0; o1 = s1; o2 = vec4(0.0); return; }
   float life = s2.w;
   float age = s0.w + uDt;
   if (age >= life) { o0 = vec4(s0.xyz, life); o1 = s1; o2 = vec4(0.0); return; }
-  bool rest = s2.x >= 8.0;
+  bool rest = s2.x >= 16.0;
   int t = int(type + 0.5);
   vec3 p = s0.xyz, v = s1.xyz;
   vec3 imp = windImpulse(p, uTime);
@@ -172,13 +173,16 @@ void main() {
   else if (t == 4) { k = 0.8; target += curl * 0.7; acc.y = 0.8 * (1.0 - f); }              // smoke: buoyant, slows
   else if (t == 5) { k = 1.5; target = air * 0.3 + curl * 0.8 + vec3(0.0, 0.3, 0.0); }      // mote: drifts up
   else if (t == 6) { k = 2.5; target = air * 0.25 + curl * 0.22; }                          // dust: hangs
-  else { k = 3.2; target = air * 0.2; }                                                     // ring: decelerates
+  else if (t == 7) { k = 3.2; target = air * 0.2; }                                        // ring: decelerates
+  else if (t == 8) { k = 0.9; target = air * 1.6 + vec3(0.0, -8.5, 0.0); }               // rain: terminal fall, slanted by the wind
+  else { k = 0.0; acc.y = -9.8; }                                                           // splash: thrown droplets
   v += (target - v) * (1.0 - exp(-k * uDt)) + acc * uDt;
   vec3 pn = p + v * uDt;
 
   // Collision against last frame's depth buffer: only inside a thin shell behind the visible surface, so
   // nothing collides with a trunk it merely passes behind. Normal from neighbouring depth taps.
-  if (uDepthValid > 0.5 && (t == 1 || t == 2 || t == 3)) {
+  bool splashNow = false;
+  if (uDepthValid > 0.5 && (t == 1 || t == 2 || t == 3 || t == 8)) {
     vec4 cc = uVP * vec4(pn, 1.0);
     if (cc.w > 0.5) {
       vec2 uv = cc.xy / cc.w * 0.5 + 0.5;
@@ -188,6 +192,7 @@ void main() {
           vec3 w0 = worldAt(uv), wx = worldAt(uv + vec2(uTexel.x * 3.0, 0.0)), wy = worldAt(uv + vec2(0.0, uTexel.y * 3.0));
           vec3 n = normalize(cross(wx - w0, wy - w0));
           if (dot(n, uCamPos - w0) < 0.0) n = -n;
+          if (t == 8) splashNow = true;
           float vn = dot(v, n);
           float e = t == 2 ? 0.42 : 0.12, fr = t == 2 ? 0.2 : 0.7;
           if (vn < 0.0) v = (v - vn * n) * (1.0 - fr) - vn * e * n;
@@ -199,7 +204,7 @@ void main() {
     }
   }
   // Ash and dust live in a box that follows the camera: wrap across it instead of respawning.
-  if (t == 3 || t == 6) {
+  if (t == 3 || t == 6 || t == 8) {
     float dx = pn.x - uCamX;
     if (abs(dx) > uWrapHalf) {
       pn.x -= sign(dx) * 2.0 * uWrapHalf;
@@ -207,9 +212,16 @@ void main() {
     }
   }
   if (pn.y < uCamY - 40.0) { o0 = vec4(pn, life); o1 = vec4(v, s1.w); o2 = vec4(0.0); return; }
+  if (splashNow) { // a raindrop that struck a surface becomes a droplet thrown up from it, briefly
+    vec3 hr = hash3(uint(fi), uint(age * 600.0), 9u) - 0.5;
+    o0 = vec4(pn + vec3(0.0, 0.01, 0.0), 0.0);
+    o1 = vec4(vec3(hr.x * 1.6, 0.9 + 1.4 * (hr.y + 0.5), hr.z * 1.0), s1.w * 1.3);
+    o2 = vec4(9.0, s2.y, s2.z * 0.7, 0.16 + 0.22 * (hr.z + 0.5));
+    return;
+  }
   o0 = vec4(pn, age);
   o1 = vec4(v, s1.w);
-  o2 = vec4(type + (rest ? 8.0 : 0.0), s2.yzw);
+  o2 = vec4(type + (rest ? 16.0 : 0.0), s2.yzw);
 }`;
 
 const DRAW_VERT = /* glsl */ `
@@ -221,7 +233,8 @@ uniform sampler2DShadow tMoonShadow;
 uniform mat4 uMoonShadowMatrix;
 uniform float uAlpha, uDt, uTime, uProjScale, uCocScale, uCocMax, uFocus, uPlayerRange, uShutter, uMinPx;
 uniform vec2 uRes, uFog;
-uniform vec3 uPlayerPos, uPlayerColor, uMoonDir, uMoonColor, uAmbientUp, uAmbientDown;
+uniform vec3 uPlayerPos, uPlayerColor, uMoonDir, uMoonColor, uAmbientUp, uAmbientDown, uSodium;
+uniform vec4 uLamps[4];
 out vec2 vLocal;
 out vec4 vColor;
 out vec4 vShape; // seed, spin, tumble, defocus
@@ -247,14 +260,14 @@ void main() {
   int id = gl_InstanceID;
   ivec2 c = ivec2(id % ${WIDTH}, id / ${WIDTH});
   vec4 s2 = texelFetch(tS2, c, 0);
-  float type = mod(s2.x, 8.0);
+  float type = mod(s2.x, 16.0);
   vType = int(type + 0.5);
   if (s2.w <= 0.0 || type < 0.5) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
   vec4 s0 = texelFetch(tS0, c, 0), q0 = texelFetch(tS0p, c, 0), s1 = texelFetch(tS1, c, 0);
   // Interpolate only when the previous state is the same particle one tick earlier.
   vec3 pos = abs(s0.w - q0.w - uDt) < 1e-3 ? mix(q0.xyz, s0.xyz, uAlpha) : s0.xyz;
   float age = s0.w, life = s2.w, f = clamp(age / life, 0.0, 1.0);
-  bool rest = s2.x >= 8.0;
+  bool rest = s2.x >= 16.0;
   vec3 vel = s1.xyz;
   float temp = s2.y, size = s2.z, bright = s1.w;
   vec3 hs = hash3(uint(id), 11u, 5u);
@@ -262,7 +275,7 @@ void main() {
 
   // Fade in (seconds) and out (fraction of life): nothing pops.
   vec2 fd = t == 1 ? vec2(0.12, 0.35) : t == 2 ? vec2(0.0, 0.5) : t == 3 ? vec2(1.2, 0.12) : t == 4 ? vec2(0.8, 0.6)
-          : t == 5 ? vec2(0.25, 0.6) : t == 6 ? vec2(2.0, 0.25) : vec2(0.06, 0.7);
+          : t == 5 ? vec2(0.25, 0.6) : t == 6 ? vec2(2.0, 0.25) : t == 7 ? vec2(0.06, 0.7) : t == 8 ? vec2(0.08, 0.02) : vec2(0.0, 0.4);
   float fade = (fd.x > 0.0 ? smoothstep(0.0, fd.x, age) : 1.0) * (1.0 - smoothstep(1.0 - fd.y, 1.0, f));
 
   vec3 toCam = cameraPosition - pos;
@@ -282,12 +295,21 @@ void main() {
     vec3 dl = uPlayerPos - pos;
     float d2 = max(dot(dl, dl), t == 3 ? 0.09 : 0.8), dd = sqrt(d2); // smoke and dust: the source has extent
     float win = clamp(1.0 - pow(dd / uPlayerRange, 4.0), 0.0, 1.0);
-    float g = t == 3 ? 0.0 : t == 4 ? 0.4 : 0.6;
+    float g = t == 3 ? 0.0 : t == 4 ? 0.4 : t >= 8 ? 0.75 : 0.6;
     vec3 Ep = uPlayerColor * win * win / d2 * hg(dot(-dl / dd, toCam), g);
     vec3 Em = uMoonColor * moonShadow(pos) * hg(dot(-uMoonDir, toCam), g);
     vec3 Ea = mix(uAmbientDown, uAmbientUp, 0.6);
-    float albedo = t == 3 ? 0.08 : t == 4 ? 0.05 : 0.15;
-    float op = t == 3 ? 0.95 : t == 4 ? 0.13 : 0.6;
+    // Street lamps (drowned city): drops glitter in their cones, strongly forward-scattered.
+    for (int i = 0; i < 4; i++) {
+      vec4 L = uLamps[i];
+      if (L.w <= 0.0) continue;
+      vec3 dq = L.xyz - pos;
+      float q2 = max(dot(dq, dq), 0.25), qd = sqrt(q2);
+      float cone = 0.3 + 0.7 * smoothstep(0.2, 0.7, dq.y / qd);
+      Ep += uSodium * L.w * clamp(1.0 - pow(qd / 16.0, 4.0), 0.0, 1.0) / q2 * hg(dot(-dq / qd, toCam), g) * cone;
+    }
+    float albedo = t == 3 ? 0.08 : t == 4 ? 0.05 : t >= 8 ? 0.9 : 0.15;
+    float op = t == 3 ? 0.95 : t == 4 ? 0.13 : t >= 8 ? 0.22 : 0.6;
     float a = op * min(bright, 1.0);
     col = vec4(albedo * (Ea + Ep + Em) * 0.3183 * a, a);
   }
@@ -300,7 +322,7 @@ void main() {
 
   vec4 cc = projectionMatrix * viewMatrix * vec4(pos, 1.0);
   if (cc.w < 0.4) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
-  float shutter = t == 2 ? uShutter * 1.4 : t == 3 || t == 4 || t == 6 ? 0.0 : uShutter;
+  float shutter = t == 2 ? uShutter * 1.4 : t == 8 ? uShutter * 3.0 : t == 3 || t == 4 || t == 6 ? 0.0 : uShutter;
   vec4 cp = projectionMatrix * viewMatrix * vec4(pos - vel * shutter, 1.0);
   vec2 sc = cc.xy / cc.w * 0.5 * uRes, sp = cp.xy / max(cp.w, 0.4) * 0.5 * uRes;
   vec2 d = sc - sp;
@@ -308,6 +330,7 @@ void main() {
   float rTrue = size * uProjScale / cc.w;
   float coc = min(uCocScale * abs(cc.w - uFocus) / cc.w, uCocMax);
   if (t == 4) coc *= 0.3;
+  if (t >= 8) coc *= 0.12; // rain stays a streak (a defocused drop is nearly invisible, and its disc costs fill)
   float r = max(sqrt(rTrue * rTrue + coc * coc), uMinPx);
   float area = min(1.0, (rTrue * rTrue) / (r * r));
   float halfL = 0.5 * L;
@@ -510,7 +533,7 @@ export class Particles extends Pass {
         tMoonShadow: { value: null }, uMoonShadowMatrix: { value: opts.moon.shadow.matrix },
         uAlpha: { value: 1 }, uDt: { value: DT }, uTime: { value: 0 },
         uProjScale: { value: 1 }, uCocScale: { value: 1 }, uCocMax: { value: 1 }, uFocus: { value: opts.focus }, uMinPx: { value: 1.2 },
-        uPlayerRange: { value: 1 }, uShutter: { value: 1 / 60 },
+        uPlayerRange: { value: 1 }, uShutter: { value: 1 / 60 }, uLamps: worldUniforms.uLamps, uSodium: worldUniforms.uSodium,
         uRes: { value: new THREE.Vector2(1, 1) }, uFog: { value: new THREE.Vector2(opts.fog.ground, opts.fog.haze) },
         uPlayerPos: { value: new THREE.Vector3() }, uPlayerColor: { value: new THREE.Color() },
         uMoonDir: { value: new THREE.Vector3() }, uMoonColor: { value: new THREE.Color() },
@@ -564,21 +587,21 @@ export class Particles extends Pass {
   debugCounts(): { live: number[]; resting: number[]; vy: number[]; y: number[] } {
     const buf = new Float32Array(WIDTH * this.rows * 4);
     this.gl.readRenderTargetPixels(this.targets[this.cur], 0, 0, WIDTH, this.rows, buf, undefined, 2);
-    const live = new Array(8).fill(0), resting = new Array(8).fill(0);
+    const live = new Array(16).fill(0), resting = new Array(16).fill(0);
     for (let i = 0; i < buf.length; i += 4) {
       if (buf[i + 3] <= 0) continue;
-      const t = Math.round(buf[i] % 8);
+      const t = Math.round(buf[i] % 16);
       live[t]++;
-      if (buf[i] >= 8) resting[t]++;
+      if (buf[i] >= 16) resting[t]++;
     }
     // Mean vertical velocity and height per type.
     const vel = new Float32Array(buf.length), pos = new Float32Array(buf.length);
     this.gl.readRenderTargetPixels(this.targets[this.cur], 0, 0, WIDTH, this.rows, vel, undefined, 1);
     this.gl.readRenderTargetPixels(this.targets[this.cur], 0, 0, WIDTH, this.rows, pos, undefined, 0);
-    const vy = new Array(8).fill(0), y = new Array(8).fill(0);
+    const vy = new Array(16).fill(0), y = new Array(16).fill(0);
     for (let i = 0; i < buf.length; i += 4) {
       if (buf[i + 3] <= 0) continue;
-      const t = Math.round(buf[i] % 8);
+      const t = Math.round(buf[i] % 16);
       vy[t] += vel[i + 1] / live[t]; y[t] += pos[i + 1] / live[t];
     }
     return { live, resting, vy: vy.map((v) => +v.toFixed(2)), y: y.map((v) => +v.toFixed(2)) };

@@ -13,12 +13,104 @@ export const worldUniforms = {
   uEmberColor: { value: new THREE.Color(1.0, 0.28, 0.04).multiplyScalar(6) },
   /** Relit landmarks near the camera: xyz the fire, w its strength 0..1 (0: unused). See render/relight.ts. */
   uRelit: { value: Array.from({ length: RELIT_SLOTS }, () => new THREE.Vector4()) },
+  /** Drowned city: share of windows lit (rises with Luminance), and the sodium colour of lamps and warm windows. */
+  uWindows: { value: 0.05 },
+  uSodium: { value: new THREE.Color(1.0, 0.42, 0.08) },
+  /** Lit street lamps near the camera (xyz the lamp head, w its intensity; 0: unused), for fog and rain. The real
+   * PointLights that light surfaces are a pool in world/city.ts; this mirrors them. */
+  uLamps: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
 };
 
-export type SurfaceKind = 'bark' | 'ash' | 'rock' | 'char';
+export type SurfaceKind = 'bark' | 'ash' | 'rock' | 'char' | 'asphalt' | 'facade' | 'metal' | 'lampGlass';
 
 // Each surface writes height (for bump), albedo, roughness multiplier and emission from world position P and normal N.
 const SURFACES: Record<SurfaceKind, string> = {
+  // Wet asphalt and broken paving: cracked, patched, with standing puddles in the low spots (near mirrors) that rain
+  // rings ripple. Vertical faces read as stained concrete kerbs.
+  asphalt: /* glsl */ `
+    float big = fbm(P * 0.16, 3);
+    float mid = fbm(P * 1.3, 3);
+    float fine = snoise(P * 13.0);
+    float crack = pow(max(0.0, 1.0 - abs(snoise(P * 0.7 + 3.0))), 28.0) + pow(max(0.0, 1.0 - abs(snoise(P * 2.3 + 9.0))), 40.0) * 0.6;
+    float patchy = smoothstep(0.25, 0.3, fbm(P * 0.35 + 17.0, 2));
+    float up = smoothstep(0.55, 0.95, N.y);
+    vec3 asph = mix(vec3(0.032, 0.034, 0.037), vec3(0.05, 0.05, 0.048), patchy) * (0.75 + 0.5 * mid) + 0.008 * fine;
+    vec3 kerb = vec3(0.1, 0.1, 0.095) * (0.7 + 0.4 * mid) * (0.75 + 0.25 * fbm(vec3(P.x * 4.0, P.y * 0.3, P.z * 4.0), 2));
+    vec3 base = mix(kerb, asph, up);
+    float pud = smoothstep(0.02, 0.09, 0.08 * uWetness - big * 0.55 - mid * 0.12) * up;
+    // Rain rings in the puddles: one drop per 0.35 m cell, each on its own clock.
+    vec2 rc = P.xz * 2.8; vec2 ci = floor(rc); vec2 cf = fract(rc) - 0.5;
+    float rh = fract(sin(dot(ci, vec2(127.1, 311.7))) * 43758.5453);
+    float ph = fract(uTime * 0.9 + rh);
+    float rr = length(cf - (vec2(fract(rh * 7.3), fract(rh * 3.1)) - 0.5) * 0.5);
+    float ring = sin(rr * 70.0 - ph * 22.0) * exp(-rr * 9.0) * (1.0 - ph) * smoothstep(0.0, 0.05, ph);
+    lH = (mid * 0.3 + fine * 0.05 - crack * 0.6) * (1.0 - pud) + ring * 0.25 * pud;
+    lAlbedo = mix(base * (1.0 - 0.35 * uWetness), base * 0.25, pud) * (1.0 - 0.6 * crack);
+    lRough = mix(mix(0.85, 0.32, uWetness * up), 0.035, pud);
+  `,
+  // Facades: stained, rain-streaked concrete and render on axis-aligned buildings whose x and z are on a 2.4 m grid,
+  // floors 3.2 m. Recessed dark glass windows; a few lit (sodium or cold fluorescent), more as Luminance rises and
+  // every window near a relit lamp. A waterline of grime and algae low down.
+  facade: /* glsl */ `
+    float n = fbm(P * 0.35, 4);
+    float fine = snoise(P * 8.0);
+    float streak = fbm(vec3(P.x * 2.6, P.y * 0.12, P.z * 2.6), 3);
+    // Each block of the district has its own finish: grey concrete, soot-dark brick, pale render.
+    float which = fbm(vec3(floor(vLWorld.x / 9.6), 3.0, floor(vLWorld.z / 7.2)) * 0.7, 2) * 0.5 + 0.5;
+    vec3 tone = which < 0.4 ? vec3(0.11, 0.11, 0.105) : which < 0.62 ? vec3(0.1, 0.055, 0.04) : vec3(0.19, 0.18, 0.16);
+    vec3 render = tone * (0.55 + 0.6 * smoothstep(-0.6, 0.7, n));
+    render *= 0.65 + 0.35 * smoothstep(-0.6, 0.6, streak);
+    render = mix(render, vec3(0.025, 0.04, 0.032), smoothstep(0.4, -1.4, vLWorld.y) * 0.85); // flood line and algae
+    vec3 an = abs(N);
+    float side = an.x > an.z ? 1.0 : 0.0;
+    float u = side > 0.5 ? vLWorld.z : vLWorld.x;
+    vec2 cell = vec2(u / 2.4, vLWorld.y / 3.2);
+    vec2 cf = fract(cell), ci = floor(cell);
+    vec2 fw = fwidth(cell) * 1.5;
+    float facing = (1.0 - an.y) * step(0.5, vLWorld.y);
+    vec2 lo = vec2(0.24, 0.26), hi = vec2(0.76, 0.8);
+    vec2 inside = smoothstep(lo, lo + fw, cf) * (1.0 - smoothstep(hi - fw, hi, cf));
+    float win = inside.x * inside.y * facing;
+    vec2 lo2 = lo + vec2(0.035, 0.03), hi2 = hi - vec2(0.035, 0.03);
+    vec2 in2 = smoothstep(lo2, lo2 + fw, cf) * (1.0 - smoothstep(hi2 - fw, hi2, cf));
+    float pane = in2.x * in2.y * facing;
+    float frame = win - pane;
+    float mull = pane * max(1.0 - smoothstep(0.0, fw.x * 1.2 + 0.012, abs(cf.x - 0.5)), 1.0 - smoothstep(0.0, fw.y * 1.2 + 0.01, abs(cf.y - 0.6)));
+    // Storey bands and pilasters in relief; grime running down from each sill.
+    float band = (1.0 - smoothstep(0.0, 0.05 + fw.y, cf.y)) * facing;
+    float pil = (1.0 - smoothstep(0.06, 0.06 + fw.x, min(cf.x, 1.0 - cf.x))) * facing;
+    float grime = facing * step(lo.x, cf.x) * step(cf.x, hi.x) * smoothstep(lo.y, lo.y - 0.25, cf.y) * (0.5 + 0.5 * streak);
+    float h = fract(sin(dot(ci + vec2(floor(vLWorld.z / 7.0) * 3.1 + side * 17.0, 0.0), vec2(12.9898, 78.233))) * 43758.5453);
+    float h2 = fract(h * 91.7), h3 = fract(h * 53.1);
+    float broken = step(0.72, h3); // smashed panes: black holes into dead rooms
+    vec3 toL; float rlw = relitAt(vLWorld, toL);
+    float lit = step(h, uWindows) + step(h, 0.55) * smoothstep(0.2, 0.6, rlw);
+    lit = min(lit, 1.0) * (0.85 + 0.15 * sin(uTime * (h2 > 0.93 ? 30.0 : 0.5) + h * 50.0)) * (1.0 - mull);
+    vec3 lamp = h2 < 0.7 ? uSodium * vec3(1.0, 1.15, 1.4) * 0.8 : vec3(0.16, 0.3, 0.28);
+    float roomDepth = 0.45 + 0.55 * smoothstep(0.25, 0.8, cf.y) * (0.6 + 0.4 * snoise(vec3(ci * 3.0, 1.0)));
+    float blind = step(0.6, fract(h2 * 3.0)) * smoothstep(0.62, 0.6, cf.y - h * 0.3);
+    lH = n * 0.25 + fine * 0.04 - win * 0.9 + frame * 0.5 + mull * 0.4 + band * 0.5 + pil * 0.35;
+    vec3 wall = render * (1.0 - 0.45 * grime) * (1.0 + 0.25 * band);
+    vec3 glassC = mix(vec3(0.012, 0.014, 0.016), vec3(0.002), broken);
+    lAlbedo = mix(wall, mix(glassC, render * 0.7, frame + mull), win);
+    lRough = mix(mix(0.9, 0.45, uWetness * smoothstep(-0.2, 0.6, streak)), mix(mix(0.05, 1.0, broken), 0.6, frame + mull), win);
+    lEmit = lamp * lit * pane * (1.0 - broken * 0.6) * roomDepth * (1.0 - 0.75 * blind) * 1.1;
+  `,
+  // Rusted, rain-wet iron: lamp posts, cables, rails.
+  metal: /* glsl */ `
+    float n = fbm(P * 2.2, 3);
+    float rust = smoothstep(0.05, 0.6, fbm(P * 0.8 + 5.0, 3) + 0.2 * n);
+    lH = n * 0.25 + rust * 0.35;
+    lAlbedo = mix(vec3(0.03, 0.033, 0.036), vec3(0.11, 0.048, 0.022), rust * 0.75);
+    lRough = mix(0.32, 0.82, rust) * mix(1.0, 0.65, uWetness);
+  `,
+  // Street-lamp lens: dark glass until its lamp is relit, then sodium glow.
+  lampGlass: /* glsl */ `
+    vec3 toL; float rl = relitAt(vLWorld, toL);
+    lAlbedo = vec3(0.02);
+    lRough = 0.1;
+    lEmit = uSodium * 14.0 * smoothstep(0.05, 0.5, rl) * smoothstep(0.9, 0.2, length(toL));
+  `,
   ash: /* glsl */ `
     float big = fbm(P * 0.18, 3);
     float mid = fbm(P * 1.4, 3); // solid 3D noise: no seams on a heightfield, a third of triplanar's cost
@@ -87,7 +179,8 @@ const HEADER = /* glsl */ `
 ${noiseGLSL}
 uniform vec3 uSeedOffset;
 uniform float uTime, uWetness, uSoot, uGlow, uBump;
-uniform vec3 uEmberColor;
+uniform vec3 uEmberColor, uSodium;
+uniform float uWindows;
 uniform vec4 uRelit[${RELIT_SLOTS}];
 varying vec3 vLWorld;
 varying vec3 vLNormal;
