@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { buildAshForest, CAMERA_DISTANCE } from './world/ashForest';
+import { ashForestFx, buildAshForest, CAMERA_DISTANCE } from './world/ashForest';
+import { Particles, spawnParams, TIER_CAPACITY, type Tier } from './render/particles';
 import { worldUniforms } from './render/materials';
 import { VolumetricPass } from './render/volumetric';
 import { createPost } from './render/post';
@@ -14,6 +15,7 @@ import { PromptHUD } from './ui/prompts';
 import { Music } from './audio/music';
 
 // URL: ?seed=<int>&luminance=<0..1>&still=1 (still freezes shader time), ?demo=run-jump|wall|ledge (scripted input,
+// skips the menu), ?tier=high|medium|low (particle capacity), ?fx=sparks|embers|smoke|shockwave|all|stress (scripted effects,
 // skips the menu), ?menu=0 (start playing), ?screen=main|pause|controls|settings (open a menu for capture), ?overlay=1 (F3 debug overlay).
 const music = new Music();
 const q = new URLSearchParams(location.search);
@@ -23,12 +25,14 @@ const still = q.get('still') === '1';
 const off = new Set((q.get('off') ?? '').split(','));
 const demo = q.get('demo') && DEMOS[q.get('demo')!] ? q.get('demo')! : null;
 const screenParam = q.get('screen');
+const tier: Tier = (q.get('tier') ?? 'high') in TIER_CAPACITY ? (q.get('tier') ?? 'high') as Tier : 'high';
+const fxMode = q.get('fx');
 
-declare global { interface Window { __lumen: { ready: boolean; frameMs: number; time: number; target: number; px: number; py: number; audio: () => { state: string; rms: number }; screen: () => string | null } } }
+declare global { interface Window { __lumen: { ready: boolean; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null } } }
 // ?step=1: the simulation only advances to window.__lumen.target (set by capture scripts), so frame strips
 // sample exact, consecutive simulation times regardless of how slowly the headless browser renders.
 const stepMode = q.get('step') === '1';
-window.__lumen = { ready: false, frameMs: 0, time: 0, target: 0, px: 0.5, py: 0.5, audio: () => ({ state: music.state, rms: music.rms() }), screen: () => menu.screen };
+window.__lumen = { ready: false, frameMs: 0, fxMs: { sim: 0, draw: 0 }, time: 0, target: 0, px: 0.5, py: 0.5, audio: () => ({ state: music.state, rms: music.rms() }), fx: () => fx.debugCounts(), screen: () => menu.screen };
 
 await initRapier();
 
@@ -45,13 +49,15 @@ world.player.setLuminance(luminance);
 worldUniforms.uGlow.value = 0.6 + 1.2 * luminance; // embers and cracks flare as the world relights
 const { camera, scene } = world;
 
+const FOG = { ground: 0.008, haze: 0.0009 };
 const volumetric = new VolumetricPass(camera, world.moon, world.player.light, world.player.leak, {
-  ground: 0.008, haze: 0.0009, ambient: new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 140, moonScatter: 4,
+  ...FOG, ambient: new THREE.Color(0.0016, 0.0016, 0.002), marchDist: 140, moonScatter: 4,
 }, worldUniforms.uSeedOffset.value, worldUniforms.uTime);
 // SSAOEffect fills its noise texture with Math.random; seed it so the same seed gives the same frame.
 const mathRandom = Math.random;
 Math.random = mulberry32(seed ^ 0x55a0);
-const post = createPost(renderer, scene, camera, volumetric, CAMERA_DISTANCE, 1.0, Number(q.get('dirt') ?? 0.2),
+const fx = new Particles(renderer, { tier, seed, camera, playerLight: world.player.light, moon: world.moon, fog: FOG, focus: CAMERA_DISTANCE });
+const post = createPost(renderer, scene, camera, volumetric, fx, CAMERA_DISTANCE, 1.0, Number(q.get('dirt') ?? 0.2),
   0.8 + 0.55 * luminance); // luminance brings colour back into the world
 Math.random = mathRandom;
 post.bloom.intensity = 0.7 + 0.9 * luminance;
@@ -83,7 +89,7 @@ const ft = new FireText();
 const ui = document.createElement('div');
 ui.style.cssText = 'position:fixed;inset:0;pointer-events:none;';
 document.body.appendChild(ui);
-let started = !!demo;
+let started = !!demo || !!fxMode;
 const menu = new Menu(ft, ui, music, {
   newGame: () => { started = true; menu.close(); gate = true; localStorage.setItem(SAVE_FLAG, '1'); },
   resume: () => { menu.close(); gate = true; },
@@ -92,7 +98,7 @@ const menu = new Menu(ft, ui, music, {
 const promptHUD = new PromptHUD(ft);
 const seen = new Set<string>();
 if (screenParam) menu.show(screenParam as 'main');
-else if (demo) menu.close();
+else if (demo || fxMode) menu.close();
 else menu.show('main');
 const gestureStart = () => music.start();
 for (const ev of ['pointerdown', 'keydown', 'touchend']) addEventListener(ev, gestureStart, { once: true });
@@ -121,6 +127,40 @@ addEventListener('keydown', (e) => {
   if (e.code === 'F3') { overlayOn = !overlayOn; overlay.style.display = overlayOn ? 'block' : 'none'; e.preventDefault(); }
 });
 
+// Particles: the forest's embers, smoke, ash and dust; the player's trail of motes; scripted debug effects.
+const forestFx = ashForestFx(fx, world);
+const trailTemp = 1500 + 2900 * Math.pow(luminance, 0.9) + 600;
+const trail = fx.emitter('mote', spawnParams({ bx: 0.22, by: 0.45, bz: 0.15, vy: 0.2, velSpread: 0.35, temperature: trailTemp, brightness: 4 + 26 * luminance, life: 1.6 + 1.6 * luminance, size: 0.007 }), 3 + 70 * luminance);
+const fxP = spawnParams();
+let fxNext = 0.4;
+if (fxMode === 'stress') {
+  const life = 3;
+  // Fills both rings: embers in the burst ring (75 %), dust in the ambient ring (25 %).
+  for (const [type, share] of [['ember', 0.75], ['dust', 0.25]] as const) {
+    const rate = (fx.capacity * share) / (life * 0.65); // over-emits: the rings wrap and stay full
+    fx.emitter(type, spawnParams({ y: 1, bx: 10, by: 3, bz: 6, vy: 0.3, velSpread: 1, temperature: 2200, brightness: 3, life, size: 0.008 }), rate, Math.ceil(rate / 60));
+  }
+}
+fx.onTick = (t) => {
+  if (!fxMode || fxMode === 'stress' || t < fxNext) return;
+  const x = game.x, g = world.ground.height(x);
+  const all = fxMode === 'all';
+  if (fxMode === 'sparks' || all) {
+    Object.assign(fxP, { x: x + 1.3, y: g + 2.3, z: 0.2, bx: 0.05, by: 0.05, bz: 0.05, vx: 1.2, vy: -1.5, vz: 0, velSpread: 4.5, temperature: 3300, brightness: 40, life: 1.6, size: 0.006, resting: false, randomAge: false });
+    fx.burst('spark', 380, fxP);
+  }
+  if (fxMode === 'embers' || all) {
+    Object.assign(fxP, { x: x + 1.2, y: g + 1.0, z: 0.2, bx: 0.2, by: 0.2, bz: 0.1, vx: 0.3, vy: 2.0, vz: 0, velSpread: 1.5, temperature: 1000, brightness: 60, life: 8, size: 0.012, resting: false, randomAge: false });
+    fx.burst('ember', 160, fxP);
+  }
+  if (fxMode === 'smoke' || all) {
+    Object.assign(fxP, { x: x + 0.9, y: g + 0.3, z: 0.1, bx: 0.3, by: 0.1, bz: 0.2, vx: 0, vy: 0.35, vz: 0, velSpread: 0.15, temperature: 0, brightness: 1, life: 9, size: 0.35, resting: false, randomAge: false });
+    fx.burst('smoke', 24, fxP);
+  }
+  if (fxMode === 'shockwave' || all) fx.shockwave(x + 2.5, g, 0, 1);
+  fxNext = t + (fxMode === 'sparks' ? 1.5 : 3);
+};
+fx.compile();
 if (q.get('nocloak') === '1') world.player.setCloakVisible(false);
 const timer = new THREE.Timer();
 let frames = 0;
@@ -161,6 +201,11 @@ function frame(): void {
     x: game.x, vx: game.move.vx, grounded: game.grounded, y: game.y, device: live.device, seen, ledgeTop,
   }, luminance, window.innerWidth, window.innerHeight, startX, running);
   world.player.updateMatrices();
+  forestFx.update(camera.position.x, camera.position.y);
+  trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
+  trail.active = started;
+  if (frames === 1) fx.prewarm(6); // after one rendered frame, so embers collide against real depth
+  else if (frames > 1) fx.update(stepMode ? Math.max(0, window.__lumen.target - fx.time) : dt, stepMode ? 1e6 : undefined);
   window.__lumen.time = game.simTime;
   const sp = world.player.group.position.clone().setY(world.player.group.position.y + 0.9).project(camera);
   window.__lumen.px = sp.x * 0.5 + 0.5; window.__lumen.py = 0.5 - sp.y * 0.5;
@@ -175,6 +220,7 @@ function frame(): void {
     overlay.textContent = [
       `frame   ${(cpuMs).toFixed(1)} ms cpu (submit)   bench ${window.__lumen.frameMs.toFixed(1)} ms gpu`,
       `draws   ${drawCalls}   seed ${seed}   luminance ${luminance.toFixed(2)}`,
+      `fx      ${fx.liveCount().toLocaleString()} / ${fx.capacity.toLocaleString()} particles   tier ${fx.tier}`,
       `input   ${demo ? `demo ${demo}` : 'live'}   tick ${game.tick}`,
       game.info,
     ].join('\n');
@@ -183,15 +229,36 @@ function frame(): void {
   requestAnimationFrame(frame);
 }
 
+// GPU time of fn (ms, mean of 30 runs) via EXT_disjoint_timer_query_webgl2; -1 when unavailable.
+function gpuMs(fn: () => void): number {
+  const gl = renderer.getContext() as WebGL2RenderingContext;
+  const ext = renderer.extensions.get('EXT_disjoint_timer_query_webgl2') as { TIME_ELAPSED_EXT: number } | null;
+  if (!ext) return -1;
+  const qs: WebGLQuery[] = [];
+  for (let i = 0; i < 30; i++) { const qq = gl.createQuery()!; gl.beginQuery(ext.TIME_ELAPSED_EXT, qq); fn(); gl.endQuery(ext.TIME_ELAPSED_EXT); qs.push(qq); }
+  const px = new Uint8Array(4);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  let sum = 0, got = 0;
+  for (const qq of qs) {
+    // Results arrive asynchronously; in the benchmark we can afford to spin briefly.
+    for (let k = 0; k < 2000 && !gl.getQueryParameter(qq, gl.QUERY_RESULT_AVAILABLE); k++) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    if (gl.getQueryParameter(qq, gl.QUERY_RESULT_AVAILABLE)) { sum += gl.getQueryParameter(qq, gl.QUERY_RESULT) / 1e6; got++; }
+    gl.deleteQuery(qq);
+  }
+  return got ? sum / got : -1;
+}
+
 // Times back-to-back frames with a pipeline flush, so the number reflects GPU cost, not vsync.
 function benchmark(): void {
   const gl = renderer.getContext();
   const px = new Uint8Array(4);
   gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
   const n = 60, t0 = performance.now();
-  for (let i = 0; i < n; i++) { post.composer.render(); ft.render(renderer); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+  for (let i = 0; i < n; i++) { fx.benchStep(); post.composer.render(); ft.render(renderer); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
   window.__lumen.frameMs = (performance.now() - t0) / n;
+  // Particle passes alone, timed on the GPU when the timer-query extension exists.
+  window.__lumen.fxMs = { sim: gpuMs(() => fx.benchStep()), draw: gpuMs(() => fx.render(renderer, post.composer.inputBuffer)) };
   window.__lumen.ready = true;
-  console.info(`Lumen: seed ${seed}, luminance ${luminance}, ${window.__lumen.frameMs.toFixed(1)} ms/frame`);
+  console.info(`Lumen: seed ${seed}, luminance ${luminance}, tier ${tier}, ${fx.liveCount()} particles, ${window.__lumen.frameMs.toFixed(1)} ms/frame`);
 }
 requestAnimationFrame(frame);

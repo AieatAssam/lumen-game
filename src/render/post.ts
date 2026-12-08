@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   BloomEffect, BlendFunction, DepthOfFieldEffect, Effect, EffectComposer, EffectPass, LUT3DEffect,
-  LookupTexture, NormalPass, RenderPass, SSAOEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect,
+  LookupTexture, NormalPass, Pass, RenderPass, SSAOEffect, ToneMappingEffect, ToneMappingMode, VignetteEffect,
 } from 'postprocessing';
 import { noiseGLSL } from '../shaders/noise.glsl';
 import { VolumetricPass } from './volumetric';
@@ -82,12 +82,12 @@ export interface PostChain {
   bloom: BloomEffect;
   grain: GrainEffect;
   /** Passes by name, for debug toggling (?off=ssao,dof,...). */
-  passes: Record<'normal' | 'ssao' | 'vol' | 'dof' | 'bloom' | 'grade', { enabled: boolean }>;
+  passes: Record<'normal' | 'ssao' | 'vol' | 'dof' | 'particles' | 'bloom' | 'grade', { enabled: boolean }>;
 }
 
 export function createPost(
   renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera,
-  volumetric: VolumetricPass, focusDistance: number, exposure: number, lensDirt: number, saturation: number,
+  volumetric: VolumetricPass, particles: Pass, focusDistance: number, exposure: number, lensDirt: number, saturation: number,
 ): PostChain {
   const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: Number(new URLSearchParams(location.search).get('msaa') ?? 2) });
   composer.addPass(new RenderPass(scene, camera));
@@ -111,6 +111,9 @@ export function createPost(
   const dofPass = new EffectPass(camera, dof);
   composer.addPass(dofPass);
 
+  // GPU particles: after DoF (they defocus themselves) and fog (they fog themselves), before bloom.
+  composer.addPass(particles);
+
   // 4-5. Motion blur, heat distortion: not wired, the frame is static (Milestone 3+).
   // 6. Bloom with lens dirt (+ exposure)
   const bloom = new BloomEffect({ mipmapBlur: true, intensity: 0.9, radius: 0.8, luminanceThreshold: 0.0, luminanceSmoothing: 0.0, levels: 8 });
@@ -127,5 +130,5 @@ export function createPost(
     grain,
   );
   composer.addPass(gradePass);
-  return { composer, bloom, grain, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, bloom: bloomPass, grade: gradePass } };
+  return { composer, bloom, grain, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, bloom: bloomPass, grade: gradePass } };
 }

@@ -3,7 +3,8 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm2, mulberry32, range, type Rng, valueNoise2D } from '../rng';
 import { proceduralMaterial, worldUniforms } from '../render/materials';
 import { createSky } from '../render/sky';
-import { Player, kelvin } from '../render/player';
+import { Player } from '../render/player';
+import { spawnParams, type Particles, type Emitter } from '../render/particles';
 import { makeGround, type Ground } from './terrain';
 import { buildLevelMeshes } from './level';
 import { LEVEL } from './terrain';
@@ -17,6 +18,8 @@ export interface AshForest {
   moon: THREE.DirectionalLight;
   player: Player;
   ground: Ground;
+  stumpTop: THREE.Vector3;
+  hotSpots: THREE.Vector3[];
 }
 
 interface Placement { x: number; y: number; z: number; s: number; ry: number; tilt?: number }
@@ -167,56 +170,12 @@ export function buildAshForest(seed: number): AshForest {
   rocks.forEach((g, i) => scene.add(instanced(g, rock, rockLists[i])));
   rocks.forEach((g, i) => scene.add(instanced(g, rock, rockFarLists[i], false))); // dressing: receives shadows, casts none
 
-  // Embers: glowing coals at the stump's foot, plumes of sparks rising from the stump and two trunk hot
-  // spots (drifting downwind, shrinking and cooling as they climb), and only a few strays elsewhere.
-  // Brightness is log-distributed and colour comes from a black-body temperature per spark.
-  const emberGeo = new THREE.IcosahedronGeometry(1, 1);
-  const emberMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const embers: { p: Placement; k: number; b: number }[] = [];
-  const logB = (lo: number, hi: number) => lo * Math.pow(hi / lo, rng());
-  for (let i = 0; i < 46; i++) {
-    const a = rng() * Math.PI * 2, r = 0.25 + Math.pow(rng(), 2) * 1.1;
-    const x = stumpX + Math.cos(a) * r, z = stumpZ + Math.sin(a) * r * 0.7;
-    embers.push({ p: { x, y: groundY(x, z) + 0.01, z, s: range(rng, 0.01, 0.045), ry: 0 }, k: range(rng, 1100, 1900), b: logB(1, 12) });
-  }
-  const plume = (x0: number, y0: number, z0: number, n: number, height: number) => {
-    for (let i = 0; i < n; i++) {
-      const t = Math.pow(rng(), 1.6); // most sparks stay low
-      const h = t * height;
-      const spread = 0.12 + 0.3 * h;
-      embers.push({
-        p: { x: x0 + range(rng, -1, 1) * spread * (1 + h * 0.25) + h * h * 0.1, y: y0 + h, z: z0 + range(rng, -1, 1) * spread * 0.6, s: (0.004 + 0.016 * Math.pow(rng(), 3)) * (1.2 - t * 0.6), ry: 0 },
-        k: 2300 - 900 * t + range(rng, -250, 250),
-        b: logB(4, 60) * (1 - 0.7 * t),
-      });
-    }
-  };
-  plume(stumpX, groundY(stumpX, stumpZ) + 1.6, stumpZ, 110, 5);
-  const hotTrees = lists.flat().filter((p) => p.z < -4 && p.z > -16).slice(0, 2);
-  hotTrees.forEach((p) => plume(p.x, p.y + 0.6, p.z, 35, 4));
-  for (let i = 0; i < 16; i++) {
-    const x = range(rng, -12, 12), z = range(rng, -14, 1);
-    embers.push({ p: { x, y: groundY(x, z) + range(rng, 0.5, 6), z, s: range(rng, 0.004, 0.012), ry: 0 }, k: range(rng, 1300, 2200), b: logB(3, 40) });
-  }
-  const emberMesh = instanced(emberGeo, emberMat, embers.map((e) => e.p), false);
-  embers.forEach((e, i) => emberMesh.setColorAt(i, kelvin(e.k).multiplyScalar(e.b)));
-  scene.add(emberMesh);
+  // Ember sources for the particle system (see ashForestFx): the stump and two trunk hot spots.
+  const stumpTop = new THREE.Vector3(stumpX, groundY(stumpX, stumpZ) + 1.6, stumpZ);
+  const hotSpots = lists.flat().filter((p) => p.z < -4 && p.z > -16).slice(0, 2).map((p) => new THREE.Vector3(p.x, p.y + 0.6, p.z));
   const coalLight = new THREE.PointLight(new THREE.Color(1.0, 0.35, 0.08), 3, 6, 2);
   coalLight.position.set(stumpX, groundY(stumpX, stumpZ) + 0.35, stumpZ + 0.2);
   scene.add(coalLight);
-
-  // Ash flakes hanging in the air (static for now; GPU particles arrive in Milestone 3).
-  const flakes: Placement[] = [];
-  for (let i = 0; i < 2600; i++) {
-    const z = range(rng, -18, 22);
-    if (z > 6 && rng() < 0.75) continue; // few out-of-focus flakes in front of the lens
-    const x = strip(0.3 * (CAMERA_DISTANCE - z) + 1);
-    flakes.push({ x, y: groundY(x, Math.min(z, 2)) + range(rng, 0.1, 8), z, s: range(rng, 0.015, 0.04), ry: rng() * 6.28, tilt: rng() * 6.28 });
-  }
-  // Irregular pentagons rather than quads so no in-focus flake reads as a square.
-  const flakeGeo = new THREE.CircleGeometry(1, 5);
-  flakeGeo.scale(0.6, 0.35, 1);
-  scene.add(instanced(flakeGeo, new THREE.MeshStandardMaterial({ color: 0x5a5755, roughness: 1, side: THREE.DoubleSide }), flakes, false));
 
   // Lights: low moon behind the forest (back light through the fog), faint sky and ember bounce.
   const moon = new THREE.DirectionalLight(new THREE.Color(0.62, 0.72, 1.0), 0.35);
@@ -234,5 +193,44 @@ export function buildAshForest(seed: number): AshForest {
   player.updateMatrices();
   scene.add(player.group);
 
-  return { scene, camera, moon, player, ground };
+  return { scene, camera, moon, player, ground, stumpTop, hotSpots };
+}
+
+/** Ash-forest particles: embers rising in clusters from the stump and trunk hot spots, coals, smoke, drifting ash
+ * (with a few out-of-focus flakes in front of the lens) and dust motes in the moon shafts. Ash and dust boxes
+ * follow the camera; call update() every frame. Amounts scale with the tier's capacity. */
+export function ashForestFx(fx: Particles, world: AshForest): { update(camX: number, camY: number): void } {
+  const { ground, stumpTop, hotSpots } = world;
+  const gy = (x: number, z: number) => ground.groundY(x, z);
+  const amount = fx.capacity >= 150_000 ? 1 : fx.capacity >= 50_000 ? 0.8 : 0.5;
+  // Stump: tight clusters of sparks, cooling as they climb.
+  fx.emitter('ember', spawnParams({ x: stumpTop.x, y: stumpTop.y - 0.2, z: stumpTop.z, bx: 0.18, by: 0.15, bz: 0.12, vx: 0.15, vy: 1.3, velSpread: 0.45, temperature: 2300, brightness: 22, life: 3.2, size: 0.011 }), 36, 5);
+  for (const h of hotSpots) fx.emitter('ember', spawnParams({ x: h.x, y: h.y, z: h.z, bx: 0.2, by: 0.3, bz: 0.15, vx: 0.1, vy: 1.0, velSpread: 0.35, temperature: 2100, brightness: 18, life: 3, size: 0.011 }), 12, 3);
+  // Coals at the stump's foot: settled embers, a ring of small patches on the ground.
+  for (let i = 0; i < 7; i++) {
+    const a = i * 2.39, r = 0.3 + 0.12 * i;
+    const x = stumpTop.x + Math.cos(a) * r, z = stumpTop.z + Math.sin(a) * r * 0.7;
+    const p = spawnParams({ x, y: gy(x, z) + 0.02, z, bx: 0.14, by: 0, bz: 0.1, temperature: 1600, brightness: 5, life: 7, size: 0.018, resting: true });
+    fx.burst('ember', 7, { ...p, randomAge: true });
+    fx.emitter('ember', p, 1, 1);
+  }
+  // Strays drifting through the near background.
+  fx.emitter('ember', spawnParams({ x: 0, y: stumpTop.y + 1.5, z: -6, bx: 12, by: 3, bz: 7, vy: 0.3, velSpread: 0.3, temperature: 1900, brightness: 14, life: 6, size: 0.008 }), 2.5);
+  // Lit smoke from the stump.
+  fx.emitter('smoke', spawnParams({ x: stumpTop.x, y: stumpTop.y, z: stumpTop.z, bx: 0.2, by: 0.1, bz: 0.15, vx: 0.1, vy: 0.45, velSpread: 0.15, brightness: 1, life: 8, size: 0.45 }), 2.2);
+  // Ash: a camera-following volume, plus a few flakes between camera and play plane.
+  const ashN = 2600 * amount, ashLife = 14;
+  const ash = spawnParams({ bx: 17, by: 4.5, z: -6, bz: 12, velSpread: 0.2, brightness: 1, life: ashLife, size: 0.022 });
+  const ashFg = spawnParams({ bx: 7, by: 3, z: 13, bz: 8, velSpread: 0.2, brightness: 1, life: ashLife, size: 0.02 });
+  const dust = spawnParams({ bx: 15, by: 4, z: -2, bz: 6, velSpread: 0.05, brightness: 1, life: 12, size: 0.005 });
+  const emitters: [Emitter, number][] = [
+    [fx.emitter('ash', ash, ashN / ashLife), 2.5],
+    [fx.emitter('ash', ashFg, (180 * amount) / ashLife), 0.5],
+    [fx.emitter('dust', dust, (1800 * amount) / 12), 1.5],
+  ];
+  const place = (camX: number, camY: number) => { for (const [e, dy] of emitters) { e.p.x = camX; e.p.y = camY + dy; } };
+  // Fill the volumes at once, at random points of their lives, around the starting camera.
+  place(world.camera.position.x, world.camera.position.y);
+  for (const [e] of emitters) fx.burst(e.type, Math.round(e.rate * e.p.life), { ...e.p, randomAge: true });
+  return { update: place };
 }
