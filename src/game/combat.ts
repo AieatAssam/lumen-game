@@ -119,7 +119,7 @@ export function thinkCrawler(s: CrawlerState, dt: number, toPlayer: number, from
       if (d < C.lungeRange) { enter(s, 'telegraph'); return 0; }
       return s.dir * C.approachSpeed;
     case 'telegraph': if (s.t >= C.telegraph) { enter(s, 'lunge'); s.lungeHit = false; } return -s.dir * 0.4; // draws back
-    case 'lunge': if (s.t >= C.lunge) { enter(s, 'recover'); return 0; } return s.dir * C.lungeSpeed * (1 - 0.5 * s.t / C.lunge);
+    case 'lunge': if (s.t >= C.lunge) { enter(s, 'recover'); return 0; } return s.lungeHit ? 0 : s.dir * C.lungeSpeed * (1 - 0.5 * s.t / C.lunge); // a landed lunge stops dead
     case 'recover': if (s.t >= C.recover) enter(s, 'approach'); return 0;
   }
 }

@@ -115,7 +115,7 @@ class Crawler {
     this.x += m.x; this.y += m.y;
     this.body.setNextKinematicTranslation({ x: this.x, y: this.y });
 
-    if (lungeLive(s) && Math.abs(px - this.x) < 0.95 && Math.abs(py - (this.y + 0.25)) < 1.05) { s.lungeHit = true; hurt(1, this.x); }
+    if (lungeLive(s) && Math.abs(px - this.x) < 0.95 && Math.abs(py - (this.y + 0.25)) < 1.05) { s.lungeHit = true; hurt(1, this.x); this.vx = 0; this.knock = -s.dir * 2.5; } // recoils off the blow
 
     // Pose springs. Telegraph: the front rears and the back arches while it sinks onto its legs; lunge: nose down,
     // stretched; recover: sagging; stagger: thrown back; death: collapses flat.

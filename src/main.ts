@@ -146,8 +146,8 @@ const trailTemp = 1500 + 2900 * Math.pow(luminance, 0.9) + 600;
 const trail = fx.emitter('mote', spawnParams({ bx: 0.22, by: 0.45, bz: 0.15, vy: 0.2, velSpread: 0.35, temperature: trailTemp, brightness: 4 + 26 * luminance, life: 1.6 + 1.6 * luminance, size: 0.007 }), 3 + 70 * luminance);
 const fxP = spawnParams();
 // Flare Dash trail: hot motes and sparks streaming off the figure, and embers it kindles as it passes.
-const dashTrail = fx.emitter('mote', spawnParams({ bx: 0.35, by: 0.4, bz: 0.15, velSpread: 0.6, temperature: 5200, brightness: 90, life: 0.5, size: 0.012 }), 1800, 4);
-const dashSparks = fx.emitter('spark', spawnParams({ bx: 0.3, by: 0.3, bz: 0.1, vy: 1, velSpread: 2.5, temperature: 4200, brightness: 50, life: 0.45, size: 0.006 }), 500, 3);
+const dashTrail = fx.emitter('mote', spawnParams({ bx: 0.3, by: 0.12, bz: 0.06, velSpread: 0.25, temperature: 5200, brightness: 40, life: 0.22, size: 0.008 }), 700, 4);
+const dashSparks = fx.emitter('spark', spawnParams({ bx: 0.3, by: 0.25, bz: 0.08, vy: 0.6, velSpread: 1.2, temperature: 4200, brightness: 45, life: 0.35, size: 0.005 }), 420, 3);
 const dashEmbers = fx.emitter('ember', spawnParams({ bx: 0.4, by: 0.05, bz: 0.4, vy: 1.6, velSpread: 0.9, temperature: 1900, brightness: 30, life: 2.4, size: 0.011 }), 160, 2);
 for (const e of [dashTrail, dashSparks, dashEmbers]) e.active = false;
 const hitP = spawnParams();
@@ -208,7 +208,6 @@ function frame(): void {
   if (running) {
     const ev = game.drainEvents();
     if (ev.attack) { const o = music.effectsBus(); if (o) sfxAttack(o); seen.add('attack'); }
-    if (ev.attack) fx.burst('spark', 60, Object.assign(fxP, { x: game.x + game.facing * 1.0, y: game.y + 1.1, z: 0.1, bx: 0.1, by: 0.1, bz: 0.05, vx: 2.5 * game.facing, vy: 1, velSpread: 4, temperature: 3300, brightness: 30, life: 0.6, size: 0.005, resting: false, randomAge: false }));
     if (ev.dash) { const o = music.effectsBus(); if (o) sfxDash(o); seen.add('dash'); fx.windImpulse(game.x, game.y, 0, 4, 16); }
     // Every impact: sparks, a refraction ring and aberration, and its sound (hit-stop, shake and flash are the game's).
     game.drainImpacts((i) => {
@@ -231,7 +230,7 @@ function frame(): void {
   game.render(alpha);
   // ?focus=crawler: the camera frames the first crawler instead of the player (inspecting the creature).
   const focusC = q.get('focus') === 'crawler' ? crawlers.list[0] : undefined;
-  if (focusC) { camera.position.x = focusC.mesh.position.x; camera.position.y = focusC.mesh.position.y + 0.8; camera.lookAt(camera.position.x, camera.position.y - 0.4, 0); }
+  if (focusC) { camera.position.x = focusC.mesh.position.x; camera.position.y = focusC.mesh.position.y + 0.8; camera.lookAt(camera.position.x, camera.position.y - 0.4, 0); camera.updateMatrixWorld(); }
   if (!started) { // main menu: the figure stays in frame, the camera drifts slowly around it, as in the look test
     camera.position.x += 1.2 * Math.sin(t * 0.03);
     camera.lookAt(camera.position.x, camera.position.y + 0.2, 0);
@@ -244,18 +243,18 @@ function frame(): void {
   trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
   trail.active = started;
   const dashing = running && game.dashing;
-  for (const e of [dashTrail, dashSparks, dashEmbers]) { e.active = dashing; e.p.x = game.x - game.dashDir * 0.3; e.p.y = game.y + 0.15; e.p.z = 0; }
-  dashTrail.p.vx = -game.dashDir * 2; dashSparks.p.vx = -game.dashDir * 3; dashEmbers.p.y = game.y - 0.5;
+  for (const e of [dashTrail, dashSparks, dashEmbers]) { e.active = dashing; e.p.x = game.x - game.dashDir * 0.3; e.p.y = game.y + 0.35; e.p.z = 0; }
+  dashTrail.p.vx = game.dashDir * 2.5; dashSparks.p.vx = game.dashDir * 5; // carried along by the streak dashEmbers.p.y = game.y - 0.5;
   fx.setTimeScale(game.hitStop > 0 ? 0.08 : 1);
   // Shared effects light: the dash streak while dashing, else the brightest dying crawler.
   dashGlow = dashing ? 1 : dashGlow * Math.exp(-dt * 12);
   if (dashGlow > crawlers.glow) fxLight.position.set(game.x - game.dashDir * 0.6, game.y + 0.3, 0.5); else fxLight.position.set(crawlers.glowX, crawlers.glowY, 0.6);
-  fxLight.intensity = 45 * Math.max(dashGlow, crawlers.glow);
+  fxLight.intensity = 22 * Math.max(dashGlow, crawlers.glow);
   post.impacts.update(stepMode ? 1 / 60 : dt, camera.aspect, frames < 3 || benchFight);
   if (frames === 1) fx.prewarm(6); // after one rendered frame, so embers collide against real depth
   else if (frames > 1) fx.update(stepMode ? Math.max(0, window.__lumen.target - fx.time) : dt, stepMode ? 1e6 : undefined);
   window.__lumen.time = game.simTime;
-  const sp = focusC ? new THREE.Vector3(focusC.mesh.position.x, focusC.mesh.position.y, 0).project(camera) : world.player.group.position.clone().setY(world.player.group.position.y + 0.9).project(camera);
+  const sp = focusC ? tmpV.set(focusC.mesh.position.x, focusC.mesh.position.y, 0).project(camera) : world.player.group.position.clone().setY(world.player.group.position.y + 0.9).project(camera);
   window.__lumen.px = sp.x * 0.5 + 0.5; window.__lumen.py = 0.5 - sp.y * 0.5;
 
   const t0 = performance.now();

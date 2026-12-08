@@ -91,13 +91,13 @@ export const DEMOS: Record<string, { startX: number; steps: DemoStep[]; crawlers
   },
   // Combat demos stand on flat ground near x 20 with their own crawlers.
   crawl: { startX: 20, crawlers: [33], steps: [{ to: 8, move: 0 }] },
-  fight: {
+  fight: { // strike into the telegraph (stagger), take the lunge (hurt), finish it during its recovery (death)
     startX: 20, crawlers: [27.5],
-    steps: [{ to: 3.6, move: 0 }, { to: 3.9, move: 1 }, { to: 3.95, move: 1, attack: true }, { to: 4.45, move: 0 }, { to: 4.5, move: 0, attack: true },
-      { to: 5.0, move: 0 }, { to: 5.05, move: 0, attack: true }, { to: 7, move: 0 }],
+    steps: [{ to: 2.65, move: 0 }, { to: 2.95, move: 1 }, { to: 3.0, move: 0, attack: true }, { to: 4.6, move: 0 },
+      { to: 4.65, move: 0, attack: true }, { to: 5.1, move: 0 }, { to: 5.35, move: 1 }, { to: 5.4, move: 0, attack: true }, { to: 7.5, move: 0 }],
   },
   dash: {
-    startX: 20, crawlers: [23.5, 27.5],
+    startX: 36, crawlers: [39.5, 43.5],
     steps: [{ to: 0.6, move: 0 }, { to: 0.65, move: 1, dash: true }, { to: 1.6, move: 0 }, { to: 1.65, move: 1, dash: true }, { to: 3.5, move: 0 }],
   },
   wall: {
