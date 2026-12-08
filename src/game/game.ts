@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Player } from '../render/player';
 import { LEVEL, type Ground } from '../world/terrain';
-import { newMoveState, stepController, TUNING, type Input, type MoveState } from './controller';
+import { newMoveState, stepController, TUNING, type Events, type Input, type MoveState } from './controller';
 import { CHAR_FOOT, Physics } from './physics';
 import type { RawInput } from './input';
 
@@ -23,6 +23,13 @@ export class Game {
   private camFeetY: number;
   private acc = 0;
   private prevJump = false;
+  /** Controller events since the last drainEvents(), for prompts. shortHop: jump released while still rising. */
+  private pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false };
+  drainEvents(): { jump: boolean; wallJump: boolean; wallSlide: boolean; shortHop: boolean } {
+    const out = { ...this.pending };
+    this.pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false };
+    return out;
+  }
 
   constructor(private readonly ground: Ground, private readonly player: Player, private readonly camera: THREE.PerspectiveCamera, startX: number) {
     this.phys = new Physics(ground, startX);
@@ -52,7 +59,12 @@ export class Game {
   /** One fixed tick. Public so checks and demos can drive the simulation deterministically. */
   step(input: Input): void {
     this.prevX = this.x; this.prevY = this.y; this.prevCamX = this.camX; this.prevCamY = this.camY;
-    const ev = stepController(this.move, input, this.phys.contacts, DT, TUNING);
+    const rising = this.move.jumping && !input.jumpHeld && this.move.vy > 0;
+    const ev: Events = stepController(this.move, input, this.phys.contacts, DT, TUNING);
+    this.pending.jump ||= ev.jump;
+    this.pending.wallJump ||= ev.wallJump;
+    this.pending.wallSlide ||= this.move.wallSliding;
+    this.pending.shortHop ||= rising;
     const r = this.phys.move(this.x, this.y, this.move.vx * DT, this.move.vy * DT);
     // Motion blocked by a wall or a floor/ceiling kills velocity in that axis, so the controller does not build
     // up against them. Climbing a slope also shortens the horizontal step; that must not count as blocked, or

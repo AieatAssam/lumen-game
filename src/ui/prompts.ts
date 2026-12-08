@@ -1,0 +1,88 @@
+import { FireText, FireLabel, styleForLuminance } from './fireText';
+import { actionKeys } from './menu';
+import type { Device } from '../game/input';
+import { LEVEL } from '../world/terrain';
+
+// Contextual prompts: one line at a time, shown when first relevant, faded once the player does the thing.
+// To teach a new power, add a trigger here: `when` says when it is relevant, `done` latches it off, `text` is the line.
+
+export const OPENING = 'Carry the light forward. Relight the dead world.';
+
+export interface PromptCtx {
+  x: number; vx: number; grounded: boolean; y: number; device: Device;
+  /** Events seen so far in this run, latched by the game loop: 'move' 'jump' 'shortHop' 'wallSlide' 'wallJump' 'ledge'. */
+  seen: ReadonlySet<string>;
+  ledgeTop: number;
+}
+export interface PromptTrigger {
+  id: string;
+  when: (c: PromptCtx) => boolean;
+  done: string; // the seen-event that retires this prompt
+  text: (d: Device) => string;
+}
+
+const nearWall = (c: PromptCtx) => Math.abs(c.x - LEVEL.wallX) < 9;
+const nearLedge = (c: PromptCtx) => c.x > LEVEL.ledgeX0 - 10 && c.x < LEVEL.ledgeX1 + 2;
+
+export const PROMPTS: PromptTrigger[] = [
+  { id: 'move', when: () => true, done: 'move', text: (d) => `${actionKeys('left', d)}  ${actionKeys('right', d)}   move` },
+  { id: 'jump', when: (c) => c.seen.has('move'), done: 'jump', text: (d) => `${actionKeys('jump', d)}   jump` },
+  { id: 'hold', when: (c) => c.seen.has('jump'), done: 'shortHop', text: (d) => `Hold ${actionKeys('jump', d)} for a higher jump` },
+  { id: 'slide', when: (c) => nearWall(c) && !c.seen.has('wallSlide'), done: 'wallSlide', text: () => 'Keep moving into the wall to slide down it' },
+  { id: 'walljump', when: (c) => nearWall(c) && c.seen.has('wallSlide') && !c.seen.has('wallJump'), done: 'wallJump', text: (d) => `${actionKeys('jump', d)} while sliding to jump off the wall` },
+  { id: 'ledge', when: (c) => nearLedge(c) && c.seen.has('wallJump') && !c.seen.has('ledge'), done: 'ledge', text: () => 'Jump up onto the ledge' },
+];
+
+/** First prompt whose trigger is relevant and not yet done. */
+export function firstActive(c: PromptCtx): PromptTrigger | undefined {
+  return PROMPTS.find((p) => !c.seen.has(p.done) && p.when(c));
+}
+
+export class PromptHUD {
+  private line?: FireLabel;
+  private lineText = '';
+  private lineAlpha = 0;
+  private opening?: FireLabel;
+  private openingAlpha = 0;
+  private openingDone = false;
+  private elapsed = 0;
+
+  constructor(private ft: FireText) {}
+
+  update(dt: number, c: PromptCtx, lum: number, w: number, h: number, startX: number, visible: boolean): void {
+    if (visible) this.elapsed += dt;
+    const style = styleForLuminance(lum);
+    const small = Math.min(w, h * 1.8);
+
+    // Opening line: fades once the player has moved or after a while.
+    if (!this.openingDone && visible && (this.elapsed > 9 || Math.abs(c.x - startX) > 6)) this.openingDone = true;
+    if (!visible) { this.lineAlpha = Math.max(0, this.lineAlpha - dt * 4); if (this.line) this.line.alpha = this.lineAlpha; if (this.lineAlpha === 0 && this.line) { this.ft.remove(this.line); this.line = undefined; this.lineText = ''; } }
+    if (!this.opening && !this.openingDone && visible) {
+      this.opening = new FireLabel(OPENING, Math.min(40, Math.max(18, small * 0.04)), style);
+      this.ft.add(this.opening, w / 2, h * 0.2);
+    }
+    if (this.opening) {
+      const fadeIn = !this.openingDone && visible;
+      this.openingAlpha = fadeIn ? Math.min(1, this.openingAlpha + dt * 0.8) : Math.max(0, this.openingAlpha - dt * 0.8);
+      this.opening.alpha = this.openingAlpha;
+      if (!fadeIn && this.openingAlpha === 0) { this.ft.remove(this.opening); this.opening = undefined; }
+    }
+
+    // One prompt line: fade out the old, then fade in the new.
+    const want = visible ? firstActive(c) : undefined;
+    const text = want ? want.text(c.device) : '';
+    if (this.line && text !== this.lineText) {
+      this.lineAlpha = Math.max(0, this.lineAlpha - dt * 3);
+      if (this.lineAlpha === 0) { this.ft.remove(this.line); this.line = undefined; this.lineText = ''; }
+    } else if (text) {
+      if (!this.line) {
+        this.line = new FireLabel(text, Math.min(30, Math.max(17, small * 0.034)), style);
+        this.lineText = text;
+        this.lineAlpha = 0;
+      }
+      this.lineAlpha = Math.min(1, this.lineAlpha + dt * 2.5);
+      this.line.alpha = this.lineAlpha;
+      this.ft.add(this.line, w / 2, h - Math.max(70, h * 0.13));
+    }
+  }
+}
