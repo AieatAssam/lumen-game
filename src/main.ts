@@ -669,12 +669,17 @@ async function runBiome(): Promise<() => void> {
     logEvent('tierDown', { from: runtime.tier, to }); runtime.tier = to;
     compileAll(); prewarmHidden(); // the new tier's programs, hidden objects' (a visible telegraph's) included, before the next frame draws
   }
-  let tierDue = false; // a drop waiting for the warnings to clear
-  dynres.onFloor = () => {
-    if (!tierFrom.startsWith('auto') || runtime.tier === 'low') return;
-    // Never inside a live warning or attack: a recompile hitch then costs a dodge. It waits for a clear frame.
-    if (tele.drawn.length > 0) { tierDue = true; return; }
+  // Every tier step during play waits for a frame with no warning drawn, judged after this frame's simulation (a
+  // recompile hitch inside a warning costs a dodge); an automatic drop still waiting is dropped if the frame rate
+  // recovers meanwhile. stepWhenClear runs after tele.update.
+  let tierDue = false, benchDue: Tier | null = null;
+  dynres.onFloor = () => { if (tierFrom.startsWith('auto') && runtime.tier !== 'low') tierDue = true; };
+  function stepWhenClear(): void {
+    if (tele.drawn.length > 0) return;
+    if (benchDue) { const to = benchDue; benchDue = null; stepTier(to); }
+    if (!tierDue) return;
     tierDue = false;
+    if (dynres.recovered || !tierFrom.startsWith('auto') || runtime.tier === 'low') return;
     const down: Tier = runtime.tier === 'high' ? 'medium' : 'low';
     setAutoTier(down); console.info(`Lumen: ${runtime.tier} cannot hold the target here; ${down} now`);
     stepTier(down); dynres.reset();
@@ -702,7 +707,7 @@ async function runBiome(): Promise<() => void> {
     // Behind the menu, restart on it; once play has begun (New Game pressed while measuring), never reload under the
     // player: step down in place and let the next load take the rest.
     if (pick !== tier && !started && autoTier() === pick) go(location.href);
-    else { if (TIERS.indexOf(pick) > TIERS.indexOf(tier)) stepTier(pick); dynres.enabled = dynOn; }
+    else { if (TIERS.indexOf(pick) > TIERS.indexOf(tier)) benchDue = pick; dynres.enabled = dynOn; }
   }
 
   function resize(): void {
@@ -1170,7 +1175,7 @@ async function runBiome(): Promise<() => void> {
     // A boss phase that needs the Well: where to cast it, as wide as the player's Well reaches (the rule's own radius).
     const cue = ptNeed?.act === 'well' && game.wellLevel > 0 ? [{ z: { x0: boss.s.x - wellRadius(game.wellLevel), x1: boss.s.x + wellRadius(game.wellLevel), h: 0, from: 0, cue: true }, floor: arena.floor }] : [];
     tele.update(dt, [...cue, ...(game.boss && !game.boss.dead ? game.boss.zones().map((z) => ({ z, floor: game.boss!.floor })) : []), ...crawlers.zones()]);
-    if (tierDue && tele.drawn.length === 0) dynres.onFloor?.();
+    stepWhenClear();
     blob.visible = !quality.moonShadow;
     if (blob.visible) {
       const gp = world.player.group.position, gy = world.ground.height(gp.x), h = Math.max(0, gp.y - gy);
@@ -1192,7 +1197,7 @@ async function runBiome(): Promise<() => void> {
       overlay.textContent = [
         `frame   ${(cpuMs).toFixed(1)} ms cpu (submit)${window.__lumen.frameMs ? `   flushed ${window.__lumen.frameMs.toFixed(1)} ms (?diag)` : ''}`,
         `draws   ${drawCalls}   seed ${seed}   luminance ${luminance.toFixed(2)}`,
-        `tier    ${tier} (${tierFrom})   res scale ${renderer.getPixelRatio().toFixed(1)} (${renderer.domElement.width}x${renderer.domElement.height})${dynres.enabled ? ' dynamic' : ' fixed'}   frame ${dynres.ms.toFixed(1)} ms (${(1000 / Math.max(dynres.ms, 1)).toFixed(0)} fps, target ${(1000 / TARGET_MS).toFixed(0)})`,
+        `tier    ${runtime.tier}${runtime.tier !== tier ? ` (stepped down from ${tier})` : ` (${tierFrom})`}   res scale ${renderer.getPixelRatio().toFixed(1)} (${renderer.domElement.width}x${renderer.domElement.height})${dynres.enabled ? ' dynamic' : ' fixed'}   frame ${dynres.ms.toFixed(1)} ms (${(1000 / Math.max(dynres.ms, 1)).toFixed(0)} fps, target ${(1000 / TARGET_MS).toFixed(0)})`,
         `fx      ${fx.liveCount().toLocaleString()} / ${fx.capacity.toLocaleString()} particles`,
         `input   ${demo ? `demo ${demo}` : 'live'}   tick ${game.tick}`,
         `level   chunk ${LevelData.indexAt(game.x)}/${LEVEL_CHUNKS} ${world.level.chunk(LevelData.indexAt(game.x)).section}   live ${stream.liveNear} near ${stream.liveMid} mid   jobs ${stream.pending}   checkpoint ${game.checkpoint.toFixed(0)}   programs ${renderer.info.programs?.length}`,
@@ -1365,7 +1370,7 @@ async function runBiome(): Promise<() => void> {
     // scripts/bench.mjs: the pass breakdown on demand (after the script has stepped the sim to the moment it wants),
     // with fight=true holding the impact passes on and a shockwave and sparks burst every block.
     window.__lumen.benchMeshes = benchMeshes;
-    (window.__lumen as unknown as Record<string, unknown>).dbg = { tele, tier: () => runtime.tier, tierDump: () => ({
+    (window.__lumen as unknown as Record<string, unknown>).dbg = { tele, tier: () => runtime.tier, benchStep: (t: Tier) => { benchDue = t; }, tierDump: () => ({
     quality: { ...quality }, fx: fx.tierState(), fog: { buffer: volumetric.bufferSize, defines: volumetric.defines },
     shadows: { enabled: renderer.shadowMap.enabled, moon: world.moon.shadow.map?.width ?? 0, player: [world.player.light, world.player.leak].map((l) => [l.castShadow, l.shadow.map?.width ?? 0]) },
     programs: (renderer.info.programs ?? []).map((p) => p.name || String((p as unknown as { cacheKey: string }).cacheKey).replace(/^(\d+,)+/, '').replace(/\s+/g, ' ')).sort(), passes: Object.fromEntries(Object.entries(post.passes).map(([k, p]) => [k, !!(p as { enabled?: boolean }).enabled])), ssr: waterQuality.ssr, blob: blob.visible,

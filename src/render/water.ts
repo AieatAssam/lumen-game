@@ -119,7 +119,7 @@ export function waterMaterial(swell: number): THREE.MeshStandardMaterial {
             t *= 1.18;
           }
           if (hit > 0.0) {
-            vec2 edge = smoothstep(vec2(0.0), vec2(0.08), huv) * smoothstep(vec2(1.0), vec2(0.92), huv);
+            vec2 edge = smoothstep(vec2(0.0), vec2(0.08), huv) * (1.0 - smoothstep(vec2(0.92), vec2(1.0), huv));
             ssr = vec4(texture2D(tScene, huv).rgb, hit * edge.x * edge.y);
           }
           #endif

@@ -171,6 +171,13 @@ try {
     const mem = () => page.evaluate(() => { const m = window.__lumen.dbg.renderer.info.memory; return { geo: m.geometries, tex: m.textures }; });
     await swap(page, 'city'); const clean = await mem();
     await swap(page, 'forest');
+    { // r10 minor: a pass that throws after the composer took it is disposed exactly once
+      const n = await page.evaluate(() => { window.__failPass = 3; window.__shell.go(`${location.pathname}?menu=0&tier=low&biome=caverns`); return window.__shell.builds; });
+      await page.waitForFunction((n) => window.__shell.builds > n && window.__lumen?.ready && !window.__shell.failed(), n, { timeout: 120000 }); await page.waitForTimeout(800);
+      const d = await page.evaluate(() => window.__passDisposed);
+      check('r10 minor: a pass failing after insertion is disposed once, and the build recovers', d === 1, `disposed ${d} times`);
+      await swap(page, 'forest');
+    }
     const n = await page.evaluate(() => { window.__failBuild = 2; window.__shell.go(`${location.pathname}?menu=0&tier=low&biome=city`); return window.__shell.builds; });
     await page.waitForFunction((n) => window.__shell.builds > n && window.__lumen?.ready && !window.__shell.failed(), n, { timeout: 120000 }); await page.waitForTimeout(1500);
     const after = await mem();

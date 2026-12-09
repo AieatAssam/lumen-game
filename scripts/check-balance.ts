@@ -57,3 +57,20 @@ import { newCrawler, hitCrawler } from '../src/game/combat.ts';
   }
   console.log('check-balance: on crawlers and all five bosses, overlapping strike ids land once each');
 }
+// Review 10: each Quick Recovery rank strikes faster than the one before (held attack, 60 Hz, as the game steps).
+import { applyUpgrades } from '../src/game/upgrades.ts';
+import { Progression } from '../src/game/progression.ts';
+import { newCombatState as newCombat, tickCombat, tryAttack } from '../src/game/combat.ts';
+{
+  const per: number[] = [];
+  for (let rank = 0; rank <= 3; rank++) {
+    const p = new Progression(); for (let k = 0; k < rank; k++) p.upgrades.cooldown = k + 1;
+    applyUpgrades(p);
+    const c = newCombat(); let n = 0;
+    for (let t = 0; t < 600; t++) { tickCombat(c, 1 / 60); if (tryAttack(c)) n++; }
+    per.push(n);
+  }
+  applyUpgrades(new Progression());
+  for (let r = 1; r <= 3; r++) assert.ok(per[r] > per[r - 1], `Quick Recovery ${r} strikes no faster than ${r - 1}: ${per.join(', ')} strikes in 10 s`);
+  console.log(`check-balance: Quick Recovery 0-III strike ${per.join(', ')} times in 10 s`);
+}

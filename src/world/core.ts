@@ -99,7 +99,7 @@ function fallMaterial(): THREE.ShaderMaterial {
       void main() {
         float x = vUv.x - 0.5;
         float width = 0.5 - 0.18 * (1.0 - vUv.y);
-        float edge = smoothstep(width, width * 0.55, abs(x));
+        float edge = (1.0 - smoothstep(width * 0.55, width, abs(x)));
         float s = fbm(vec3(vUv.x * 9.0, vUv.y * 5.0 + uTime * 1.6, vSeed), 4);
         float streak = smoothstep(-0.2, 0.5, s + 0.25 * snoise(vec3(vUv.x * 30.0, vUv.y * 2.0 + uTime * 3.0, vSeed)));
         float heat = 0.45 + 0.75 * streak * (1.0 - abs(x) * 1.4);

@@ -90,7 +90,7 @@ const SURFACES: Record<SurfaceKind, string> = {
     // Storey bands and pilasters in relief; grime running down from each sill.
     float band = (1.0 - smoothstep(0.0, 0.05 + fw.y, cf.y)) * facing;
     float pil = (1.0 - smoothstep(0.06, 0.06 + fw.x, min(cf.x, 1.0 - cf.x))) * facing;
-    float grime = facing * step(lo.x, cf.x) * step(cf.x, hi.x) * smoothstep(lo.y, lo.y - 0.25, cf.y) * (0.5 + 0.5 * streak);
+    float grime = facing * step(lo.x, cf.x) * step(cf.x, hi.x) * (1.0 - smoothstep(lo.y - 0.25, lo.y, cf.y)) * (0.5 + 0.5 * streak);
     float h = fract(sin(dot(ci + vec2(floor(vLWorld.z / 7.0) * 3.1 + side * 17.0, 0.0), vec2(12.9898, 78.233))) * 43758.5453);
     float h2 = fract(h * 91.7), h3 = fract(h * 53.1);
     float broken = step(0.72, h3); // smashed panes: black holes into dead rooms
@@ -170,7 +170,7 @@ const SURFACES: Record<SurfaceKind, string> = {
     if (uDissolve > 0.0) {
       float dn = fbm(P * 4.0 + 11.0, 2) * 0.5 + 0.5 + (uDissolveY - P.y) * 0.8; // the top crumbles first
       if (dn < uDissolve) discard;
-      lEmit += uEmberColor * 1.6 * smoothstep(uDissolve + 0.12, uDissolve, dn);
+      lEmit += uEmberColor * 1.6 * (1.0 - smoothstep(uDissolve, uDissolve + 0.12, dn));
     }
   `,
   // Cave limestone: dark violet-grey, flowstone streaks running down the faces, strata, wet sheen, dust on what faces

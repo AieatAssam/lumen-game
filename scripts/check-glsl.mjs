@@ -9,6 +9,18 @@ const bad = [];
 for (const f of files) {
   const src = readFileSync(f, 'utf8');
   for (const m of src.matchAll(/smoothstep\(\s*(-?[0-9.]+)\s*,\s*(-?[0-9.]+)\s*,/g)) if (Number(m[1]) >= Number(m[2])) bad.push(`${f}: ${m[0]}`);
+  // Symbolic edges too: the second edge the first shrunk, lowered, or a smaller vector literal (JS MathUtils.smoothstep
+  // takes the value first and is skipped).
+  for (const m of src.matchAll(/(?<![\w.])smoothstep\(/g)) {
+    let i = m.index + m[0].length, depth = 0; const args = ['']; 
+    for (; i < src.length && args.length < 3; i++) { const ch = src[i]; if (ch === '(') depth++; if (ch === ')') { if (!depth) break; depth--; } if (ch === ',' && !depth) { args.push(''); continue; } args[args.length - 1] += ch; }
+    const [e0, e1] = args.map((x) => x.trim().replace(/\s+/g, ' '));
+    if (e1 === undefined) continue;
+    const scaled = e1.match(/^(.+) \* ([0-9.]+)$/), lowered = e1.match(/^(.+) - [0-9.]+$/), raised = e0.match(/^(.+) \+ [0-9.]+$/);
+    const vec = [e0, e1].map((x) => x.match(/^vec\d\((-?[0-9.]+)\)$/)?.[1]);
+    if ((scaled && scaled[1] === e0 && Number(scaled[2]) < 1) || (lowered && lowered[1] === e0) || (raised && raised[1] === e1) || (vec[0] !== undefined && vec[1] !== undefined && Number(vec[0]) >= Number(vec[1])))
+      bad.push(`${f}: smoothstep(${e0}, ${e1}, ...)`);
+  }
   for (const m of src.matchAll(/pow\(\s*\(([^()]*-[^()]*)\)\s*\*[^,]*,\s*2\.0\s*\)/g)) bad.push(`${f}: ${m[0]}`);
 }
 if (bad.length) { console.error('check-glsl: undefined GLSL\n' + bad.join('\n')); process.exit(1); }

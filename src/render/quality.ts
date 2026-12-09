@@ -58,6 +58,8 @@ export class DynamicResolution {
   private calmNow = 0;
   /** Called when the lowest scale still misses the target for 6 s without a break: the tier is too high here. */
   onFloor?: () => void;
+  /** The last half second ran within budget: a slow spell has passed. */
+  get recovered(): boolean { return this.calmNow > 0.5; }
   enabled = true;
   min = 0.5;
   private apply: (scale: number) => void;

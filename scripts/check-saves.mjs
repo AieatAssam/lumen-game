@@ -85,17 +85,24 @@ await scenario('r8 major 3: a missed Well is no lesson learned', {}, async ({ pa
   check('r8 major 3: a Well cast 4.5 m from the soaring Tempest, facing away, lands under it and downs it', m === 'downed', m);
 });
 
-await scenario('r9 minor: an automatic tier drop waits for the warnings to clear', {}, async ({ page, ready, pt }) => {
-  await page.goto(`${base}?menu=0&biome=forest`); await ready(); await page.waitForTimeout(800);
-  const t0 = await page.evaluate(() => window.__lumen.dbg.tier());
-  // A slam winding up over the player: its warning is drawn.
-  await pt(() => { const p = window.__lumen.pt, s = p.boss.s; p.game.respawn(p.arena.x0 + 20); s.mode = 'slamTele'; s.t = 0; s.slamX = p.arena.x0 + 20; });
-  await page.waitForTimeout(150);
-  const during = await page.evaluate(() => { window.__lumen.dbg.dynres.onFloor(); return { tier: window.__lumen.dbg.tier(), due: window.__lumen.pt.tierDue, drawn: window.__lumen.dbg.tele.drawn.length }; });
-  await pt(() => { const s = window.__lumen.pt.boss.s; s.mode = 'dormant'; s.t = 0; });
-  await page.waitForFunction(() => !window.__lumen.pt.tierDue, null, { timeout: 20000 }).catch(() => {});
-  const after = await page.evaluate(() => window.__lumen.dbg.tier());
-  check('r9 minor: a drop asked for under a live warning waits, then happens once it clears', t0 !== 'low' && during.drawn > 0 && during.tier === t0 && during.due && after !== t0, JSON.stringify({ t0, during, after }));
+await scenario('r9/r10 minor: every tier step waits for the warnings to clear; a drop no longer needed is dropped', {}, async ({ page, ready, pt }) => {
+  for (const [kind, slow] of [['auto drop, still slow', true], ['auto drop, frame rate recovered', false], ['benchmark step', null]]) {
+    await page.goto(`${base}?menu=0&biome=forest&r=${slow}`); await ready(); await page.waitForTimeout(800);
+    const t0 = await page.evaluate(() => window.__lumen.dbg.tier());
+    await pt(() => { const p = window.__lumen.pt, s = p.boss.s; p.game.respawn(p.arena.x0 + 20); s.mode = 'slamTele'; s.t = 0; s.slamX = p.arena.x0 + 20; });
+    await page.waitForTimeout(150);
+    // Slow frames are held (or calm ones) for as long as the check runs.
+    await page.evaluate((slow) => { const d = window.__lumen.dbg.dynres; if (slow !== null) setInterval(() => { d.calmNow = slow ? 0 : 1; }, 5); }, slow);
+    const during = await page.evaluate((bench) => { const d = window.__lumen.dbg; if (bench) d.benchStep('low'); else d.dynres.onFloor(); return { tier: d.tier(), drawn: d.tele.drawn.length }; }, slow === null);
+    await page.waitForTimeout(300);
+    const still = await page.evaluate(() => window.__lumen.dbg.tier());
+    await pt(() => { const s = window.__lumen.pt.boss.s; s.mode = 'dormant'; s.t = 0; });
+    await page.waitForFunction(() => !window.__lumen.pt.tierDue && window.__lumen.dbg.tele.drawn.length === 0, null, { timeout: 20000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const after = await page.evaluate(() => window.__lumen.dbg.tier());
+    const want = slow === false ? after === t0 : after !== t0;
+    check(`r10 minor ${kind}: asked under a live warning, nothing steps while it is drawn; then ${slow === false ? 'nothing steps' : 'it steps'}`, t0 !== 'low' && during.drawn > 0 && during.tier === t0 && still === t0 && want, JSON.stringify({ t0, during, still, after }));
+  }
 });
 
 await scenario('r10 major 3: a jump-dash through every positional trigger registers it', {}, async ({ page, ready, pt }) => {
@@ -125,6 +132,28 @@ await scenario('r10 major 4: the first gap a jump cannot cross is taught before 
   const g = await pt(() => { const p = window.__lumen.pt, g = p.level.dashGaps()[0]; p.game.respawn(g[0] - 10); return g; });
   let txt = ''; for (let i = 0; i < 30 && !/Too far/.test(txt); i++) { await page.waitForTimeout(200); txt = await pt(() => window.__lumen.pt.promptText); }
   check(`r10 major 4: before the gap at ${g[0]}-${g[1]} the prompt says jump, then dash in the air`, /Too far to jump/.test(txt), txt);
+});
+
+await scenario('r10 minor: a Well detonation and the burning field reach an open boss inside them, in every biome', {}, async ({ page, ready, pt }) => {
+  const OPEN = { forest: 'recover', city: 'stuck', caverns: 'stunned', peaks: 'grounded', core: 'open' };
+  for (const [biome, mode] of Object.entries(OPEN)) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&r=area`); await ready(); await page.waitForTimeout(800);
+    const out = {};
+    for (const src of ['well', 'burn']) {
+      await pt(() => { const p = window.__lumen.pt; p.game.respawn(p.arena.x0 + 12); });
+      await page.waitForTimeout(300);
+      out[src] = await pt(([mode, src]) => {
+        const p = window.__lumen.pt, g = p.game, s = p.boss.s; s.x = p.arena.x0 + 20; s.mode = mode; s.t = 0.01; if (src === 'well') s.y = p.arena.floor + 1; s.open = undefined;
+        if ('low' in (p.boss.S ?? {})) s.y = p.boss.S.low;
+        const hp = s.hp, y = p.arena.floor + 1;
+        if (src === 'well') g.well = { x: s.x, y, t: 99, r: 4 }; else g.burn = { x: s.x, y, t: 0, next: 0 };
+        return hp;
+      }, [mode, src]);
+      await page.waitForTimeout(120);
+      out[src] = await pt((hp) => hp - window.__lumen.pt.boss.s.hp, out[src]);
+    }
+    check(`r10 minor ${biome}: the Well's detonation and the burning field hurt the open boss inside them`, out.well > 0 && out.burn > 0, JSON.stringify(out));
+  }
 });
 
 await scenario('r7 major 2: power-ups and health through Quit and Continue', { stored: run({ upgrades: { energy: 3 }, rev: 2 }) }, async ({ page, ready, pt, storedRun }) => {

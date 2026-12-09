@@ -350,8 +350,15 @@ export class Game {
     const id = ++this.strikeId, r = NOVA.burnR;
     this.enemies?.strike(b.x - r, b.x + r, b.y, NOVA.burnDamage * this.dmgK, this.facing, id, this.onEnemyHit, true);
     this.flyers?.strike(b.x - r, b.x + r, b.y, NOVA.burnDamage * this.dmgK, this.facing, id, this.onEnemyHit);
-    // The core's heart burns too when it hangs within the field's own reach.
-    if (this.boss && 'nova' in this.boss) this.boss.nova(b.x, b.y, NOVA.burnR, NOVA.burnDamage * this.dmgK, id, this.onEnemyHit);
+    this.bossArea(b.x, b.y, r, NOVA.burnDamage * this.dmgK, id);
+  }
+
+  /** An area strike (the burning field, the Well's detonation) reaches the boss too, by the boss's own hit rule: the
+   * Heart by its distance from the centre, the others as a swing across the area would. */
+  private bossArea(x: number, y: number, r: number, dmg: number, id: number): void {
+    const b = this.boss; if (!b) return;
+    if ('nova' in b) b.nova(x, y, r, dmg, id, this.onEnemyHit);
+    else b.strike(x - r, x + r, y, dmg, this.facing, id, this.onEnemyHit);
   }
 
   /** Arc: chain lightning from the figure through the nearest live targets (crawlers, flyers, an open boss core). */
@@ -386,6 +393,7 @@ export class Game {
     const id = ++this.strikeId;
     this.enemies?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage * this.dmgK, this.facing, id, this.onEnemyHit, true);
     this.flyers?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage * this.dmgK, this.facing, id, this.onEnemyHit);
+    this.bossArea(w.x, w.y, w.r, WELL.damage * this.dmgK, id);
     if (this.wellLevel >= 3) { this.shield = WELL.shield; this.shieldT = WELL.shieldTime; }
     this.hitStop = Math.max(this.hitStop, 0.07); this.trauma = Math.min(1, this.trauma + 0.6);
     this.onWell?.('boom', w.x, w.y);

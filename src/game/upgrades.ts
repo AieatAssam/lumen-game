@@ -3,7 +3,7 @@
 import { COMBAT } from './combat.ts';
 import { Progression, UPGRADES } from './progression.ts';
 
-const BASE = { attackDamage: COMBAT.attackDamage, dashDamage: COMBAT.dashDamage, maxHealth: COMBAT.maxHealth, attackCooldown: COMBAT.attackCooldown, dashCooldown: COMBAT.dashCooldown, dashTime: COMBAT.dashTime, dashChain: COMBAT.dashChain };
+const BASE = { attackDamage: COMBAT.attackDamage, dashDamage: COMBAT.dashDamage, maxHealth: COMBAT.maxHealth, attackCooldown: COMBAT.attackCooldown, dashCooldown: COMBAT.dashCooldown, attackTime: COMBAT.attackTime, dashTime: COMBAT.dashTime, dashChain: COMBAT.dashChain };
 
 /** Light radius multiplier for the player light: +20 % per level. */
 export const RADIUS_PER_LEVEL = 0.2;
@@ -16,6 +16,8 @@ export function applyUpgrades(p: Progression, overcharge = false): number {
   COMBAT.maxHealth = BASE.maxHealth + lv('energy');
   COMBAT.attackCooldown = BASE.attackCooldown * (1 - 0.15 * lv('cooldown'));
   COMBAT.dashCooldown = BASE.dashCooldown * (1 - 0.15 * lv('cooldown'));
+  // The swing itself quickens with its cooldown (else its 0.3 s would gate every rank past the first to one cadence).
+  COMBAT.attackTime = Math.min(BASE.attackTime, COMBAT.attackCooldown);
   COMBAT.dashTime = BASE.dashTime * (lv('dashLong') ? 1.4 : 1);
   COMBAT.dashChain = lv('dashChain') ? 3 : BASE.dashChain;
   if (overcharge) { COMBAT.attackDamage *= 2; COMBAT.dashDamage *= 2; }

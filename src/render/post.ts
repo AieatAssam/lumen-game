@@ -25,7 +25,7 @@ class LensEffect extends Effect {
         vec2 h = fract(sin(vec2(dot(c, vec2(127.1, 311.7)), dot(c, vec2(269.5, 183.3))) + seed) * 43758.5453);
         float r = mix(0.08, 0.35, h.y);
         float d = length(fract(g) - 0.25 - 0.5 * h);
-        return step(0.72, h.x) * smoothstep(r, r * 0.4, d) * (0.4 + 0.6 * h.y);
+        return step(0.72, h.x) * (1.0 - smoothstep(r * 0.4, r, d)) * (0.4 + 0.6 * h.y);
       }
       void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
         vec2 a = vec2(uv.x * 1.777, uv.y);
@@ -398,10 +398,10 @@ export interface PostChain {
   passes: Record<'normal' | 'ssao' | 'vol' | 'dof' | 'particles' | 'motion' | 'bloom' | 'grade' | 'impact' | 'water' | 'fxaa', { enabled: boolean }>;
 }
 
-/** The post chain; a throw part way disposes the composer it had made (and the passes added to it) before rethrowing. */
+/** The post chain; a throw part way disposes each pass once (one the composer holds, by the composer). A throw part way disposes the composer it had made (and the passes added to it) before rethrowing. */
 export function createPost(...a: Parameters<typeof buildPost>): PostChain {
   made = undefined;
-  try { return buildPost(...a); } catch (e) { (made as EffectComposer | undefined)?.dispose(); adding?.dispose(); made = undefined; adding = undefined; throw e; }
+  try { return buildPost(...a); } catch (e) { const m = made as EffectComposer | undefined; if (adding && !m?.passes.includes(adding)) adding.dispose(); m?.dispose(); made = undefined; adding = undefined; throw e; }
 }
 let made: EffectComposer | undefined, adding: Pass | undefined;
 function buildPost(
@@ -414,7 +414,12 @@ function buildPost(
   const AA = new URLSearchParams(location.search).get('aa') ?? 'fxaa';
   const gradeLUT = biome === 'city' ? cityLUT : biome === 'caverns' ? cavernsLUT : biome === 'peaks' ? peaksLUT : biome === 'core' ? coreLUT : ashForestLUT;
   const composer = made = new EffectComposer(renderer, { frameBufferType: hdrType(), multisampling: AA === 'msaa' ? Number(new URLSearchParams(location.search).get('msaa') ?? 2) : 0 });
-  { const add = composer.addPass.bind(composer); composer.addPass = (p: Pass, i?: number) => { adding = p; add(p, i); adding = undefined; }; } // a pass whose add throws is freed too
+  { const add = composer.addPass.bind(composer); composer.addPass = (p: Pass, i?: number) => {
+    adding = p; add(p, i);
+    const w = window as unknown as { __failPass?: number; __passDisposed?: number }; // checks only: a throw after the composer took the pass
+    if (w.__failPass && !--w.__failPass) { const d = p.dispose.bind(p); w.__passDisposed = 0; p.dispose = () => { w.__passDisposed!++; d(); }; throw new Error('test: a pass failing after insertion'); }
+    adding = undefined;
+  }; } // a pass whose add throws is freed too
   composer.addPass(new RenderPass(scene, camera));
   if (afterRender) composer.addPass(afterRender); // the city's water, drawn over this frame's opaque copy
 
