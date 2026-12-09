@@ -1,3 +1,4 @@
+import { logEvent } from '../playtest';
 import * as THREE from 'three';
 import { Player } from '../render/player';
 import { LEVEL, type Ground } from '../world/terrain';
@@ -153,11 +154,13 @@ export class Game {
   /** The gust over the body now (storm peaks): strength 0..1, its warning, and the zone's start (NaN: none). */
   readonly gust = { k: 0, warn: false, zone: NaN };
   get simTime(): number { return this.tick * DT; }
+  /** Playtest fast-forward: the frame-time cap scales with it (every tick still runs). */
+  speed = 1;
   get grounded(): boolean { return this.move.grounded; }
 
   /** Advances simulation by real frame time. Returns the interpolation factor for rendering. */
   advance(frameDt: number, sample: (time: number) => RawInput): number {
-    this.acc += Math.min(frameDt, MAX_FRAME);
+    this.acc += Math.min(frameDt, MAX_FRAME * this.speed);
     while (this.acc >= DT) {
       this.acc -= DT;
       const raw = sample(this.simTime); // per tick, so scripted demos are independent of frame timing
@@ -388,6 +391,7 @@ export class Game {
 
   /** A fall into a pit: same as dying in a fight, except that Phoenix sets the figure back on the last ground it stood on. */
   die(): void {
+    logEvent('death', { x: +this.x.toFixed(1), y: +this.y.toFixed(1), hp: this.combat.hp, boss: this.boss?.s.mode });
     this.impact(this.x, this.y, 0.6, 'hurt'); this.onHurt?.();
     if (!phoenixSaves(this.ups)) { this.respawn(); return; }
     this.respawn(this.ground.height(this.safeX) > this.ground.killY(this.safeX) + 0.3 ? this.safeX : this.checkpoint); // never onto a lift's lava

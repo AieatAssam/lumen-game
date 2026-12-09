@@ -32,6 +32,8 @@ export class TouchControls {
   private readonly held = new Set<Btn>();
   private readonly tapped = new Set<Btn>();
   private pausePressed = false;
+  /** Kindle taps, latched apart from the per-tick taps (the shrine check reads it once a frame, after the ticks). */
+  private interactTap = false;
   private readonly root: HTMLDivElement;
   private readonly btn = new Map<Btn | 'pause', HTMLDivElement>();
   private readonly ring: HTMLDivElement; private readonly knob: HTMLDivElement;
@@ -72,6 +74,7 @@ export class TouchControls {
     d.addEventListener('pointerdown', (e) => {
       d.setPointerCapture(e.pointerId); d.classList.add('down'); e.preventDefault(); this.onTouch?.();
       if (b === 'pause') { this.pausePressed = true; return; }
+      if (b === 'interact') { this.interactTap = true; return; }
       this.held.add(b); this.tapped.add(b);
     });
     d.addEventListener('pointerup', up); d.addEventListener('pointercancel', up);
@@ -132,6 +135,6 @@ export class TouchControls {
   /** The pause button was pressed since the last call. */
   takePause(): boolean { const p = this.pausePressed; this.pausePressed = false; return p; }
   /** Interact (the shrine) was tapped since the last call. */
-  takeInteract(): boolean { const t = this.tapped.has('interact'); this.tapped.delete('interact'); return t; }
-  clear(): void { this.held.clear(); this.tapped.clear(); this.move = 0; this.pausePressed = false; }
+  takeInteract(): boolean { const t = this.interactTap; this.interactTap = false; return t; }
+  clear(): void { this.held.clear(); this.tapped.clear(); this.move = 0; this.pausePressed = false; this.interactTap = false; }
 }

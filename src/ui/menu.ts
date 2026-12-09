@@ -1,3 +1,4 @@
+import { logEvent } from '../playtest';
 import { FireText, FireLabel, styleForLuminance, type FireStyle } from './fireText';
 import { autoTier, runtime, setTierSetting, tierSetting } from '../render/quality';
 import { BINDINGS, keyName, padName, type GameAction, type MenuAction, type Device } from '../game/input';
@@ -40,8 +41,8 @@ export class Menu {
 
   get open(): boolean { return this.screen !== null; }
 
-  show(s: Screen): void { this.stack = []; this.screen = s; this.sel = 0; this.build(); }
-  close(): void { this.screen = null; this.clear(); }
+  show(s: Screen): void { this.stack = []; this.screen = s; this.sel = 0; this.build(); logEvent('menu', { screen: s }); }
+  close(): void { if (this.screen) logEvent('menuClose', { screen: this.screen }); this.screen = null; this.clear(); }
 
   private go(s: Screen): void { this.stack.push(this.screen!); this.screen = s; this.sel = 0; this.build(); }
   private back(): void { const prev = this.stack.pop(); if (prev) { this.screen = prev; this.sel = 0; this.build(); } }

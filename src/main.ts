@@ -10,6 +10,7 @@ import { QUALITY, DynamicResolution, TARGET_MS, autoTier, setAutoTier, tierSetti
 import { LevelData, normalizeSeed, START_X, LEVEL_CHUNKS, type Biome } from './world/levelgen';
 import { fatal, probeCaps } from './render/caps';
 import { TouchControls } from './ui/touch';
+import { logEvent, playtest } from './playtest';
 import { Particles, spawnParams, TIER_CAPACITY, type Tier } from './render/particles';
 import { worldUniforms } from './render/materials';
 import { VolumetricPass } from './render/volumetric';
@@ -97,12 +98,16 @@ if (q.get('biome') === 'core') progression.enterCore();
 const biome: Biome = progression.biome;
 const music = new Music(biome);
 /** Writes the run; false when storage refuses (blocked, quota): play goes on unsaved. */
-const save = (): boolean => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(progression.toJSON())); return true; } catch { return false; } };
+const save = (): boolean => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(progression.toJSON())); logEvent('save', { biome: progression.biome, checkpoint: progression.checkpoint }); return true; } catch { logEvent('saveFailed'); return false; } };
 
 declare global { interface Window { __lumen: { seed: number; ready: boolean; benchMeshes?: () => { label: string; ms: number }[]; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
 // ?step=1: the simulation only advances to window.__lumen.target (set by capture scripts), so frame strips
 // sample exact, consecutive simulation times regardless of how slowly the headless browser renders.
 const stepMode = q.get('step') === '1';
+/** Playtest parameters ride along on the game's own navigations (biome changes, quit, New Game). */
+const carry = ['playtest', 'speed', 'tier', 'agent'].filter((k) => q.has(k)).map((k) => `${k}=${q.get(k)}&`).join('');
+/** ?speed=N (playtests): the whole game runs N times faster, every tick still stepped. */
+const speed = Math.max(1, Math.min(16, Number(q.get('speed')) || 1));
 window.__lumen = { seed, ready: false, programs: 0, draws: 0, frameMs: 0, fxMs: { sim: 0, draw: 0 }, time: 0, target: 0, px: 0.5, py: 0.5, audio: () => ({ state: music.state, rms: music.rms() }), fx: () => fx.debugCounts(), screen: () => menu.screen };
 
 await initRapier();
@@ -161,6 +166,8 @@ if (off.has('shadowupdate')) { renderer.shadowMap.autoUpdate = false; renderer.s
 const baseFov = camera.fov = 18 / Math.max(1, Number(q.get('zoom') ?? 1) || 1);
 const startX = demo && q.get('at') === null ? DEMOS[demo].startX : q.get('at') === null && saved?.checkpoint ? saved.checkpoint : safeStart(START_X + (Number(q.get('at')) || 0));
 const game = new Game(world.ground, world.player, camera, startX);
+game.speed = speed;
+playtest.clock = () => game.simTime;
 const stream = streamLevel(world, game.phys, startX);
 // Respawn far away: the light goes out at once, the checkpoint's chunks build behind the dark in larger slices, and
 // the light comes back when they are done, so the build never shows as a stall.
@@ -201,7 +208,7 @@ const arena = world.level.arena;
 const boss = biome === 'city' ? new UndertowActor(scene, fx, arena, arena.x0 + 22, seed) : biome === 'caverns' ? new GeodeActor(scene, fx, arena, arena.x0 + 24, seed)
   : biome === 'peaks' ? new TempestActor(scene, fx, arena, arena.x0 + 24, seed) : biome === 'core' ? new HeartActor(scene, fx, arena, arena.x0 + 24, seed) : new BossActor(scene, fx, arena, arena.x0 + 32, seed);
 game.boss = boss;
-game.onRespawn = () => boss.reset();
+game.onRespawn = () => { boss.reset(); logEvent('respawn', { x: game.x, y: game.y, hp: game.combat.hp, checkpoint: game.checkpoint, safeX: game.safeX }); };
 // Continue after this biome's boss died: it stays dead (not drawn, not simulated) and the exit stays open.
 function restoreBossDown(): void {
   game.boss = undefined; boss.s.mode = 'dead' as never; boss.s.hp = 0;
@@ -213,7 +220,7 @@ if (boss instanceof HeartActor) {
   boss.onPour = (k) => { const o = music.effectsBus(); if (o) sfxPour(o, k); };
 }
 if ('onBolt' in boss) boss.onBolt = () => music.thunder(40, true, game.worldScale); // its own bolts, close overhead
-game.onCheckpoint = (x) => { progression.checkpoint = x; save(); };
+game.onCheckpoint = (x) => { progression.checkpoint = x; save(); logEvent('checkpoint', { x }); };
 // Per simulation tick (not per frame, so a slow frame cannot carry the body past a mote or a landmark): motes drift
 // and are gathered; passing close (or dashing through) relights a landmark for good, and it drops its motes once.
 /** Drops motes; any the pool cannot hold are banked at once. */
@@ -290,7 +297,7 @@ boss.onDeath = (x, y) => {
   else if (biome === 'caverns') { progression.powers.add('well'); applyArc(); }
   else if (biome === 'peaks') { progression.powers.add('dilation'); applyArc(); }
   else if (biome === 'core') { progression.done = true; const o = music.effectsBus(); if (o) sfxNova(o); music.resolve(); }
-  bossDeadT = 0; progression.bossDown = true;
+  bossDeadT = 0; progression.bossDown = true; logEvent('bossDeath', { biome, powers: [...progression.powers] });
   save();
 };
 scene.add(world.player.flash, world.player.arc);
@@ -369,6 +376,15 @@ if (touch.active) live.device = 'touch'; // a phone: touch names and layout unti
 touch.onTouch = () => { live.device = 'touch'; if (music.state !== 'running') music.start(); };
 // After leaving a menu, input held from before is ignored until every control is released (no accidental jump).
 let gate = false;
+/** This biome's scripted boss fighter (checks, captures, and the playtest agent's fights). */
+const bossInput = (t: number): RawInput => {
+  const f = Math.round(t * 60), n = game.nova;
+  if (biome === 'city') return undertowAgent(boss.s as UndertowState, game.x, game.facing, arena, f);
+  if (biome === 'caverns') return geodeAgent(boss.s as GeodeState, game.x, game.facing, arena, f, game.arcCd === 0);
+  if (biome === 'peaks') return tempestAgent(boss.s as TempestState, game.x, game.facing, arena, f, game.arcCd === 0, game.wellCd === 0 && !game.well, WELL.cast);
+  if (biome === 'core') return heartAgent(boss.s as HeartState, game.x, game.facing, arena, f, { arc: game.arcCd === 0, well: game.wellCd === 0 && !game.well, nova: n.level > 0 && n.cd === 0 && n.t < 0, charging: n.t >= 0 && n.t < novaCharge(n.level) }, WELL.cast);
+  return { ...bossAgent(boss.s as BossState, game.x, game.facing, arena, f), dash: false };
+};
 const sample = (t: number): RawInput => {
   if (fxMode === 'nova') return { move: 0, jump: false, attack: false, dash: false, nova: t > 0.5 && t < 2.1 }; // ?fx=nova&nova=1: one scripted burst
   if (demo === 'boss') return { ...bossAgent(boss.s as BossState, game.x, game.facing, arena, Math.round(t * 60)), dash: false };
@@ -386,6 +402,7 @@ const sample = (t: number): RawInput => {
   if (q.get('trun') && t >= Number(q.get('trun'))) return { move: 1, jump: false, attack: false, dash: false, time: t < Number(q.get('trun')) + 0.05 }; // capture: dilate and run right
   if (q.get('wcast') && t >= Number(q.get('wcast')) && t < Number(q.get('wcast')) + 0.05) return { move: 0, jump: false, attack: false, dash: false, well: true }; // capture: a Gravity Well at a set time
   if (q.get('cast') && t >= Number(q.get('cast')) && t < Number(q.get('cast')) + 0.05) return { move: 0, jump: false, attack: false, dash: false, arc: true }; // capture: one Arc cast at a set time
+  playtest.tick?.(t);
   const r = live.sample();
   if (!gate) return r;
   if (!r.jump && r.move === 0 && !r.attack && !r.dash && !r.arc && !r.well && !r.time && !r.nova) gate = false;
@@ -425,15 +442,15 @@ const menu = new Menu(ft, ui, music, {
   },
   newGame: () => {
     // A loaded run is replaced: clear it and load a fresh forest.
-    if (saved || biome !== 'forest' || seed !== urlSeed) { try { localStorage.removeItem(SAVE_KEY); } catch { /* blocked */ } location.href = `${location.pathname}?seed=${urlSeed}&menu=0`; return; }
+    if (saved || biome !== 'forest' || seed !== urlSeed) { try { localStorage.removeItem(SAVE_KEY); } catch { /* blocked */ } location.href = `${location.pathname}?${carry}seed=${urlSeed}&menu=0`; return; }
     started = true; menu.close(); gate = true; save();
   },
   continueGame: () => { started = true; menu.close(); gate = true; },
   canNewGamePlus: () => !!saved?.done,
-  newGamePlus: () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(saved!.newGamePlus().toJSON())); } catch { /* blocked */ } location.href = `${location.pathname}?seed=${seed}&menu=0`; },
+  newGamePlus: () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(saved!.newGamePlus().toJSON())); } catch { /* blocked */ } location.href = `${location.pathname}?${carry}seed=${seed}&menu=0`; },
   canContinue: () => !!saved,
   resume: () => { menu.close(); gate = true; },
-  quit: () => { save(); location.href = `${location.pathname}?seed=${seed}`; }, // the main menu, never straight back into play
+  quit: () => { save(); location.href = `${location.pathname}?${carry}seed=${seed}`; }, // the main menu, never straight back into play
 }, () => live.device);
 const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : biome === 'caverns' ? 'Deep under the city the crystals sleep. Wake them.' : biome === 'peaks' ? 'Above the clouds the beacons are cold. Light them through the storm.' : biome === 'core' ? 'Beneath everything, the heart of the world is going out. Outshine it.' : undefined);
 const moteCounter = new MoteCounter(ft);
@@ -618,6 +635,15 @@ fx.compile();
   scene.remove(sample); sample.geometry.dispose();
 }
 if (q.get('nocloak') === '1') world.player.setCloakVisible(false);
+const ptPx = new Uint8Array(4); let ptLum = -1;
+// Playtest API: what the in-page agent and the harness read (game state, level data, this biome's boss fighter).
+(window.__lumen as unknown as Record<string, unknown>).pt = {
+  game, level: world.level, arena, biome, boss, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
+  events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
+  get leaving() { return leaving; }, get bossDeadT() { return bossDeadT; }, get started() { return started; }, get lum() { return ptLum; },
+  get veil() { return Number(veil.style.opacity || 0); }, get flood() { return Number(flood.style.opacity || 0); },
+  mem: () => ({ ...renderer.info.memory, programs: renderer.info.programs?.length ?? 0, heap: (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0, draws: drawCalls }),
+};
 window.__lumen.state = () => ({ x: +game.x.toFixed(2), hp: game.combat.hp, motes: progression.motes, total: progression.total, lum: +luminance.toFixed(3), relit: progression.relit.size, boss: boss.s.mode, bossHp: boss.s.hp, bossX: +boss.s.x.toFixed(1), bossMesh: boss.mesh.position.toArray().map((v) => +v.toFixed(1)), bossVis: boss.mesh.visible, phase: boss.s.phase, dash: game.dashUnlocked, flash: biome === 'peaks' ? +(world as Peaks).lightning.flash.toFixed(3) : 0, key: +world.moon.intensity.toFixed(2), py: +game.y.toFixed(2), live: motes.debug() });
 const timer = new THREE.Timer();
 timer.connect(document); // a hidden tab's time is not caught up on return
@@ -642,8 +668,8 @@ function ending(dt: number): void {
   if (!creditLabel && t > H + 9) creditLabel = new FireLabel('Lumen   ·   made by light and hand   ·   thank you for playing', size * 0.6, styleForLuminance(1));
   if (creditLabel) { creditAlpha = Math.min(1, creditAlpha + dt * 0.5); creditLabel.alpha = creditAlpha * (1 - THREE.MathUtils.smoothstep(t, H + 17, H + 19)); ft.add(creditLabel, window.innerWidth / 2, window.innerHeight * 0.4); }
   if (t > H + 19 && !leaving) {
-    leaving = true; veil.style.transition = 'opacity 1.5s ease-in'; veil.style.opacity = '1';
-    setTimeout(() => { location.href = `${location.pathname}?seed=${seed}`; }, 1600);
+    leaving = true; logEvent('ending'); veil.style.transition = 'opacity 1.5s ease-in'; veil.style.opacity = '1';
+    setTimeout(() => { location.href = `${location.pathname}?${carry}seed=${seed}`; }, 1600);
   }
 }
 const glide = q.get('glide') !== null ? Number(q.get('glide')) : -1;
@@ -681,7 +707,7 @@ function frame(): void {
   if (contextLost) { requestAnimationFrame(frame); return; }
   const f0 = performance.now();
   timer.update();
-  const dt = stepMode ? Math.max(0, window.__lumen.target - game.simTime + 1e-6) : timer.getDelta();
+  const dt = stepMode ? Math.max(0, window.__lumen.target - game.simTime + 1e-6) : timer.getDelta() * speed;
   const t = still ? 0 : stepMode ? game.simTime : timer.getElapsed();
   const frameMs = timer.getDelta() * 1000;
   if (!stepMode) { dynres.update(frameMs); if (loadBench) loadBenchFrame(frameMs); }
@@ -809,10 +835,10 @@ function frame(): void {
   // The caverns' end climbs out into the storm peaks.
   // The peaks' end descends into the core.
   if (biome !== 'core' && bossDeadT > 4 && running && game.x > arena.x1 - 4 && !leaving) {
-    leaving = true; if (biome === 'forest') progression.enterCity(); else if (biome === 'city') progression.enterCaverns(); else if (biome === 'caverns') progression.enterPeaks(); else progression.enterCore();
+    leaving = true; logEvent('transition', { from: biome }); if (biome === 'forest') progression.enterCity(); else if (biome === 'city') progression.enterCaverns(); else if (biome === 'caverns') progression.enterPeaks(); else progression.enterCore();
     const hand = save() ? '' : `#run=${encodeURIComponent(JSON.stringify(progression.toJSON()))}`; // storage refused: carry the run in the URL
     veil.style.transition = 'opacity 1.2s ease-in'; veil.style.opacity = '1';
-    setTimeout(() => { location.href = `${location.pathname}?seed=${seed}&menu=0${hand}`; }, 1300);
+    setTimeout(() => { location.href = `${location.pathname}?${carry}seed=${seed}&menu=0${hand}`; }, 1300);
   }
   if (endLabel) {
     endAlpha = bossDeadT < (biome === 'core' ? HEART.deathTime + 17 : 11) ? Math.min(1, endAlpha + dt * 0.5) : Math.max(0, endAlpha - dt * 0.4);
@@ -892,7 +918,7 @@ function frame(): void {
     const op = novaOrb.position;
     if (running && game.x > novaX + 1) { const k = 1 - Math.exp(-dt * 2.5); op.x += (game.x - op.x) * k; op.y += (game.y + 0.6 - op.y) * k; }
     if (Math.hypot(game.x - op.x, game.y - op.y) < 1.6) {
-      novaOrb.visible = false; progression.powers.add('nova'); applyArc(); save();
+      novaOrb.visible = false; progression.powers.add('nova'); applyArc(); save(); logEvent('unlock', { power: 'nova' });
       fx.shockwave(op.x, op.y - 1.2, 0, 1); world.player.flashAt(op.x, op.y, 80);
     }
   }
@@ -926,6 +952,11 @@ function frame(): void {
   post.motion(camera, frames < 3);
   post.composer.render();
   ft.render(renderer);
+  if (playtest.on && frames % 20 === 0) { // playtests: mean brightness of a 6x4 grid of the finished frame (black-frame check)
+    const gl = renderer.getContext(), c = renderer.domElement; let sum = 0;
+    for (let i = 0; i < 24; i++) { gl.readPixels(Math.floor(c.width * ((i % 6) + 0.5) / 6), Math.floor(c.height * (Math.floor(i / 6) + 0.5) / 4), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, ptPx); sum += ptPx[0] + ptPx[1] + ptPx[2]; }
+    ptLum = sum / (24 * 3 * 255);
+  }
   drawCalls = window.__lumen.draws = renderer.info.render.calls;
   cpuMs += (performance.now() - t0 - cpuMs) * 0.05;
   if (overlayOn && frames % 6 === 0) {

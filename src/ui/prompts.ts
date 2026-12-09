@@ -1,3 +1,4 @@
+import { logEvent } from '../playtest';
 import { FireText, FireLabel, styleForLuminance } from './fireText';
 import { actionKeys } from './menu';
 import type { Device } from '../game/input';
@@ -11,7 +12,7 @@ export const OPENING = 'Carry the light forward. Relight the dead world.';
 export interface PromptCtx {
   x: number; vx: number; grounded: boolean; y: number; device: Device;
   /** Events seen so far in this run, latched by the game loop: 'move' 'jump' 'shortHop' 'wallSlide' 'wallJump' 'ledge' 'mote' 'shrine' 'upgrade'. */
-  seen: ReadonlySet<string>;
+  seen: Set<string>;
   /** The biome's boss is down and its exit is open (not in the core, whose ending follows). */
   exitOpen?: boolean;
   ledgeTop: number;
@@ -100,6 +101,7 @@ export class PromptHUD {
   private openingAlpha = 0;
   private openingDone = false;
   private elapsed = 0;
+  private upgradeT = 0;
 
   constructor(private ft: FireText, private readonly openingText = OPENING) {}
 
@@ -124,6 +126,9 @@ export class PromptHUD {
 
     // One prompt line: fade out the old, then fade in the new.
     const want = visible ? firstActive(c) : undefined;
+    // A suggestion, not a lesson: once read (5 s on screen), it is done, bought or not (it used to return every time
+    // motes became affordable again).
+    if (want?.id === 'upgrade' && this.line && this.lineText === want.text(c.device) && (this.upgradeT += dt) > 5) c.seen.add('upgrade');
     const text = want ? want.text(c.device) : '';
     if (this.line && text !== this.lineText) {
       this.lineAlpha = Math.max(0, this.lineAlpha - dt * 3);
@@ -131,6 +136,7 @@ export class PromptHUD {
     } else if (text) {
       if (!this.line) {
         this.line = fitLabel(text, Math.min(30, Math.max(17, small * 0.034)), style, w);
+        logEvent('prompt', { id: want!.id });
         this.lineText = text;
         this.lineAlpha = 0;
       }
