@@ -7,7 +7,7 @@
 // and calls the storm down in bolts until a Gravity Well under it drags it out of the sky: only the Well brings it down.
 import { mulberry32 } from '../rng.ts';
 import type { Arena } from './boss.ts';
-import { hitZones, zone, type Zone } from './hazards.ts';
+import { hitZones, lane, warn, zone, type Zone } from './hazards.ts';
 
 export const TEMPEST = {
   hp: 30,
@@ -54,8 +54,15 @@ export function tempestHeartY(s: TempestState): number { return s.mode === 'grou
 
 /** Player hitboxes live this tick (px: player x, h: feet above the floor). */
 export function tempestHits(s: TempestState, px: number, h: number, hit: (fromX: number) => void): void { hitZones(s, tempestZones(s), px, h, hit); }
-export function tempestZones(s: TempestState): Zone[] {
+export function tempestZones(s: TempestState, a?: Arena): Zone[] {
   const T = TEMPEST, z: Zone[] = [];
+  if (a) {
+    if (s.mode === 'diveTele') z.push(...lane(s.x, 0, T.diveH, a)); // it turns to the player until it goes
+    if (s.mode === 'dive') z.push(...lane(s.x - s.dir * T.diveHalf, s.dir, T.diveH, a));
+    if (s.mode === 'boltTele' || s.mode === 'soarTele' || s.mode === 'bolt' || s.mode === 'soarBolt') for (const m of s.marks) z.push(warn(m - T.boltR, m + T.boltR, Infinity));
+    if (s.mode === 'galeTele') z.push(...lane(s.x, 0, T.ballH, a));
+    if (s.mode === 'gale' || s.mode === 'stagger') s.balls.forEach((b, k) => z.push(...lane(b, k ? 1 : -1, T.ballH, a)));
+  }
   if (s.mode === 'dive') z.push(zone(s.x, T.diveHalf + 0.2, T.diveH, s.x - s.dir));
   if ((s.mode === 'bolt' || s.mode === 'soarBolt') && s.t < T.boltLive) for (const m of s.marks) z.push(zone(m, T.boltR, Infinity, m));
   if (s.mode === 'gale' || s.mode === 'stagger') for (const b of s.balls) z.push(zone(b, T.ballHalf + 0.2, T.ballH, b + (b < s.x ? 1 : -1)));
@@ -74,6 +81,7 @@ export function stepTempest(s: TempestState, dt: number, px: number, alive: bool
   const T = TEMPEST;
   s.t += dt;
   const lo = arena.x0 + 3, hi = arena.x1 - 2.5;
+  if (s.mode !== 'gale' && s.mode !== 'stagger') s.balls = [-1e9, 1e9]; // spent with the gale: a later stagger wakes none
   if (s.mode === 'gale' || s.mode === 'stagger') { s.balls[0] -= T.ballSpeed * dt; s.balls[1] += T.ballSpeed * dt; }
   const toward = (y: number, k = 4) => { s.y += (y - s.y) * Math.min(1, k * dt); };
   switch (s.mode) {

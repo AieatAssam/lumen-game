@@ -4,7 +4,7 @@
 // away from a slam, jump its shockwaves and the sweep, stand in the gaps of the ember rain), and its core is only
 // open to strikes while it recovers from a slam or staggers. Erasable TypeScript only.
 import { mulberry32 } from '../rng.ts';
-import { hitZones, zone, type Zone } from './hazards.ts';
+import { hitZones, lane, warn, zone, type Zone } from './hazards.ts';
 
 export const BOSS = {
   hp: 18,
@@ -71,8 +71,15 @@ export function phaseFor(hp: number): number { return hp > (BOSS.hp * 2) / 3 ? 0
  */
 export function bossHits(s: BossState, px: number, h: number, hit: (fromX: number) => void): void { hitZones(s, bossZones(s), px, h, hit); }
 /** The Warden's hitboxes live now. */
-export function bossZones(s: BossState): Zone[] {
+export function bossZones(s: BossState, a?: Arena): Zone[] {
   const z: Zone[] = [];
+  // Windups, from their first tick: where the attack will land (the rain: its marks; the gaps between are safe).
+  if (a) {
+    if (s.mode === 'slamTele') z.push(warn(s.slamX - BOSS.slamR, s.slamX + BOSS.slamR, BOSS.slamH), ...lane(s.slamX, 0, BOSS.waveH, a));
+    if (s.mode === 'sweepTele') z.push(warn(s.x - BOSS.sweepReach, s.x + BOSS.sweepReach, BOSS.sweepH)); // it turns to face the player until it swings
+    if (s.mode === 'rainTele' || s.mode === 'rain') for (const m of s.marks) z.push(warn(m - BOSS.rainR, m + BOSS.rainR, Infinity));
+    for (const w of s.waves) if (w.live) z.push(...lane(w.x, w.dir, BOSS.waveH, a)); // a wave's lane stays drawn until it is spent
+  }
   if (s.mode === 'slam') z.push(zone(s.slamX, BOSS.slamR, BOSS.slamH, s.slamX));
   if (s.mode === 'sweep') { const a = s.x - 0.8 * s.dir, b = s.x + BOSS.sweepReach * s.dir; z.push({ x0: Math.min(a, b), x1: Math.max(a, b), h: BOSS.sweepH, from: s.x }); }
   if (s.mode === 'rain' && s.t < BOSS.rainLive) for (const m of s.marks) z.push(zone(m, BOSS.rainR, Infinity, m));

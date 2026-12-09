@@ -79,7 +79,7 @@ export class UndertowActor {
   }
   get dead(): boolean { return this.s.mode === 'dead'; }
   /** The hitboxes live now and the floor they stand on: drawn as telegraphs (render/telegraph.ts) on every tier. */
-  zones(): Zone[] { return undertowZones(this.s); }
+  zones(): Zone[] { return undertowZones(this.s, this.arena); }
   get floor(): number { return this.arena.floor; }
   get glow(): number { return this.dead ? Math.exp(-this.deathT * 0.9) * sstep(this.deathT, 0, 0.1) : 0; }
   get glowX(): number { return this.coreP.x; }

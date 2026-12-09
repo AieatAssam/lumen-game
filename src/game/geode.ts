@@ -7,7 +7,7 @@
 // phase it rears whenever it opens: only Arc finishes it.
 import { mulberry32 } from '../rng.ts';
 import type { Arena } from './boss.ts';
-import { hitZones, zone, type Zone } from './hazards.ts';
+import { hitZones, lane, warn, zone, type Zone } from './hazards.ts';
 
 export const GEODE = {
   hp: 24,
@@ -51,8 +51,15 @@ export function geodeHeartY(s: GeodeState): number { return s.mode === 'sing' ||
 
 /** Player hitboxes live this tick (px: player x, h: feet above the floor). */
 export function geodeHits(s: GeodeState, px: number, h: number, hit: (fromX: number) => void): void { hitZones(s, geodeZones(s), px, h, hit); }
-export function geodeZones(s: GeodeState): Zone[] {
+export function geodeZones(s: GeodeState, a?: Arena): Zone[] {
   const G = GEODE, z: Zone[] = [];
+  if (a) {
+    if (s.mode === 'chargeTele') z.push(...lane(s.x, 0, G.chargeH, a)); // it turns to the player until it goes
+    if (s.mode === 'charge') z.push(...lane(s.x - s.dir * G.chargeHalf, s.dir, G.chargeH, a));
+    if (s.mode === 'fallTele' || s.mode === 'fall') for (const m of s.marks) z.push(warn(m - G.fallR, m + G.fallR, G.fallH));
+    if (s.mode === 'singTele') z.push(...lane(s.x, 0, G.ringH, a));
+    if (s.mode === 'sing' || s.mode === 'stagger') s.rings.forEach((r, k) => z.push(...lane(r, k ? 1 : -1, G.ringH, a))); // ring 0 rolls left, ring 1 right
+  }
   if (s.mode === 'charge') z.push(zone(s.x, G.chargeHalf + 0.2, G.chargeH, s.x - s.dir));
   if (s.mode === 'fall') for (const m of s.marks) z.push(zone(m, G.fallR, G.fallH, m));
   if (s.mode === 'sing' || s.mode === 'stagger') for (const r of s.rings) z.push(zone(r, G.ringHalf + 0.2, G.ringH, r + (r < s.x ? 1 : -1)));
@@ -63,7 +70,9 @@ export function stepGeode(s: GeodeState, dt: number, px: number, alive: boolean,
   const G = GEODE;
   s.t += dt;
   const lo = arena.x0 + 3, hi = arena.x1 - 2.5;
-  // Rings roll on through a stagger, off the arena's ends.
+  // Rings roll on through a stagger straight out of the song, off the arena's ends; once the song is over they are gone
+  // (a later stagger does not wake rings that stopped where they were: no attack without its windup).
+  if (s.mode !== 'sing' && s.mode !== 'stagger') s.rings = [-1e9, 1e9];
   if (s.mode === 'sing' || s.mode === 'stagger') { s.rings[0] -= G.ringSpeed * dt; s.rings[1] += G.ringSpeed * dt; }
   switch (s.mode) {
     case 'dead': return;

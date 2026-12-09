@@ -32,19 +32,26 @@ try {
         // Checked on the next drawn frame: a visible telegraph mesh over the player's x.
         requestAnimationFrame(() => {
           const on = []; window.__lumen.dbg.scene.traverse((o) => { if (o.userData.telegraph && o.visible) on.push(o); });
-          h.covered = on.length > 0 && (before || over());
+          h.covered = on.length > 0 && before; // drawn already on the frame before the hit (the windup's warning), not after
         });
         g.combat.hp = Math.max(g.combat.hp, 2); return dmg(amount, fromX);
       };
       window.__sid = 1e6; g.respawn((a.x0 + a.x1) / 2);
+      const foot = g.y - g.ground.height(g.x);
+      // Moved, not respawned (a respawn grants invulnerability and would dodge the very hits counted here).
+      const tp = (x) => { const y = g.ground.height(x) + foot; g.phys.teleport(x, y); g.x = g.prevX = x; g.y = g.prevY = y; };
       const t0 = performance.now();
-      while (performance.now() - t0 < 70000) {
+      while (performance.now() - t0 < 90000) {
         await new Promise((r) => setTimeout(r, 250));
         g.combat.hp = 5;
-        if (Math.random() < 0.15) g.respawn(a.x0 + 4 + Math.random() * (a.x1 - a.x0 - 8)); // wander the arena: every attack finds the player
+        if (Math.random() < 0.15) tp(a.x0 + 4 + Math.random() * (a.x1 - a.x0 - 8)); // wander the arena: every attack finds the player
+        // Walk into a warned zone now and then (a careless player): every attack gets its chance to land.
+        const w = g.boss && !g.boss.dead ? g.boss.zones().filter((z) => z.warn) : [];
+        if (w.length && Math.random() < 0.5) { const z = w[Math.floor(Math.random() * w.length)]; tp(Math.max(a.x0 + 1, Math.min(a.x1 - 1, z.x0 + Math.random() * (z.x1 - z.x0)))); }
         // Wear the boss down (strikes across the arena at a few heights) so it goes through every phase and its later attacks.
         if (Math.random() < 0.3 && g.boss && !g.boss.dead) for (const y of [0.5, 1.5, 2.5, 3.5, 5]) g.boss.strike(a.x0, a.x1, g.boss.floor + y, 1, 1, ++window.__sid, () => {});
         if (g.boss && g.boss.s.hp <= 1) g.boss.s.hp = 2; // never killed: the fight goes on
+        if (g.boss && 'phase' in g.boss.s) g.boss.s.phase = Math.min(2, Math.floor((performance.now() - t0) / 20000)); // through every phase's attacks
       }
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       return { particlesOff: fx.off, hits };
@@ -52,11 +59,9 @@ try {
     const bossHits = r.hits.filter((h) => h.mode !== 'enemy');
     const bare = bossHits.filter((h) => !h.covered);
     const modes = [...new Set(bossHits.map((h) => h.mode))];
-    check(`C2 (r5) ${biome}: with particles off, every boss hit had a visible mesh telegraph over the player`, r.particlesOff && bossHits.length > 0 && bare.length === 0, `${bossHits.length} hits, uncovered ${JSON.stringify(bare.slice(0, 3))}, modes ${modes.join(',')}`);
+    check(`C2 (r5) ${biome}: with particles off, every boss hit had a visible mesh telegraph over the player on the frame before it landed`, r.particlesOff && bossHits.length > 0 && bare.length === 0, `${bossHits.length} hits, uncovered ${JSON.stringify(bare.slice(0, 3))}, modes ${modes.join(',')}`);
     const missing = WANT[biome].filter((m) => !modes.includes(m));
-    // Reported, not required: wandering does not draw out every attack. Every hit is decided from the zone list the
-    // telegraph draws (game/hazards.ts hitZones), so an attack not sampled here is covered by construction.
-    console.log(`  ${biome}: attacks sampled ${modes.join(',')}${missing.length ? `; not sampled ${missing.join(',')}` : ''}`);
+    check(`C2 (r6) ${biome}: every damaging attack landed at least once`, missing.length === 0, missing.length ? `not seen: ${missing.join(',')}` : modes.join(','));
     check(`${biome}: no page errors`, errors.length === 0, errors.slice(0, 2).join(' | '));
     await page.close();
   }

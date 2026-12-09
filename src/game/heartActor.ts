@@ -83,7 +83,7 @@ export class HeartActor {
   cull(camX: number): void { const show = Math.abs(camX - this.s.x) < 70 && !(this.dead && this.deathT > HEART.deathTime); this.mesh.visible = this.corona.visible = show; }
   get dead(): boolean { return this.s.mode === 'dead'; }
   /** The hitboxes live now and the floor they stand on: drawn as telegraphs (render/telegraph.ts) on every tier. */
-  zones(): Zone[] { return heartZones(this.s); }
+  zones(): Zone[] { return heartZones(this.s, this.arena); }
   get floor(): number { return this.arena.floor; }
   /** How out-shone it is (0..1); 1 once it is dead. */
   get fill(): number { return this.dead ? 1 : heartFill(this.s); }

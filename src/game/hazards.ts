@@ -2,12 +2,18 @@
 // warning (render/telegraph.ts) on every tier, so no attack's only cue is particles and the two cannot drift apart.
 /** A live hitbox: x0..x1, up to height h above the floor (Infinity: any height); a hit knocks back from `from`.
  * `once` (a travelling wave): the hit spends this zone only, not the attack. */
-export interface Zone { x0: number; x1: number; h: number; from: number; once?: () => void }
+export interface Zone { x0: number; x1: number; h: number; from: number; once?: () => void; /** A warning only (the windup): drawn, never hurts. */ warn?: boolean }
 
 export const zone = (x: number, half: number, h: number, from: number, once?: () => void): Zone => ({ x0: x - half, x1: x + half, h, from, once });
 
 /** The first zone holding the player (x px, feet h above the floor) lands: one hit per attack (s.landed). */
 export function hitZones(s: { landed: boolean }, zones: Zone[], px: number, h: number, hit: (fromX: number) => void): void {
   if (s.landed) return;
-  for (const z of zones) if (px > z.x0 && px < z.x1 && h < z.h) { if (z.once) z.once(); else s.landed = true; hit(z.from); return; }
+  for (const z of zones) if (!z.warn && px > z.x0 && px < z.x1 && h < z.h) { if (z.once) z.once(); else s.landed = true; hit(z.from); return; }
 }
+
+/** A warning zone: where an attack whose windup has begun will hurt. */
+export const warn = (x0: number, x1: number, h: number): Zone => ({ x0: Math.min(x0, x1), x1: Math.max(x0, x1), h, from: 0, warn: true });
+/** The lane a travelling attack starting at x will sweep, to the arena's end in direction dir (both ways: dir 0). */
+export const lane = (x: number, dir: number, h: number, a: { x0: number; x1: number }): Zone[] =>
+  dir === 0 ? [warn(a.x0, a.x1, h)] : [warn(x, dir > 0 ? a.x1 : a.x0, h)];

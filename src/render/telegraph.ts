@@ -15,11 +15,11 @@ const frag = /* glsl */ `uniform vec3 uColor; uniform float uK; uniform float uT
 interface Slot { col: THREE.Mesh; strip: THREE.Mesh; mat: THREE.ShaderMaterial }
 export class Telegraphs {
   private readonly slots: Slot[] = [];
-  private readonly flashes: { z: Zone; floor: number; t: number; life: number }[] = [];
   private time = 0;
   /** For checks: zones drawn this frame, in world units (x0, x1, floor, top). */
   readonly drawn: { x0: number; x1: number; y0: number; y1: number }[] = [];
-  constructor(private readonly scene: THREE.Scene) {}
+  // The pool is made up front (hidden) so the shader warm-up behind the menu compiles it: no attack compiles mid-fight.
+  constructor(private readonly scene: THREE.Scene) { for (let i = 0; i < 16; i++) { const s = this.slot(i); s.col.visible = s.strip.visible = false; } }
 
   private slot(i: number): Slot {
     if (this.slots[i]) return this.slots[i];
@@ -33,23 +33,18 @@ export class Telegraphs {
     return (this.slots[i] = { col, strip, mat });
   }
 
-  /** A one-tick hitbox (a strider's discharge): shown for `life` seconds from now. */
-  flash(z: Zone, floor: number, life = 0.35): void { this.flashes.push({ z, floor, t: 0, life }); }
-
-  update(dt: number, zones: Zone[], floor: number): void {
+  /** Every zone of the attacks under way (windup warnings dimmer and pulsing, live hitboxes full), each on its floor. */
+  update(dt: number, zones: { z: Zone; floor: number }[]): void {
     this.time += dt;
-    for (const f of this.flashes) f.t += dt;
-    for (let i = this.flashes.length - 1; i >= 0; i--) if (this.flashes[i].t > this.flashes[i].life) this.flashes.splice(i, 1);
-    const all = [...zones.map((z) => ({ z, floor, k: 1 })), ...this.flashes.map((f) => ({ z: f.z, floor: f.floor, k: 1 - f.t / f.life }))];
     this.drawn.length = 0;
-    all.forEach(({ z, floor: y0, k }, i) => {
+    zones.forEach(({ z, floor: y0 }, i) => {
       const s = this.slot(i), w = Math.max(0.2, z.x1 - z.x0), h = Number.isFinite(z.h) ? Math.max(0.3, z.h) : 7, x = (z.x0 + z.x1) / 2;
       s.col.position.set(x, y0, 0.02); s.col.scale.set(w, h, 1);
       s.strip.position.set(x, y0 + 0.03, 0); s.strip.scale.set(w, 1.4, 1);
-      s.mat.uniforms.uK.value = k; s.mat.uniforms.uTime.value = this.time;
+      s.mat.uniforms.uK.value = z.warn ? 0.45 + 0.2 * Math.sin(this.time * 9) : 1; s.mat.uniforms.uTime.value = this.time;
       s.col.visible = s.strip.visible = true;
       this.drawn.push({ x0: z.x0, x1: z.x1, y0, y1: y0 + h });
     });
-    for (let i = all.length; i < this.slots.length; i++) this.slots[i].col.visible = this.slots[i].strip.visible = false;
+    for (let i = zones.length; i < this.slots.length; i++) this.slots[i].col.visible = this.slots[i].strip.visible = false;
   }
 }

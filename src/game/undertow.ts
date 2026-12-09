@@ -7,7 +7,7 @@
 // fences meet. Arc does not exist until it dies. Erasable TypeScript only.
 import { mulberry32 } from '../rng.ts';
 import type { Arena } from './boss.ts';
-import { hitZones, zone, type Zone } from './hazards.ts';
+import { hitZones, lane, warn, zone, type Zone } from './hazards.ts';
 
 export const UNDERTOW = {
   hp: 20,
@@ -54,8 +54,14 @@ export function undertowCoreX(s: UndertowState): number { return s.mode === 'stu
 
 /** Player hitboxes live this tick (px: player x, h: feet above the floor). */
 export function undertowHits(s: UndertowState, px: number, h: number, hit: (fromX: number) => void): void { hitZones(s, undertowZones(s), px, h, hit); }
-export function undertowZones(s: UndertowState): Zone[] {
+export function undertowZones(s: UndertowState, a?: Arena): Zone[] {
   const U = UNDERTOW, z: Zone[] = [];
+  if (a) {
+    if (s.mode === 'spearTele' || s.mode === 'spear') for (const x of s.spears) z.push(warn(x - U.spearR, x + U.spearR, U.spearH));
+    if (s.mode === 'sweepTele') z.push(...lane(s.x, 0, U.sweepH, a)); // it turns to the player until it goes
+    if (s.mode === 'sweep') z.push(...lane(s.sweepX, s.dir, U.sweepH, a));
+    if (s.mode === 'fenceTele' || s.mode === 'fence') z.push(warn(s.fence[0] - U.fenceHalf, s.meet, U.fenceH), warn(s.meet, s.fence[1] + U.fenceHalf, U.fenceH));
+  }
   if (s.mode === 'spear') for (const x of s.spears) z.push(zone(x, U.spearR, U.spearH, x));
   if (s.mode === 'sweep') z.push(zone(s.sweepX, U.sweepHalf + 0.2, U.sweepH, s.sweepX - s.dir));
   if (s.mode === 'fence') for (const f of s.fence) z.push(zone(f, U.fenceHalf + 0.2, U.fenceH, f + (f < s.meet ? -1 : 1)));

@@ -264,7 +264,6 @@ async function runBiome(): Promise<() => void> {
     demo || fxMode ? [] : q.get('swarm') ? Array.from({ length: 22 }, (_, i) => START_X + Number(q.get('at') || 0) + Number(q.get('swarm')) + i * 0.8) : levelChunks((c) => c.swarm));
   game.enemies = crawlers;
   const tele = new Telegraphs(scene); // every damaging zone drawn as geometry, on every tier
-  crawlers.onShock = (z, f) => tele.flash(z, f);
   const levelFlyers: number[] = [];
   for (let i = 0; i < LEVEL_CHUNKS; i++) levelFlyers.push(...world.level.chunk(i).flyers);
   dense(levelFlyers, 2.5);
@@ -1074,7 +1073,7 @@ async function runBiome(): Promise<() => void> {
     const t0 = performance.now();
     if (frames > 20 && glide >= 0) streamStats.work.push(t0 - w0);
     renderer.info.reset();
-    tele.update(dt, game.boss && !game.boss.dead ? game.boss.zones() : [], game.boss?.floor ?? 0);
+    tele.update(dt, [...(game.boss && !game.boss.dead ? game.boss.zones().map((z) => ({ z, floor: game.boss!.floor })) : []), ...crawlers.zones()]);
     blob.visible = !quality.moonShadow;
     if (blob.visible) {
       const gp = world.player.group.position, gy = world.ground.height(gp.x), h = Math.max(0, gp.y - gy);
