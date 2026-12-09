@@ -4,6 +4,9 @@
 /** Total motes that bring Luminance to 1. */
 export const LUM_MOTES = 240;
 
+/** Technique credit version written with every save. */
+export const TECH_V = 2;
+
 /** Luminance 0..1 from total motes collected. Slow at first, then steady: a power curve with exponent 1.6. */
 export function luminanceFor(totalMotes: number): number {
   const x = Math.min(1, Math.max(0, totalMotes / LUM_MOTES));
@@ -66,6 +69,8 @@ export interface ProgressionJSON {
   ng?: number;
   /** Write count of this run (v2): a save never replaces one with a higher revision (another tab, a newer handoff). */
   rev?: number;
+  /** Technique credit version: 2 from 471a4e0 (a ground dash off a lip no longer counts as jumpdash). */
+  tv?: number;
 }
 
 /** New Game Plus rounds are capped: each adds a full set of enemies. */
@@ -128,7 +133,7 @@ export class Progression {
   }
 
   toJSON(): ProgressionJSON {
-    return { v: 2, seed: this.seed, bossDown: this.bossDown, rev: this.rev, biome: this.biome, checkpoint: this.checkpoint, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken], ups: [...this.ups], upsTaken: [...this.upsTaken], techs: [...this.techs], done: this.done, ng: this.ng };
+    return { v: 2, tv: TECH_V, seed: this.seed, bossDown: this.bossDown, rev: this.rev, biome: this.biome, checkpoint: this.checkpoint, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken], ups: [...this.ups], upsTaken: [...this.upsTaken], techs: [...this.techs], done: this.done, ng: this.ng };
   }
 
   /** A saved run, validated field by field: anything malformed falls back to its default rather than reaching the
@@ -145,7 +150,7 @@ export class Progression {
     p.seed = okSeed(j.seed) ? j.seed! : j.v === 1 && okSeed(v1Seed) ? v1Seed : 1; // v1 kept no seed: the URL's
     p.upgrades = {};
     if (j.upgrades && typeof j.upgrades === 'object') for (const [k, v] of Object.entries(j.upgrades)) if (UPGRADES.some((u) => u.id === k)) p.upgrades[k] = Math.floor(num(v, 0));
-    p.powers = new Set(strs(j.powers)); p.relit = new Set(strs(j.relit)); p.taken = new Set(strs(j.taken)); p.ups = new Set(strs(j.ups)); p.upsTaken = new Set(strs(j.upsTaken)); p.techs = new Set(strs(j.techs)); p.done = j.done === true; p.ng = Math.min(MAX_NG, Math.floor(num(j.ng, 0)));
+    p.powers = new Set(strs(j.powers)); p.relit = new Set(strs(j.relit)); p.taken = new Set(strs(j.taken)); p.ups = new Set(strs(j.ups)); p.upsTaken = new Set(strs(j.upsTaken)); p.techs = new Set(strs(j.techs)); if (j.tv !== TECH_V) p.techs.delete('jumpdash'); /* an older save may hold a false jumpdash */ p.done = j.done === true; p.ng = Math.min(MAX_NG, Math.floor(num(j.ng, 0)));
     // v1 kept no boss flag: a biome's boss is down when the power it yields is held (the core's Heart ends the run).
     p.bossDown = j.v === 2 ? j.bossDown === true : p.biome === 'core' ? p.done : p.powers.has(BOSS_POWER[p.biome]); // a finished v1 Core run: the Heart is down
     p.rev = Math.floor(num(j.rev, 0));

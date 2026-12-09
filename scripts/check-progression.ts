@@ -128,3 +128,7 @@ import { applyUpgrades, shrineRows } from '../src/game/upgrades.ts';
 // Review 3, A2: a finished v1 Core save keeps the Heart down.
 { const p = Progression.fromJSON({ v: 1, biome: 'core', powers: ['dash', 'arc', 'well', 'dilation', 'nova'], done: true } as never); assert.ok(p.bossDown, 'a done v1 Core run has the Heart down'); }
 console.log('check-progression: v1 Core done keeps the Heart down');
+// Review 15, major 1: a save from before technique version 2 loses its (possibly false) jumpdash; a current one keeps it.
+{ const old = Progression.fromJSON({ v: 2, biome: 'caverns', techs: ['jump', 'jumpdash'] } as never); assert.deepEqual([...old.techs], ['jump'], 'an old save drops jumpdash');
+  const p = new Progression(); p.techs.add('jumpdash'); const back = Progression.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))); assert.ok(back.techs.has('jumpdash'), 'a current save keeps jumpdash'); }
+console.log('check-progression: pre-v2 technique credit is dropped on load');

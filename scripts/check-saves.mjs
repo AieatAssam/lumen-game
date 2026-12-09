@@ -322,7 +322,39 @@ await scenario('r14 major 2: a lethal hit mid-jump over a pit, water or lava rev
       check(`r14 major 2 ${biome} ${q.kind} ${q.x0.toFixed(1)}: Phoenix after a lethal hit mid-jump leaves the player standing on safe ground (or is kept)`, r.hitAt !== null && (!r.spent || (r.safe && r.stood && !r.fell)), JSON.stringify(r));
     }
   }
+  // r15 major 2: standing on the lip, a lethal hit from the land side; the revive must not slide over the edge.
+  for (const biome of ['city', 'core']) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&r=phxlip`); await ready(); await page.waitForTimeout(800);
+    const r = await pt(async () => {
+      const p = window.__lumen.pt, g = p.game, L = p.level, w = (ms) => new Promise((r) => setTimeout(r, ms));
+      let q = null; for (let x = 40; x < p.arena.x0 - 10 && !q; x += 0.5) { const k = L.pitAt(x); if (k && !k.shallow) q = k; }
+      for (let x = q.x0 - 0.3; x > q.x0 - 4; x -= 0.25) { g.respawn(x); await w(300); if (g.grounded && g.footingSafe(g.x, g.y) && g.x < q.x0) break; } // the nearest standing spot on the lip
+      g.ups.add('phoenix'); g.combat.hp = 1; g.combat.invuln = 0; g.combat.dashT = 0;
+      const r0 = g.respawns; g.damagePlayer(5, g.x - 1); const spent = !g.ups.has('phoenix'), x0 = g.x;
+      await w(2000);
+      return { pit: q.x0, x0, x: +g.x.toFixed(2), spent, stood: g.grounded, fell: g.respawns > r0 + (spent && g.x !== x0 ? 1 : 0), safe: g.footingSafe(g.x, g.y) };
+    });
+    check(`r15 major 2 ${biome}: a lethal hit on the lip toward the pit: Phoenix leaves the player standing, not sliding in`, r.spent && r.stood && !r.fell && r.safe && r.x < r.pit, JSON.stringify(r));
+  }
   check('r14 major 2: Phoenix revived after lethal hits in the sweep', revived >= 8, `${revived}`);
+});
+
+await scenario('r15 major 3: the Well blast damages everything its pull holds, cast low and mid-air', {}, async ({ page, ready, pt }) => {
+  for (const biome of ['forest', 'city', 'peaks']) for (const lift of [0.4, 3.2]) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&well=1&r=wellb`); await ready(); await page.waitForTimeout(800);
+    const r = await pt(async (lift) => {
+      const p = window.__lumen.pt, g = p.game, w = (ms) => new Promise((r) => setTimeout(r, ms));
+      const xs = p.crawlerXs().filter((x) => x > 15).sort((a, b) => a - b); if (!xs.length) return null;
+      const cx = xs[0]; g.respawn(cx - 5); g.combat.invuln = 99; await w(200);
+      const hits = []; const orig = g.onEnemyHit; g.onEnemyHit = (h) => { hits.push(+h.x.toFixed(1)); orig(h); };
+      g.well = { x: cx, y: p.level.height(cx) + lift, t: 0, r: 4 };
+      let held = 0;
+      while (g.well) { const T = []; g.enemies?.arcTargets(T, () => {}); g.flyers?.arcTargets(T, () => {}); held = T.filter((t) => Math.hypot(t.x - g.well.x, t.y - g.well.y) <= g.well.r).length; await new Promise((r) => requestAnimationFrame(r)); g.combat.invuln = 99; }
+      g.onEnemyHit = orig;
+      return { held, hits: hits.length };
+    }, lift);
+    check(`r15 major 3 ${biome} well ${lift} m up: every foe held at the blast takes damage`, !!r && r.held > 0 && r.hits >= r.held, JSON.stringify(r));
+  }
 });
 
 await scenario('r13 major 2: a fresh run that walks into the first foes without ever jumping sees Strike before first contact', {}, async ({ page, ready, pt }) => {

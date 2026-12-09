@@ -402,9 +402,12 @@ export class Game {
     };
     if (w.t < WELL.hold) { this.enemies?.held(grab); this.flyers?.held(grab); if (this.boss && 'well' in this.boss) this.boss.well(w.x, w.r); return; }
     const id = ++this.strikeId;
-    this.enemies?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage * this.dmgK, this.facing, id, this.onEnemyHit, true);
-    this.flyers?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage * this.dmgK, this.facing, id, this.onEnemyHit);
-    this.bossArea(w.x, w.y, w.r, WELL.damage * this.dmgK, id, false); // the Well's detonation: a closed, high Heart is out of it
+    // The blast takes the pull's own circle: everything the Well holds (aloft or not) is in it.
+    const T: ArcTarget[] = [], dmg = WELL.damage * this.dmgK;
+    this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit);
+    if (this.boss && !('nova' in this.boss)) this.boss.arcTargets(T, this.onEnemyHit);
+    for (const t of T) if (Math.hypot(t.x - w.x, t.y - w.y) <= w.r) t.hit(dmg, Math.sign(t.x - w.x) || this.facing, id);
+    this.bossArea(w.x, w.y, w.r, dmg, id, false); // a closed, high Heart is out of it; one id, so a boss in both is hit once
     if (this.wellLevel >= 3) { this.shield = WELL.shield; this.shieldT = WELL.shieldTime; }
     this.hitStop = Math.max(this.hitStop, 0.07); this.trauma = Math.min(1, this.trauma + 0.6);
     this.onWell?.('boom', w.x, w.y);
@@ -433,6 +436,7 @@ export class Game {
     const here = this.groundUnder(this.x, this.y), back = !here && this.footingSafe(this.safeX, this.safeY);
     if ((!here && !back) || !phoenixSaves(this.ups)) return false;
     if (back) this.respawn(this.safeX, this.safeY);
+    this.move.vx = 0; this.move.vy = 0; this.knock = 0; this.hurtT = 0; // the lethal hit's shove is spent: it ends where it rose, straight down at most
     this.combat.hp = COMBAT.maxHealth; this.combat.invuln = COMBAT.invulnTime; // burning, at full light
     const T: ArcTarget[] = [], id = ++this.strikeId;
     this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
