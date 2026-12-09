@@ -21,6 +21,8 @@ try {
     const r = await page.evaluate(async () => {
       const pt = window.__lumen.pt, g = pt.game, tele = window.__lumen.dbg.tele, fx = window.__lumen.dbg.fx, a = pt.arena;
       const hits = [];
+      // Review 6, minor 7: the telegraph material was compiled with the other shaders, before any attack (none drawn yet).
+      const warm = tele.drawn.length === 0 && !!window.__lumen.dbg.renderer.properties.get(tele.slots[0].mat).currentProgram;
       const dmg = g.damagePlayer.bind(g);
       g.damagePlayer = (amount, fromX) => {
         const s = g.boss?.s, forestWave = pt.biome === 'forest' && !['slam', 'sweep', 'rain'].includes(s?.mode);
@@ -54,8 +56,9 @@ try {
         if (g.boss && 'phase' in g.boss.s) g.boss.s.phase = Math.min(2, Math.floor((performance.now() - t0) / 20000)); // through every phase's attacks
       }
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      return { particlesOff: fx.off, hits };
+      return { particlesOff: fx.off, hits, warm };
     });
+    check(`r6 minor 7 ${biome}: the telegraph shader is compiled at warm-up, before the first attack`, r.warm);
     const bossHits = r.hits.filter((h) => h.mode !== 'enemy');
     const bare = bossHits.filter((h) => !h.covered);
     const modes = [...new Set(bossHits.map((h) => h.mode))];

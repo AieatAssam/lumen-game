@@ -61,7 +61,7 @@ export function tempestZones(s: TempestState, a?: Arena): Zone[] {
     if (s.mode === 'dive') z.push(...lane(s.x - s.dir * T.diveHalf, s.dir, T.diveH, a));
     if (s.mode === 'boltTele' || s.mode === 'soarTele' || s.mode === 'bolt' || s.mode === 'soarBolt') for (const m of s.marks) z.push(warn(m - T.boltR, m + T.boltR, Infinity));
     if (s.mode === 'galeTele') z.push(...lane(s.x, 0, T.ballH, a));
-    if (s.mode === 'gale' || s.mode === 'stagger') s.balls.forEach((b, k) => z.push(...lane(b, k ? 1 : -1, T.ballH, a)));
+    if (s.mode === 'gale' || s.mode === 'stagger') s.balls.forEach((b, k) => z.push(...lane(b, k ? 1 : -1, T.ballH, a, T.ballHalf + 0.2)));
   }
   if (s.mode === 'dive') z.push(zone(s.x, T.diveHalf + 0.2, T.diveH, s.x - s.dir));
   if ((s.mode === 'bolt' || s.mode === 'soarBolt') && s.t < T.boltLive) for (const m of s.marks) z.push(zone(m, T.boltR, Infinity, m));

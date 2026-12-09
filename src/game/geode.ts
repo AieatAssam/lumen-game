@@ -58,7 +58,7 @@ export function geodeZones(s: GeodeState, a?: Arena): Zone[] {
     if (s.mode === 'charge') z.push(...lane(s.x - s.dir * G.chargeHalf, s.dir, G.chargeH, a));
     if (s.mode === 'fallTele' || s.mode === 'fall') for (const m of s.marks) z.push(warn(m - G.fallR, m + G.fallR, G.fallH));
     if (s.mode === 'singTele') z.push(...lane(s.x, 0, G.ringH, a));
-    if (s.mode === 'sing' || s.mode === 'stagger') s.rings.forEach((r, k) => z.push(...lane(r, k ? 1 : -1, G.ringH, a))); // ring 0 rolls left, ring 1 right
+    if (s.mode === 'sing' || s.mode === 'stagger') s.rings.forEach((r, k) => z.push(...lane(r, k ? 1 : -1, G.ringH, a, G.ringHalf + 0.2))); // ring 0 rolls left, ring 1 right
   }
   if (s.mode === 'charge') z.push(zone(s.x, G.chargeHalf + 0.2, G.chargeH, s.x - s.dir));
   if (s.mode === 'fall') for (const m of s.marks) z.push(zone(m, G.fallR, G.fallH, m));

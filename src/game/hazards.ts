@@ -15,5 +15,5 @@ export function hitZones(s: { landed: boolean }, zones: Zone[], px: number, h: n
 /** A warning zone: where an attack whose windup has begun will hurt. */
 export const warn = (x0: number, x1: number, h: number): Zone => ({ x0: Math.min(x0, x1), x1: Math.max(x0, x1), h, from: 0, warn: true });
 /** The lane a travelling attack starting at x will sweep, to the arena's end in direction dir (both ways: dir 0). */
-export const lane = (x: number, dir: number, h: number, a: { x0: number; x1: number }): Zone[] =>
-  dir === 0 ? [warn(a.x0, a.x1, h)] : [warn(x, dir > 0 ? a.x1 : a.x0, h)];
+export const lane = (x: number, dir: number, h: number, a: { x0: number; x1: number }, half = 0): Zone[] =>
+  dir === 0 ? [warn(a.x0, a.x1, h)] : [warn(x - dir * (half + 0.2), dir > 0 ? a.x1 : a.x0, h)]; // from the hitbox's back edge

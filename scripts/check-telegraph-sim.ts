@@ -31,6 +31,7 @@ for (const [biome, B] of Object.entries(BOSSES)) {
       t += DT;
       if (rnd() < 0.01) target = arena.x0 + 2 + rnd() * (arena.x1 - arena.x0 - 4);
       px += Math.sign(target - px) * Math.min(Math.abs(target - px), 6 * DT);
+      if (rnd() < 0.004) px = target = arena.x0 + 2 + rnd() * (arena.x1 - arena.x0 - 4); // a dash or knockback: anywhere at once
       h = rnd() < 0.002 ? 1.5 : Math.max(0, h - 4 * DT);
       B.step(s, DT, px, true, arena);
       if (s.mode !== prev) { if (/Tele$/.test(s.mode)) teleAt = t; prev = s.mode; }

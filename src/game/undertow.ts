@@ -59,7 +59,7 @@ export function undertowZones(s: UndertowState, a?: Arena): Zone[] {
   if (a) {
     if (s.mode === 'spearTele' || s.mode === 'spear') for (const x of s.spears) z.push(warn(x - U.spearR, x + U.spearR, U.spearH));
     if (s.mode === 'sweepTele') z.push(...lane(s.x, 0, U.sweepH, a)); // it turns to the player until it goes
-    if (s.mode === 'sweep') z.push(...lane(s.sweepX, s.dir, U.sweepH, a));
+    if (s.mode === 'sweep') z.push(...lane(s.sweepX, s.dir, U.sweepH, a, U.sweepHalf + 0.2));
     if (s.mode === 'fenceTele' || s.mode === 'fence') z.push(warn(s.fence[0] - U.fenceHalf, s.meet, U.fenceH), warn(s.meet, s.fence[1] + U.fenceHalf, U.fenceH));
   }
   if (s.mode === 'spear') for (const x of s.spears) z.push(zone(x, U.spearR, U.spearH, x));

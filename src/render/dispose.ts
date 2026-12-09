@@ -52,3 +52,18 @@ export function disposeBiome(o: { gpu: boolean; scenes: THREE.Object3D[]; compos
   for (const h of [...o.holders, o.composer.passes]) disposeDeep(h, seen, 5); // before the composer forgets its passes
   o.composer.dispose(); // every pass, its materials and render targets (postprocessing disposes a pass's own disposables)
 }
+
+/** A tier step: every material reachable from these roots lets go of its compiled programs (the material object stays
+ * and recompiles on its next draw, for the new tier only), so the programs held match a fresh load of the tier. */
+export function releasePrograms(roots: unknown[]): void {
+  const seen = new Set<object>();
+  const walk = (v: unknown, depth: number): void => {
+    if (!v || typeof v !== 'object' || seen.has(v) || depth < 0) return;
+    if (v instanceof THREE.WebGLRenderer || v instanceof Node || v instanceof AudioNode || ArrayBuffer.isView(v) || v instanceof THREE.Texture || v instanceof THREE.BufferGeometry || v instanceof THREE.WebGLRenderTarget) return;
+    seen.add(v);
+    if (v instanceof THREE.Material) { v.dispose(); return; }
+    if (v instanceof THREE.Object3D) { v.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const x of Array.isArray(m) ? m : [m]) walk(x, 0); }); }
+    for (const x of Array.isArray(v) ? v : v instanceof Map ? [...v.values()] : Object.values(v)) walk(x, depth - 1);
+  };
+  for (const r of roots) walk(r, 5);
+}

@@ -34,6 +34,10 @@ export const waterUniforms = {
 /** Quality: screen-space reflection on the water (high tier); off, the surface reflects only the environment. Set before the first water material compiles. */
 export const waterQuality = { ssr: true };
 const waterMats: THREE.MeshStandardMaterial[] = [];
+/** For checks: how many water materials are registered (a biome swap clears them). */
+export const waterMatCount = (): number => waterMats.length;
+/** A biome is torn down: its water materials go with it. */
+export function clearWaterMats(): void { waterMats.length = 0; }
 /** A tier step in place: SSR on or off on every water material made (each recompiles once). */
 export function setWaterSSR(on: boolean): void {
   waterQuality.ssr = on;

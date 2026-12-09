@@ -50,7 +50,7 @@ export function heartZones(s: HeartState, a?: Arena): Zone[] {
   const T = HEART, z: Zone[] = [];
   if (a) {
     if (s.mode === 'flareTele') z.push(...lane(s.x, 0, T.waveH, a));
-    if (s.mode === 'flare') s.waves.forEach((w, k) => z.push(...lane(w, k ? 1 : -1, T.waveH, a)));
+    if (s.mode === 'flare') s.waves.forEach((w, k) => z.push(...lane(w, k ? 1 : -1, T.waveH, a, T.waveHalf + 0.2)));
     if (s.mode === 'rainTele' || s.mode === 'rain') for (const m of s.marks) z.push(warn(m - T.rainR, m + T.rainR, Infinity));
   }
   if (s.mode === 'flare') for (const w of s.waves) z.push(zone(w, T.waveHalf + 0.2, T.waveH, w + (w < s.x ? 1 : -1)));

@@ -78,7 +78,7 @@ export function bossZones(s: BossState, a?: Arena): Zone[] {
     if (s.mode === 'slamTele') z.push(warn(s.slamX - BOSS.slamR, s.slamX + BOSS.slamR, BOSS.slamH), ...lane(s.slamX, 0, BOSS.waveH, a));
     if (s.mode === 'sweepTele') z.push(warn(s.x - BOSS.sweepReach, s.x + BOSS.sweepReach, BOSS.sweepH)); // it turns to face the player until it swings
     if (s.mode === 'rainTele' || s.mode === 'rain') for (const m of s.marks) z.push(warn(m - BOSS.rainR, m + BOSS.rainR, Infinity));
-    for (const w of s.waves) if (w.live) z.push(...lane(w.x, w.dir, BOSS.waveH, a)); // a wave's lane stays drawn until it is spent
+    for (const w of s.waves) if (w.live) z.push(...lane(w.x, w.dir, BOSS.waveH, a, BOSS.waveHalf)); // a wave's lane stays drawn until it is spent
   }
   if (s.mode === 'slam') z.push(zone(s.slamX, BOSS.slamR, BOSS.slamH, s.slamX));
   if (s.mode === 'sweep') { const a = s.x - 0.8 * s.dir, b = s.x + BOSS.sweepReach * s.dir; z.push({ x0: Math.min(a, b), x1: Math.max(a, b), h: BOSS.sweepH, from: s.x }); }

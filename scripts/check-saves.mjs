@@ -85,6 +85,9 @@ await scenario('B4 tier step in place', {}, async ({ page, ready }) => {
     const stepped = await dump();
     await page.goto(`${base}?menu=0&tier=${to}&dyn=0&r=f${to}`); await ready(); await page.waitForTimeout(1000); await settle();
     const fresh = await dump();
+    // Programs held: no more than a fresh load of the tier holds (their keys embed creation order, so counts compare).
+    check(`B4 (r6): High stepped to ${to} holds no more shader programs than a fresh ${to} load`, stepped.programs <= fresh.programs, `${stepped.programs} vs ${fresh.programs}`);
+    delete stepped.programs; delete fresh.programs;
     const diff = Object.keys(fresh).filter((k) => JSON.stringify(fresh[k]) !== JSON.stringify(stepped[k]));
     check(`B4 (r5): High stepped to ${to} in place equals a fresh ${to} load`, diff.length === 0, diff.length ? diff.map((k) => `${k}: stepped ${JSON.stringify(stepped[k])} fresh ${JSON.stringify(fresh[k])}`).join(' ; ') : JSON.stringify(stepped.fx));
     // New B1: every spawn ring (each emitter type draws from one) lies inside the drawn range, stepped or fresh.

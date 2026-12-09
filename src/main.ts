@@ -5,7 +5,7 @@ import { buildCaverns, cavernFx, type Caverns } from './world/caverns';
 import { buildPeaks, peaksFx, type Peaks } from './world/peaks';
 import { buildCore, coreFx, type Core } from './world/core';
 import { textBiome } from './ui/fireText';
-import { WaterPass, waterQuality, setWaterSSR } from './render/water';
+import { WaterPass, waterQuality, setWaterSSR, waterMatCount } from './render/water';
 import { QUALITY, DynamicResolution, TARGET_MS, autoTier, setAutoTier, tierSetting, runtime, TIERS } from './render/quality';
 import { LevelData, normalizeSeed, START_X, LEVEL_CHUNKS, LEVEL_X1, type Biome } from './world/levelgen';
 import { fatal, probeCaps } from './render/caps';
@@ -51,8 +51,9 @@ import { BOON, type PowerUp, arcLevel, DILATION, dilationLevel, novaCharge, nova
 import { bossAgent } from './game/bossAgent';
 import { RelightFx, firePoint } from './render/relight';
 
-import { disposeBiome } from './render/dispose';
+import { disposeBiome, releasePrograms } from './render/dispose';
 import { Telegraphs } from './render/telegraph';
+import { resetBiomeGlobals } from './render/biomeGlobals';
 
 declare global { interface Window { __lumen: { seed: number; ready: boolean; benchMeshes?: () => { label: string; ms: number }[]; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
 
@@ -64,7 +65,7 @@ try { renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'h
 catch { fatal('Lumen needs WebGL 2, which this browser or device does not offer. Try a current Chrome, Firefox or Safari.'); }
 runtime.caps = probeCaps(renderer.getContext() as WebGL2RenderingContext);
 const caps = runtime.caps;
-document.body.appendChild(renderer.domElement);
+renderer.domElement.dataset.shell = "1"; document.body.appendChild(renderer.domElement);
 const music = new Music('forest');
 const live = new LiveInput();
 const touch = new TouchControls();
@@ -77,17 +78,38 @@ function go(url: string): void {
   if (switching) return;
   switching = true;
   queueMicrotask(async () => {
-    try { try { current?.(); } catch (e) { console.error("dispose", e); } current = null; history.replaceState(null, '', url); current = await runBiome(); } finally { switching = false; }
+    try { try { current?.(); } catch (e) { console.error('dispose', e); } current = null; history.replaceState(null, '', url); } finally { switching = false; }
+    build();
   });
+}
+// The context the shell sees (a biome's own handlers come and go with it). A build waits for a live context; a build
+// that fails (the context lost mid-way, anything else) shows the notice and is tried again on the next restore.
+let glLost = false, building = false, failed = false;
+const shellNote = Object.assign(document.createElement('div'), { textContent: 'The graphics device was reset. Waiting for it to return…', style: 'position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#07080a;color:#f3c58a;font:20px Georgia,serif;text-align:center;padding:2em;z-index:11' });
+shellNote.dataset.shell = '1'; document.body.append(shellNote);
+renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); glLost = true; });
+renderer.domElement.addEventListener('webglcontextrestored', () => { glLost = false; if (!current && !building) build(); });
+async function build(): Promise<void> {
+  if (current || building) return;
+  if (glLost || renderer.getContext().isContextLost()) { shellNote.style.display = 'flex'; return; } // on restore
+  building = true;
+  try { current = await runBiome(); shellNote.style.display = 'none'; failed = false; }
+  catch (e) {
+    shell.abort?.();
+    console.warn('Lumen: the biome could not be built; trying again when the graphics device returns', e);
+    failed = true; shellNote.style.display = 'flex';
+    if (!glLost && !renderer.getContext().isContextLost()) setTimeout(() => { building = false; void build(); }, 1000); // not a lost context: try again shortly
+  } finally { building = false; }
 }
 // Back/forward cache: a page restored from it comes back as it was left (a veil up, mid-transition): load it afresh.
 addEventListener('pageshow', (e) => { if (e.persisted) { shell.bfcache++; go(location.href); } });
 /** For checks: the shell's identity across biome changes. */
-const shell = { go, bfcache: 0, builds: 0, audioCtx: () => (music as unknown as { ctx: AudioContext | null }).ctx };
+const shell = { regs: () => ({ water: waterMatCount() }), go, bfcache: 0, failed: () => failed, abort: null as null | (() => void), builds: 0, audioCtx: () => (music as unknown as { ctx: AudioContext | null }).ctx };
 (window as unknown as { __shell: typeof shell }).__shell = shell;
 
 async function runBiome(): Promise<() => void> {
   shell.builds++;
+  resetBiomeGlobals(); music.setTimeScale(1); // every biome starts from a fresh document's shared state
   playtest.events = []; playtest.tick = null; playtest.load = performance.timeOrigin + shell.builds; // one record per biome build
   // Everything this biome adds to the page is recorded and removed by its dispose.
   let alive = true;
@@ -97,6 +119,8 @@ async function runBiome(): Promise<() => void> {
   };
   const later = (fn: () => void, ms?: number): number => { const id = window.setTimeout(() => { if (alive) fn(); }, ms); timers.push(id); return id; };
   const bodyBefore = new Set(document.body.children);
+  // A build that throws part-way takes back what it had added (listeners, timers, page nodes) before it is retried.
+  shell.abort = () => { alive = false; for (const f of offs) f(); for (const t of timers) clearTimeout(t); for (const el of [...document.body.children]) if (!bodyBefore.has(el) && !(el as HTMLElement).dataset.shell) el.remove(); };
   // URL: ?seed=<int>&luminance=<0..1>&still=1 (still freezes shader time), ?demo=run-jump|wall|ledge (scripted input,
   // skips the menu), ?tier=high|medium|low (particle capacity), ?fx=sparks|embers|smoke|shockwave|all|stress (scripted effects,
   // skips the menu), ?menu=0 (start playing), ?screen=main|pause|controls|settings (open a menu for capture), ?overlay=1 (F3 debug overlay),
@@ -600,6 +624,9 @@ async function runBiome(): Promise<() => void> {
     Object.assign(quality, QUALITY[to]); // post.motion() and every other reader see the new tier from this frame on
     post.passes.normal.enabled = post.passes.ssao.enabled = quality.ssao && runtime.caps.float32;
     post.passes.dof.enabled = quality.dof; post.passes.motion.enabled = quality.motionBlur;
+    // Passes the new tier never draws are disposed (their programs and buffers go), as a fresh load never made them.
+    // Tier steps only go down in play, so nothing disposed here comes back.
+    for (const [k, off] of [['ssao', !post.passes.ssao.enabled], ['normal', !post.passes.normal.enabled], ['dof', !quality.dof], ['motion', !quality.motionBlur]] as const) if (off) (post.passes[k] as unknown as { dispose(): void }).dispose();
     // Shadows as a fresh load of the tier sets them: the player's lights cast or not (their maps freed when not), the
     // moon's map at the tier's size, or (low) no shadow maps at all and the blob under the figure.
     for (const l of [world.player.light, world.player.leak]) { l.castShadow = quality.playerShadow; if (!l.castShadow && l.shadow.map) { l.shadow.map.dispose(); l.shadow.map = null; } }
@@ -609,6 +636,7 @@ async function runBiome(): Promise<() => void> {
     volumetric.setTier(quality.vol as 0 | 2 | 4, quality.playerShadow); // fog march resolution and shafts
     setWaterSSR(quality.ssr);
     fx.setTier(to); // particle capacity, spawn rings and state buffers, as a fresh load of that tier
+    releasePrograms([scene, post.composer.passes, post, fx, volumetric, world, relightFx, motes, tele]); // only the new tier's programs are compiled again
     logEvent('tierDown', { from: runtime.tier, to }); runtime.tier = to;
   }
   dynres.onFloor = () => {
@@ -796,6 +824,8 @@ async function runBiome(): Promise<() => void> {
   let frames = 0;
   let cpuMs = 0, drawCalls = 0;
   // Hidden tab: pause, drop held input; the timer (connected to the document) restarts its baseline on return.
+  // Built while the tab is hidden (hidden during the fade before it): the new biome opens on the pause menu.
+  let pauseOnStart = document.hidden;
   on(document, 'visibilitychange', () => {
     live.clear();
     if (document.hidden && started && !leaving) save(); // motes and relights since the last checkpoint are kept
@@ -822,6 +852,7 @@ async function runBiome(): Promise<() => void> {
   }
   function frame(): void {
     if (!alive) return;
+    if (pauseOnStart && started && !menu.open) { pauseOnStart = false; menu.show('pause'); }
     if (contextLost) { requestAnimationFrame(frame); return; }
     const f0 = performance.now();
     timer.update();
@@ -1271,7 +1302,7 @@ async function runBiome(): Promise<() => void> {
     (window.__lumen as unknown as Record<string, unknown>).dbg = { tele, tierDump: () => ({
     quality: { ...quality }, fx: fx.tierState(), fog: { buffer: volumetric.bufferSize, defines: volumetric.defines },
     shadows: { enabled: renderer.shadowMap.enabled, moon: world.moon.shadow.map?.width ?? 0, player: [world.player.light, world.player.leak].map((l) => [l.castShadow, l.shadow.map?.width ?? 0]) },
-    passes: Object.fromEntries(Object.entries(post.passes).map(([k, p]) => [k, !!(p as { enabled?: boolean }).enabled])), ssr: waterQuality.ssr, blob: blob.visible,
+    programs: renderer.info.programs?.length ?? 0, passes: Object.fromEntries(Object.entries(post.passes).map(([k, p]) => [k, !!(p as { enabled?: boolean }).enabled])), ssr: waterQuality.ssr, blob: blob.visible,
   }), music, scene, renderer, post, camera, THREE, ft, fx, menu, game, progression, touch, relightFx, stream, volumetric, world, dynres, stepTier }; // for ad-hoc A/B scripts
     window.__lumen.bench = (fight, quick = false) => {
       benchFight = fight;
@@ -1298,9 +1329,9 @@ async function runBiome(): Promise<() => void> {
   requestAnimationFrame(frame);
 
   return () => {
-    alive = false; window.__lumen.ready = false;
+    alive = false; window.__lumen.ready = false; timer.dispose();
     for (const f of offs) f(); for (const t of timers) clearTimeout(t);
-    for (const el of [...document.body.children]) if (!bodyBefore.has(el) && el !== renderer.domElement) el.remove();
+    for (const el of [...document.body.children]) if (!bodyBefore.has(el) && !(el as HTMLElement).dataset.shell) el.remove(); // page nodes shared by every biome are marked data-shell
     disposeBiome({ gpu: !contextLost, scenes: [scene, ft.scene], composer: post.composer, phys: game.phys, holders: [post, fx, volumetric, world, stream, relightFx, motes, crawlers, flyers, ft, menu, promptHUD, moteCounter] });
   };
 }

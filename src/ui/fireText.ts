@@ -15,7 +15,7 @@ export const textBiome: { style: FireStyle | null } = { style: null };
 let probe: HTMLDivElement | null = null;
 export function safeInsets(): { l: number; r: number; t: number; b: number } {
   if (typeof document === 'undefined') return { l: 0, r: 0, t: 0, b: 0 };
-  if (!probe) { probe = document.createElement('div'); probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'; document.body.append(probe); }
+  if (!probe) { probe = document.createElement('div'); probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'; probe.dataset.shell = '1'; document.body.append(probe); } // shared by every biome: a swap keeps it
   const cs = getComputedStyle(probe), n = (v: string) => parseFloat(v) || 0;
   return { l: n(cs.paddingLeft), r: n(cs.paddingRight), t: n(cs.paddingTop), b: n(cs.paddingBottom) };
 }
