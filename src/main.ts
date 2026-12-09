@@ -829,7 +829,7 @@ async function runBiome(): Promise<() => void> {
   (window.__lumen as unknown as Record<string, unknown>).pt = {
     game, level: world.level, arena, biome, boss, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
     drop, save, load: playtest.load, events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
-    get leaving() { return leaving; }, get promptText() { return promptHUD.text; }, get promptRect() { return promptHUD.rect; }, get promptPx() { return promptHUD.px; }, get tierDue() { return tierDue; }, needMissed: () => [...needTimer.missed], crawlerXs: () => crawlers.list.filter((k) => k.s.mode !== 'dead').map((k) => k.x),
+    get leaving() { return leaving; }, get techs() { return [...progression.techs]; }, get promptText() { return promptHUD.text; }, get promptRect() { return promptHUD.rect; }, get promptPx() { return promptHUD.px; }, get tierDue() { return tierDue; }, needMissed: () => [...needTimer.missed], crawlerXs: () => crawlers.list.filter((k) => k.s.mode !== 'dead').map((k) => k.x),
     forcePrompt: (t: string) => { promptHUD.forced = t; },
     /** Every line the prompts can show on a phone in this biome: the lessons, each boss need and each miss line. */
     promptStrings: () => {
@@ -986,7 +986,7 @@ async function runBiome(): Promise<() => void> {
       for (const k of crossings) if (game.x >= k.x0 - 1 && game.x <= k.x1 + 1 && !crossing.has(k)) crossing.set(k, { used: false, takeoff: game.y });
       for (const [k, st] of crossing) {
         const t = k.tech;
-        if ((t === 'jumpdash' && game.dashing && !game.grounded) || (t === 'lift' && game.grounded && game.lifts.some((L) => Math.abs(L.l.cx - game.x) < L.l.hx + 0.2 && Math.abs(game.y - CHAR_FOOT - L.top) < 0.2))
+        if ((t === 'jumpdash' && game.dashing && !game.grounded && game.jumpAir) || (t === 'lift' && game.grounded && game.lifts.some((L) => Math.abs(L.l.cx - game.x) < L.l.hx + 0.2 && Math.abs(game.y - CHAR_FOOT - L.top) < 0.2))
           || (t === 'walljump' && ev.wallJump) || (t === 'hold' && game.y - st.takeoff > ENVELOPE.tapApex + 0.25) || (t === 'jump' && !game.grounded)) st.used = true;
         if (game.x > k.x1 + 0.5 && game.grounded) { if (st.used) { seen.add(`tech:${t}`); progression.techs.add(t); } crossing.delete(k); }
         else if (game.x < k.x0 - 2) crossing.delete(k);

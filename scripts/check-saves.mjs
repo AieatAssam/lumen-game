@@ -240,7 +240,7 @@ await scenario('r11 major 5: Phoenix revives on the footing actually stood on (a
 });
 
 await scenario('r13 major 1: a ground dash over a pit or lava leaves the ground; Phoenix never revives over a hazard', {}, async ({ page, ready, pt }) => {
-  let entered = 0;
+  let entered = 0, revs = 0;
   for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core']) {
     await page.goto(`${base}?menu=0&tier=low&biome=${biome}&dash=1&r=dashpit`); await ready(); await page.waitForTimeout(800);
     const pits = await pt(() => { const p = window.__lumen.pt, L = p.level, out = []; for (let x = 20; x < p.arena.x0 - 10 && out.length < 4; x += 0.5) { const q = L.pitAt(x); if (q && !q.shallow && q.x1 - q.x0 >= 2.5 && !out.some((o) => o.x0 === q.x0)) out.push({ x0: q.x0, x1: q.x1 }); } return out; });
@@ -266,11 +266,63 @@ await scenario('r13 major 1: a ground dash over a pit or lava leaves the ground;
         }
         return { over, bad: bad.slice(0, 3), revives, deathsAfter: p.events.filter((e) => e.type === 'death').length };
       }, q);
-      if (r.over) entered++;
+      if (r.over) entered++; revs += r.revives.length;
       check(`r13 major 1 ${biome} pit ${q.x0.toFixed(1)}-${q.x1.toFixed(1)}: never grounded over the pit during or after the dash; any Phoenix revive is on safe footing`, !r.bad.length && r.revives.every((v) => v.safe), JSON.stringify(r));
     }
   }
-  check('r13 major 1: the dashes carried the body over pits in the sweep', entered >= 3, `${entered}`);
+  check('r13 major 1: the dashes carried the body over pits in the sweep', entered >= 3 && revs >= 3, `${entered} entered, ${revs} revives`);
+});
+
+await scenario('r14 major 1: a ground dash over any gap never earns jumpdash; a jump then a dash does', {}, async ({ page, ready, pt }) => {
+  const press = async (codes, ms) => pt(async ([codes, ms]) => { for (const c of codes) window.dispatchEvent(new KeyboardEvent('keydown', { code: c })); await new Promise((r) => setTimeout(r, ms)); for (const c of codes) window.dispatchEvent(new KeyboardEvent('keyup', { code: c })); }, [codes, ms]);
+  let gaps = 0;
+  for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core']) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&dash=1&r=gdash`); await ready(); await page.waitForTimeout(800);
+    const pits = await pt(() => { const p = window.__lumen.pt, L = p.level, out = []; for (let x = 20; x < p.arena.x0 - 10; x += 0.5) { const q = L.pitAt(x); if (q && !q.shallow && !out.some((o) => o.x0 === q.x0)) out.push({ x0: q.x0, x1: q.x1 }); } return out; });
+    for (const q of pits) {
+      await pt((q) => { const g = window.__lumen.pt.game; g.respawn(q.x0 - 0.7); g.combat.invuln = 99; }, q);
+      await page.waitForTimeout(150);
+      await pt(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight' })); await new Promise((r) => setTimeout(r, 80)); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ShiftLeft' })); await new Promise((r) => setTimeout(r, 60)); window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ShiftLeft' })); await new Promise((r) => setTimeout(r, 900)); window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowRight' })); });
+      gaps++;
+    }
+    const techs = await pt(() => window.__lumen.pt.techs);
+    check(`r14 major 1 ${biome}: ground dashes over ${pits.length} gaps leave jumpdash unlearned`, !techs.includes('jumpdash'), JSON.stringify(techs));
+  }
+  check('r14 major 1: the sweep dashed over gaps', gaps >= 10, `${gaps}`);
+  // Control: the caverns chasm crossed with a real jump and then a dash is credited.
+  await page.goto(`${base}?menu=0&tier=low&biome=caverns&dash=1&r=jdash`); await ready(); await page.waitForTimeout(800);
+  const q = await pt(() => { const L = window.__lumen.pt.level; for (let x = 640; x < 700; x += 0.25) { const p = L.pitAt(x); if (p && !p.shallow && p.x1 - p.x0 > 3.5) return { x0: p.x0, x1: p.x1 }; } return null; });
+  await pt((q) => { const g = window.__lumen.pt.game; g.respawn(q.x0 - 1); g.combat.invuln = 99; }, q);
+  await page.waitForTimeout(200);
+  await pt(async () => { const d = (c) => window.dispatchEvent(new KeyboardEvent('keydown', { code: c })), u = (c) => window.dispatchEvent(new KeyboardEvent('keyup', { code: c })), w = (ms) => new Promise((r) => setTimeout(r, ms));
+    d('ArrowRight'); await w(120); d('Space'); await w(160); d('ShiftLeft'); await w(60); u('ShiftLeft'); await w(150); u('Space'); await w(1500); u('ArrowRight'); });
+  const after = await pt(() => ({ x: window.__lumen.pt.game.x, techs: window.__lumen.pt.techs }));
+  check('r14 major 1 control: a jump then a dash over the caverns chasm earns jumpdash', !!q && after.x > q.x1 && after.techs.includes('jumpdash'), JSON.stringify({ q, after }));
+});
+
+await scenario('r14 major 2: a lethal hit mid-jump over a pit, water or lava revives the player standing safely (Phoenix)', {}, async ({ page, ready, pt }) => {
+  let revived = 0;
+  for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core']) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&r=phxhit`); await ready(); await page.waitForTimeout(800);
+    const pits = await pt(() => { const p = window.__lumen.pt, L = p.level, out = []; for (let x = 20; x < p.arena.x0 - 10 && out.length < 3; x += 0.5) { const q = L.pitAt(x); if (q && !q.shallow && q.x1 - q.x0 >= 2.5 && !out.some((o) => o.x0 === q.x0)) out.push({ x0: q.x0, x1: q.x1, kind: q.water !== undefined ? 'water' : q.ember ? 'lava' : 'pit' }); } return out; });
+    for (const q of pits) {
+      const r = await pt(async (q) => {
+        const p = window.__lumen.pt, g = p.game, w = (ms) => new Promise((r) => setTimeout(r, ms));
+        g.respawn(q.x0 - 0.8); await w(150); g.ups.add('phoenix'); g.combat.invuln = 0;
+        const n0 = p.events.filter((e) => e.type === 'death').length, r0 = g.respawns;
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight' })); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' }));
+        const t0 = performance.now(); let hitAt = null;
+        while (performance.now() - t0 < 1500 && hitAt === null) { await new Promise((r) => requestAnimationFrame(r)); if (g.x > q.x0 + 0.6 && !g.grounded) { g.combat.hp = 1; g.combat.invuln = 0; g.combat.dashT = 0; g.damagePlayer(5, g.x + 1); hitAt = +g.x.toFixed(2); } }
+        window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space' })); window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowRight' }));
+        const spent = !g.ups.has('phoenix'), at = { x: +g.x.toFixed(2), y: +g.y.toFixed(2) };
+        await w(2000); // neutral input: does the revived player stay up?
+        return { hitAt, spent, at, safe: g.groundUnder(at.x, at.y), stood: g.grounded, fell: g.respawns - r0 > (spent ? 1 : 0) || p.events.filter((e) => e.type === 'death').length - n0 > 1, hp: g.combat.hp };
+      }, q);
+      if (r.spent) revived++;
+      check(`r14 major 2 ${biome} ${q.kind} ${q.x0.toFixed(1)}: Phoenix after a lethal hit mid-jump leaves the player standing on safe ground (or is kept)`, r.hitAt !== null && (!r.spent || (r.safe && r.stood && !r.fell)), JSON.stringify(r));
+    }
+  }
+  check('r14 major 2: Phoenix revived after lethal hits in the sweep', revived >= 8, `${revived}`);
 });
 
 await scenario('r13 major 2: a fresh run that walks into the first foes without ever jumping sees Strike before first contact', {}, async ({ page, ready, pt }) => {
@@ -290,7 +342,7 @@ await scenario('r13 major 2: a fresh run that walks into the first foes without 
     window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowRight', key: 'ArrowRight' }));
     return { near, strikeAt, hitAt, jumped: p.events.some((e) => e.type === 'prompt' && e.id === 'jump' && e.done) };
   });
-  check('r13 major 2: Strike is on screen before the first foe makes contact, with no jump ever made', r.strikeAt !== null && (r.hitAt === null || r.strikeAt <= r.hitAt) && r.near !== null, JSON.stringify(r));
+  check('r13 major 2: Strike is on screen before the first foe makes contact, with no jump ever made', r.strikeAt !== null && r.hitAt !== null && r.strikeAt <= r.hitAt && r.near !== null, JSON.stringify(r));
 });
 
 await scenario('r11 minor: the power a boss leaves is announced before the exit takes the player (every biome)', {}, async ({ page, ready, pt }) => {

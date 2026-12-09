@@ -829,6 +829,12 @@ export class LevelData {
     for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < LEVEL_CHUNKS && this.chunk(j).boxes.some((b) => Math.abs(x - b.cx) < b.hx && Math.abs(feetY - (b.cy + b.hy)) < 0.3)) return true;
     return false;
   }
+  /** A box whose top lies at or below feetY (within 0.3 m above) at x: something to land on. */
+  boxBelow(x: number, feetY: number): boolean {
+    const i = Math.floor((x - LEVEL_X0) / CHUNK);
+    for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < LEVEL_CHUNKS && this.chunk(j).boxes.some((b) => Math.abs(x - b.cx) < b.hx && b.cy + b.hy <= feetY + 0.3)) return true;
+    return false;
+  }
   /** The pit (gap, water or lava) whose span holds x, if any. */
   pitAt(x: number): Pit | undefined {
     const i = Math.floor((x - LEVEL_X0) / CHUNK);

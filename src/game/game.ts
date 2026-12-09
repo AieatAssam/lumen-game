@@ -118,6 +118,8 @@ export class Game {
   }
   /** Calls fn for each impact since the last call. */
   drainImpacts(fn: (i: Impact) => void): void { for (let i = 0; i < this.nImpacts; i++) fn(this.impacts[i]); this.nImpacts = 0; }
+  /** True while the body is in the air from a jump input (not from walking or dashing off a lip). */
+  jumpAir = false;
   get dashing(): boolean { return this.combat.dashT > 0; }
 
   /** Hit feedback shared by every hit: hit-stop (40-80 ms), camera trauma, the flash light; the frame loop adds the rest. */
@@ -220,6 +222,7 @@ export class Game {
       ev = NO_EVENTS;
     } else ev = stepController(this.move, this.novaT >= 0 ? { ...input, move: input.move * NOVA.slow } : input, this.phys.contacts, DT, tuningFor(this.gravityK = this.ground.level.gravityAt(this.x)));
     this.pending.jump ||= ev.jump;
+    if (ev.jump || ev.wallJump) this.jumpAir = true; else if (this.move.grounded) this.jumpAir = false; // this airborne phase began with a jump
     this.pending.wallJump ||= ev.wallJump;
     this.pending.wallSlide ||= this.move.wallSliding;
     this.pending.shortHop ||= rising;
@@ -420,24 +423,37 @@ export class Game {
     this.onHurt?.();
     if (this.combat.hp <= 0) {
       logEvent('death', { x: +this.x.toFixed(1), y: +this.y.toFixed(1), hp: 0, boss: this.boss?.s.mode, by: 'hit' }); // a lethal hit is a death too
-      if (!phoenixSaves(this.ups)) { this.respawn(); return; }
-      this.combat.hp = COMBAT.maxHealth; this.combat.invuln = COMBAT.invulnTime; // Phoenix: back on the spot, burning
-      const T: ArcTarget[] = [], id = ++this.strikeId;
-      this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
-      for (const i of novaReach(T, this.x, this.y, BOON.phoenixR)) T[i].hit(BOON.phoenixDamage * this.dmgK, Math.sign(T[i].x - this.x) || 1, id);
-      this.hitStop = 0.08; this.trauma = 1;
-      this.onPhoenix?.(this.x, this.y);
+      if (!this.phoenixRevive()) this.respawn();
     }
+  }
+
+  /** Every Phoenix revive (a lethal hit, a fall, a hazard) goes through here. On the spot when there is safe ground under
+   * the body; else on the last verified safe footing; never over a hazard. Neither safe: false, and Phoenix is kept. */
+  private phoenixRevive(): boolean {
+    const here = this.groundUnder(this.x, this.y), back = !here && this.footingSafe(this.safeX, this.safeY);
+    if ((!here && !back) || !phoenixSaves(this.ups)) return false;
+    if (back) this.respawn(this.safeX, this.safeY);
+    this.combat.hp = COMBAT.maxHealth; this.combat.invuln = COMBAT.invulnTime; // burning, at full light
+    const T: ArcTarget[] = [], id = ++this.strikeId;
+    this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
+    for (const i of novaReach(T, this.x, this.y, BOON.phoenixR)) T[i].hit(BOON.phoenixDamage * this.dmgK, Math.sign(T[i].x - this.x) || 1, id);
+    this.hitStop = 0.08; this.trauma = 1;
+    this.onPhoenix?.(this.x, this.y);
+    return true;
+  }
+
+  /** Safe ground somewhere under the body: no lethal pit here, or a box or a lift deck below the feet over it. */
+  groundUnder(x: number, y: number): boolean {
+    const p = this.ground.level.pitAt(x), feet = y - CHAR_FOOT;
+    if (!p || p.shallow) return feet > this.ground.level.killY(x);
+    return this.ground.level.boxBelow(x, feet) || this.lifts.some((L) => Math.abs(L.l.cx - x) < L.l.hx && L.top <= feet + 0.3);
   }
 
   /** A fall into a pit: same as dying in a fight, except that Phoenix sets the figure back on the last ground it stood on. */
   die(): void {
     logEvent('death', { x: +this.x.toFixed(1), y: +this.y.toFixed(1), hp: this.combat.hp, boss: this.boss?.s.mode });
     this.impact(this.x, this.y, 0.6, 'hurt'); this.onHurt?.();
-    if (!this.footingSafe(this.safeX, this.safeY) || !phoenixSaves(this.ups)) { this.respawn(); return; } // never a revive over a hazard (Phoenix kept)
-    this.respawn(this.safeX, this.safeY);
-    this.hitStop = 0.08; this.trauma = 1;
-    this.onPhoenix?.(this.x, this.y);
+    if (!this.phoenixRevive()) this.respawn();
   }
   /** Last x the figure stood on solid ground (Phoenix's revive point after a pit). */
   safeX = 0; safeY = 0;
@@ -457,7 +473,7 @@ export class Game {
     this.onTeleport?.(x);
     this.player.reset(x);
     this.phys.teleport(x, y);
-    this.x = this.prevX = x; this.y = this.prevY = y; this.safeX = x; this.safeY = y;
+    this.x = this.prevX = x; this.y = this.prevY = y; this.safeX = x; this.safeY = y; this.jumpAir = false;
     this.camX = this.prevCamX = x; this.camY = this.prevCamY = y - CHAR_FOOT + 1.7;
     this.move.vx = 0; this.move.vy = 0; this.knock = 0;
     resetCombat(this.combat);
