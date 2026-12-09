@@ -280,3 +280,9 @@ export function route(lv: LevelData, lift = 0.5): Crossing[] {
 export function aheadTech(cs: Crossing[], x: number, learned: (t: Tech) => boolean, range = 14): Tech | null {
   return cs.find((k) => k.x1 > x && k.x0 - x < range && k.tech !== 'walk' && !learned(k.tech))?.tech ?? null;
 }
+
+/** That crossing's technique only if it also starts within `near` m (the front crossing, never one behind it). */
+export function nearTech(cs: Crossing[], x: number, learned: (t: Tech) => boolean, near: number): Tech | null {
+  const k = cs.find((c) => c.x1 > x && c.x0 - x < 14 && c.tech !== 'walk' && !learned(c.tech));
+  return k && k.x0 - x < near ? k.tech : null;
+}

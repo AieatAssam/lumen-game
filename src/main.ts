@@ -7,7 +7,7 @@ import { buildCore, coreFx, type Core } from './world/core';
 import { textBiome } from './ui/fireText';
 import { WaterPass, waterQuality, setWaterSSR, waterMatCount } from './render/water';
 import { QUALITY, DynamicResolution, TARGET_MS, autoTier, setAutoTier, tierSetting, runtime, TIERS } from './render/quality';
-import { route, aheadTech, type Crossing } from './world/route';
+import { route, aheadTech, nearTech, type Crossing, type Tech } from './world/route';
 import { ENVELOPE } from './world/envelope';
 import { LevelData, normalizeSeed, START_X, LEVEL_CHUNKS, LEVEL_X1, type Biome } from './world/levelgen';
 import { fatal, probeCaps } from './render/caps';
@@ -24,7 +24,7 @@ import { CHAR_FOOT, initRapier } from './game/physics';
 import { LEVEL } from './world/terrain';
 import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
 import { Menu, actionKeys } from './ui/menu';
-import { fitLabel, PromptHUD, PROMPTS } from './ui/prompts';
+import { fitLabel, NEAR_CROSS, PromptHUD, PROMPTS } from './ui/prompts';
 import { Music } from './audio/music';
 import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt, sfxWellBoom, sfxWellCast, sfxDilate, sfxNova, sfxNovaCharge, sfxFlare, sfxCinders, sfxPour } from './audio/sfx';
 import { WellFx } from './render/well';
@@ -382,7 +382,7 @@ async function runBiome(): Promise<() => void> {
   // the next one, and the outgoing game's must not be copied back.
   syncRun = () => { if (progression.biome === biome) progression.ups = new Set(game.ups); };
   if (q.get('up')) for (const k of q.get('up')!.split(',')) game.ups.add(k as PowerUp); // ?up=swarm,prism: held from the start
-  let boon: PowerUp | null = null, boonT = 0;
+  let boon: PowerUp | null = null, boonT = 0, crossNear: Tech | null = null;
   const applyBoons = () => { world.player.radiusK = applyUpgrades(progression, game.ups.has('overcharge')); };
   const takeUp = (u: typeof pickups[number]) => {
     u.m.visible = false; game.ups.add(u.kind); progression.upsTaken.add(String(u.x)); // by place: a kind can lie twice
@@ -606,7 +606,7 @@ async function runBiome(): Promise<() => void> {
   applyBoons(); game.combat.hp = COMBAT.maxHealth; // made before the upgrades set the maximum: start full
   if (saved && progression.bossDown) { restoreBossDown(); if (biome === 'core') bossDeadT = 0; else { bossDeadT = 15; shrinePlace(boss.s.x); } } // past the power's announcement: it was made before the save
   // The city follows the forest: its lessons are already learned, only Arc is still to come.
-  const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', 'tech:jump', 'tech:hold', 'tech:walljump', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' || biome === 'core' ? ['well'] : []), ...(biome === 'core' ? ['arc', 'dilation'] : [])] : []);
+  const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' || biome === 'core' ? ['well'] : []), ...(biome === 'core' ? ['arc', 'dilation'] : [])] : []);
   if (screenParam) menu.show(screenParam as 'main');
   else if (started) menu.close();
   else menu.show('main');
@@ -983,7 +983,7 @@ async function runBiome(): Promise<() => void> {
         const t = crossAt.tech;
         if ((t === 'jumpdash' && game.dashing && !game.grounded) || (t === 'lift' && game.grounded && game.lifts.some((L) => Math.abs(L.l.cx - game.x) < L.l.hx + 0.2 && Math.abs(game.y - CHAR_FOOT - L.top) < 0.2))
           || (t === 'walljump' && ev.wallJump) || (t === 'hold' && game.y - crossTakeoff > ENVELOPE.tapApex + 0.25) || (t === 'jump' && !game.grounded)) crossUsed = true;
-        if (game.x > crossAt.x1 + 0.5 && game.grounded) { if (crossUsed) seen.add(`tech:${t}`); crossAt = null; }
+        if (game.x > crossAt.x1 + 0.5 && game.grounded) { if (crossUsed) { seen.add(`tech:${t}`); progression.techs.add(t); } crossAt = null; }
         else if (game.x < crossAt.x0 - 2) crossAt = null;
       }
       if (game.gravityK > 1 && ev.jump) seen.add('heavy');
@@ -1045,6 +1045,7 @@ async function runBiome(): Promise<() => void> {
       gustNear: biome === 'peaks' && 'gust' in forestFx && (forestFx as { gust: number }).gust > 0,
       gravNear: biome === 'core' ? (forestFx as ReturnType<typeof coreFx>).grav : null,
       ahead: aheadTech(crossings, game.x, (t) => seen.has(`tech:${t}`)),
+      aheadNear: crossNear = nearTech(crossings, game.x, (t) => seen.has(`tech:${t}`), NEAR_CROSS),
       threat: crawlers.list.reduce((m, k) => k.s.mode !== 'dead' && k.x > game.x - 1 ? Math.min(m, k.x - game.x) : m, Infinity),
       need: needShown ? (needTimer.missed.has(needShown.id) && MISS[needTimer.missed.get(needShown.id)!] ? MISS[needTimer.missed.get(needShown.id)!]! : needShown.say).replace('{key}', actionKeys(needTimer.missed.get(needShown.id) ?? needShown.act, live.device)).replace('{key2}', needShown.also ? actionKeys(needShown.also, live.device) : '') : null,
     }, luminance, window.innerWidth, window.innerHeight, startX, running);
@@ -1170,7 +1171,7 @@ async function runBiome(): Promise<() => void> {
     }
     if (game.burn && running) { const b = game.burn; Object.assign(novaP, { x: b.x, y: b.y - 0.5, z: 0, bx: 4.5, by: 0.2, bz: 0.6, vx: 0, vy: 2.2, vz: 0, velSpread: 0.6, temperature: 3800, brightness: 20, life: 0.6, size: 0.009 }); fx.burst('ember', 6, novaP); }
     for (const u of pickups) if (u.m.visible) { u.m.rotation.y = worldT * 1.5; u.m.position.y = world.level.height(u.x) + 1.2 + 0.1 * Math.sin(worldT * 2 + u.x); }
-    if (boon && running && (boonT += dt) >= 7) { seen.add(`up-${boon}`); boon = null; }
+    if (boon && running && !(crossNear && (crossNear !== 'jumpdash' || game.dashUnlocked)) && (boonT += dt) >= 7) { seen.add(`up-${boon}`); boon = null; } // deferred while a crossing's lesson is up
     const pp0 = world.player.group.position;
     swarmBits.forEach((m, i) => { m.visible = game.ups.has('swarm'); const a = worldT * 2.4 + i * 2.094; m.position.set(pp0.x + Math.cos(a) * 0.8, pp0.y + 0.9 + Math.sin(a * 1.3) * 0.25, Math.sin(a) * 0.8); });
     magnetRing.visible = game.ups.has('magnet'); magnetRing.position.set(pp0.x, pp0.y + 0.8, 0); magnetRing.rotation.set(1.2, worldT * 2, 0);

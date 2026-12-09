@@ -58,6 +58,8 @@ export interface ProgressionJSON {
   /** Power-ups held in this biome, and the kinds picked up in it (Phoenix used: picked up, no longer held). */
   ups?: string[];
   upsTaken?: string[];
+  /** Crossing techniques the player has made a crossing with (world/route.ts): their lessons are not shown again. */
+  techs?: string[];
   /** The core's heart has been out-shone at least once (New Game Plus is offered). */
   done?: boolean;
   /** New Game Plus round (0: a first run): upgrades carried over, enemies denser. */
@@ -76,6 +78,7 @@ export class Progression {
   /** Every mote ever collected: this sets Luminance and never drops. */
   total = 0;
   upgrades: Record<string, number> = {};
+  techs = new Set<string>(); // learned by crossing that way, never assumed per biome
   powers = new Set<string>(); // 'dash' is added when the ash forest's boss dies, 'arc' when the city's does, 'well' when the caverns' does, 'dilation' when the peaks' does
   /** The biome the player is in: finishing the forest moves it to the city. */
   biome: 'forest' | 'city' | 'caverns' | 'peaks' | 'core' = 'forest';
@@ -125,7 +128,7 @@ export class Progression {
   }
 
   toJSON(): ProgressionJSON {
-    return { v: 2, seed: this.seed, bossDown: this.bossDown, rev: this.rev, biome: this.biome, checkpoint: this.checkpoint, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken], ups: [...this.ups], upsTaken: [...this.upsTaken], done: this.done, ng: this.ng };
+    return { v: 2, seed: this.seed, bossDown: this.bossDown, rev: this.rev, biome: this.biome, checkpoint: this.checkpoint, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken], ups: [...this.ups], upsTaken: [...this.upsTaken], techs: [...this.techs], done: this.done, ng: this.ng };
   }
 
   /** A saved run, validated field by field: anything malformed falls back to its default rather than reaching the
@@ -142,7 +145,7 @@ export class Progression {
     p.seed = okSeed(j.seed) ? j.seed! : j.v === 1 && okSeed(v1Seed) ? v1Seed : 1; // v1 kept no seed: the URL's
     p.upgrades = {};
     if (j.upgrades && typeof j.upgrades === 'object') for (const [k, v] of Object.entries(j.upgrades)) if (UPGRADES.some((u) => u.id === k)) p.upgrades[k] = Math.floor(num(v, 0));
-    p.powers = new Set(strs(j.powers)); p.relit = new Set(strs(j.relit)); p.taken = new Set(strs(j.taken)); p.ups = new Set(strs(j.ups)); p.upsTaken = new Set(strs(j.upsTaken)); p.done = j.done === true; p.ng = Math.min(MAX_NG, Math.floor(num(j.ng, 0)));
+    p.powers = new Set(strs(j.powers)); p.relit = new Set(strs(j.relit)); p.taken = new Set(strs(j.taken)); p.ups = new Set(strs(j.ups)); p.upsTaken = new Set(strs(j.upsTaken)); p.techs = new Set(strs(j.techs)); p.done = j.done === true; p.ng = Math.min(MAX_NG, Math.floor(num(j.ng, 0)));
     // v1 kept no boss flag: a biome's boss is down when the power it yields is held (the core's Heart ends the run).
     p.bossDown = j.v === 2 ? j.bossDown === true : p.biome === 'core' ? p.done : p.powers.has(BOSS_POWER[p.biome]); // a finished v1 Core run: the Heart is down
     p.rev = Math.floor(num(j.rev, 0));

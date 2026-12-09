@@ -3,7 +3,7 @@ import { fbm2, valueNoise2D } from '../rng';
 import { baseHeight, LEVEL_X0, LEVEL_X1, type Box, type LevelData } from './levelgen';
 
 /** Tutorial features of the opening chunks (the Milestone 2 strip), for prompts. */
-export const LEVEL = { wallX: 70, ledgeX0: 100, ledgeX1: 112 };
+export { LEVEL } from './levelgen';
 
 export interface Ground {
   /** The play plane's 1D height (pit floors included). Collision reads the same samples. */

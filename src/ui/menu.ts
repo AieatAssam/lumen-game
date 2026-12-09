@@ -15,13 +15,8 @@ export interface ShrineHooks { rows(): ShrineRow[]; motes(): number; buy(id: str
 export interface MenuHooks { newGame(): void; newGamePlus?(): void; canNewGamePlus?(): boolean; continueGame(): void; canContinue(): boolean; resume(): void; quit(): void; shrine?: ShrineHooks }
 
 
-const TOUCH_NAMES: Record<GameAction, string> = { left: 'Left thumb, drag left', right: 'drag right', jump: 'Jump', attack: 'Strike', dash: 'Dash', arc: 'Arc', well: 'Well', time: 'Time', nova: 'Nova', interact: 'Kindle', pause: 'the ❚❚ button' };
-/** Text for a game action on the given device, e.g. "Space" or "A". */
-export function actionKeys(a: GameAction, device: Device): string {
-  const b = BINDINGS[a];
-  if (device === 'touch') return TOUCH_NAMES[a];
-  return device === 'keyboard' ? b.keys.slice(0, 2).map(keyName).join(' / ') : b.pad.slice(0, 1).map(padName).join(' / ');
-}
+import { actionKeys } from './keys';
+export { actionKeys };
 
 export class Menu {
   /** Open screen, or null while playing. */

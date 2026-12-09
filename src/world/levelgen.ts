@@ -9,6 +9,8 @@ import { CRAWLER } from '../game/combat.ts';
 import { ENVELOPE } from './envelope.ts';
 
 /** Terrain sample spacing (m), chunk length (m), samples per chunk. */
+/** The forest tutorial's wall and ledge (prompts teach them near these x). */
+export const LEVEL = { wallX: 70, ledgeX0: 100, ledgeX1: 112 };
 export const STEP = 0.25;
 export const CHUNK = 32;
 export const SAMPLES = CHUNK / STEP;
