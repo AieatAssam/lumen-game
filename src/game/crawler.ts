@@ -280,7 +280,7 @@ class Crawler {
   }
 
   strike(dmg: number, fromDir: number, id: number, pierce = false): number {
-    if (this.s.mode !== 'dead' && this.s.lastStrike !== id && guarded(this.s, fromDir, pierce)) { this.glint = 1; this.knock = fromDir * 1.2; }
+    if (this.s.mode !== 'dead' && this.s.lastStrike !== id && !this.s.recent?.includes(id) && guarded(this.s, fromDir, pierce)) { this.glint = 1; this.knock = fromDir * 1.2; }
     const dealt = hitCrawler(this.s, dmg, fromDir, id, pierce);
     if (dealt > 0) { this.knock = fromDir * (this.s.mode === 'dead' ? 5 : 4.2); this.vy = 2.2; this.hitFlash = 2.5; }
     return dealt;

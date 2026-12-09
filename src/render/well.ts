@@ -128,7 +128,7 @@ export class WellFx {
     // Debris instances, and the shield's shards orbiting the figure.
     let n = 0;
     this.bodies.forEach((b, i) => {
-      if (!b.isEnabled()) return;
+      if (!b.isEnabled() || n >= N - Math.min(shield, N)) return; // the shield's shards keep their slots
       const p = b.translation(), q = this.prev[i];
       _v.set(q.x + (p.x - q.x) * alpha, q.y + (p.y - q.y) * alpha, 0);
       _q.setFromEuler(_e.set(this.spin[i] + this.age, b.rotation(), this.spin[i] * 0.5));

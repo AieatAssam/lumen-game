@@ -298,6 +298,7 @@ export class Game {
     for (const e of this.dilation.echoes) {
       this.enemies?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage * this.dmgK, f, e.id, this.onEnemyHit, true);
       this.flyers?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage * this.dmgK, f, e.id, this.onEnemyHit);
+      this.boss?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage * this.dmgK, f, e.id, this.onEnemyHit); // as a swing would
     }
   }
 
@@ -341,6 +342,8 @@ export class Game {
     const id = ++this.strikeId, r = NOVA.burnR;
     this.enemies?.strike(b.x - r, b.x + r, b.y, NOVA.burnDamage * this.dmgK, this.facing, id, this.onEnemyHit, true);
     this.flyers?.strike(b.x - r, b.x + r, b.y, NOVA.burnDamage * this.dmgK, this.facing, id, this.onEnemyHit);
+    // The core's heart burns too when it hangs within the field's own reach.
+    if (this.boss && 'nova' in this.boss) this.boss.nova(b.x, b.y, NOVA.burnR, NOVA.burnDamage * this.dmgK, id, this.onEnemyHit);
   }
 
   /** Arc: chain lightning from the figure through the nearest live targets (crawlers, flyers, an open boss core). */

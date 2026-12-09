@@ -85,5 +85,23 @@ try {
     await ctx.close();
   }
 } catch (e) { console.error(e); failed++; }
+
+// Review 9: with every power held, each biome's fight prompt stays clear of every touch button shown, both ways round.
+for (const [tag, vp] of [['portrait', { width: 390, height: 844 }], ['landscape', { width: 844, height: 390 }]]) {
+  const ctx = await browser.newContext({ ...devices['iPhone 13'], viewport: vp, deviceScaleFactor: 3 });
+  const page = await ctx.newPage();
+  const NEED = { forest: (s) => { s.mode = 'recover'; }, city: (s) => { s.mode = 'fenceTele'; }, caverns: (s) => { s.mode = 'sing'; }, peaks: (s) => { s.mode = 'soar'; s.phase = 2; }, core: (s) => { s.mode = 'drift'; } };
+  for (const biome of Object.keys(NEED)) {
+    await page.goto(`http://localhost:${PORT}/?menu=0&tier=low&biome=${biome}&nova=1&well=2&r=${tag}`);
+    await page.waitForFunction(() => window.__lumen?.ready && window.__lumen.pt, null, { timeout: 120000 }); await page.waitForTimeout(800);
+    await page.evaluate(() => window.__lumen.dbg.touch?.root?.querySelectorAll?.('.lt-btn').forEach((e) => e.classList.remove('hide')));
+    await page.evaluate(() => document.querySelectorAll('.lt-btn').forEach((e) => e.classList.remove('hide')));
+    await page.evaluate(([f]) => { const p = window.__lumen.pt; p.game.respawn(p.arena.x0 + 6); new Function('s', `(${f})(s)`)(p.boss.s); p.boss.s.t = 0; p.boss.s.x = p.arena.x0 + 20; }, [NEED[biome].toString()]);
+    let r = null; for (let i = 0; i < 30 && !r; i++) { await page.waitForTimeout(150); await page.evaluate(([f]) => new Function('s', `(${f})(s)`)(window.__lumen.pt.boss.s), [NEED[biome].toString()]); r = await page.evaluate(() => { const p = window.__lumen.pt; return p.prompt && p.need && p.promptText.startsWith(p.need.say.slice(0, 12)) && p.promptRect; }); }
+    const bad = r ? await page.evaluate((r) => [...document.querySelectorAll('.lt-btn')].filter((e) => !e.classList.contains('hide') && e.getBoundingClientRect().width > 0).map((e) => [e.getAttribute('aria-label'), e.getBoundingClientRect()]).filter(([, b]) => b.left < r.x + r.w && b.right > r.x && b.top < r.y + r.h && b.bottom > r.y).map(([n]) => n), r) : ['no prompt'];
+    check(`${tag} ${biome}: the fight prompt, every power held, clears every touch button`, bad.length === 0, `${bad.join(',')} ${JSON.stringify(r)}`);
+  }
+  await ctx.close();
+}
 await browser.close(); server.kill();
 process.exit(failed ? 1 : 0);

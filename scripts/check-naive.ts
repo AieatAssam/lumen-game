@@ -70,3 +70,6 @@ console.log('check-naive: a 5 m Well 4 m off-centre brings the Tempest and the H
 // Review 7 minor: a staggered Tempest with its balls parked off the world submits no phantom strips.
 { const arena = new LevelData(1, 'peaks').arena, s = newTempest(arena.x0 + 24, 1); s.mode = 'stagger'; s.balls = [-1e9, 1e9];
   const zs = tempestZones(s, arena); assert.equal(zs.length, 0, `parked balls drew ${JSON.stringify(zs)}`); console.log('check-naive: parked Tempest balls draw nothing'); }
+// Review 9: the Tempest's 'strike' line only when a ground swing would land (the game's hit test), not at 2.72 m.
+{ const s = newTempest(100, 1); s.mode = 'stagger'; s.y = 2.72; const hi = bossNeed('peaks', s, true)?.id; s.y = 1.6; const lo = bossNeed('peaks', s, true)?.id;
+  assert.ok(hi !== 'tempest-low' && lo === 'tempest-low', `heart 2.72 m: ${hi}; 1.6 m: ${lo}`); console.log(`check-naive: Tempest heart 2.72 m says ${hi}, 1.6 m says ${lo}`); }

@@ -103,6 +103,11 @@ export function firstActive(c: PromptCtx): PromptTrigger | undefined {
 export class PromptHUD {
   private line?: FireLabel;
   private lineText = '';
+  private lineX = 0; private lineY = 0;
+  /** Screen rectangles to keep the line clear of (the touch buttons shown). */
+  avoid: () => DOMRect[] = () => [];
+  /** The line's box on screen (checks). */
+  get rect(): { x: number; y: number; w: number; h: number } | null { return this.line ? { x: this.lineX - this.line.width / 2, y: this.lineY - this.line.height / 2, w: this.line.width, h: this.line.height } : null; }
   /** The line on screen (checks). */
   get text(): string { return this.line ? this.lineText : ''; }
   private lineAlpha = 0;
@@ -150,7 +155,21 @@ export class PromptHUD {
       if (this.lineAlpha === 0) { this.ft.remove(this.line); this.line = undefined; this.lineText = ''; }
     } else if (text) {
       if (!this.line) {
-        const si = safeInsets(); this.line = fitLabel(text, Math.min(30, Math.max(17, small * 0.034)), style, w - si.l - si.r);
+        const si = safeInsets(), px = Math.min(30, Math.max(17, small * 0.034));
+        if (c.device === 'touch') { // on a phone: the first band, from the middle up, with a wide gap between the touch buttons
+          const rs = this.avoid(), probe = fitLabel(text, px, style, w), lh = probe.height + 4; probe.dispose(); // the real line height
+          let best: [number, number, number] | undefined;
+          for (const y of h > w ? [0.66, 0.5, 0.4, 0.3, 0.2] : [0.5, 0.38, 0.27, 0.16]) {
+            const yy = h * y, hit = rs.filter((r) => r.bottom > yy - lh / 2 && r.top < yy + lh / 2);
+            const left = Math.max(si.l, ...hit.filter((r) => r.left + r.width / 2 < w / 2).map((r) => r.right)) + 8;
+            const right = Math.min(w - si.r, ...hit.filter((r) => r.left + r.width / 2 >= w / 2).map((r) => r.left)) - 8;
+            if (!best || right - left > best[1] - best[0]) best = [left, right, yy];
+            if (right - left >= w * 0.45) break;
+          }
+          // The widest clear band (the line shrinks to its gap: a long lesson on a crowded landscape phone gets smaller, never covered).
+          this.line = fitLabel(text, px, style, (best![1] - best![0]) / 0.94); this.lineX = (best![0] + best![1]) / 2; this.lineY = best![2];
+        }
+        if (!this.line) { this.line = fitLabel(text, px, style, w - si.l - si.r); this.lineX = safeX(w / 2, this.line.width, w); this.lineY = c.device === 'touch' ? h * (h > w ? 0.66 : 0.5) : h - Math.max(70, h * 0.13); }
         // The same lesson back after something hid it (a menu, the shrine) is marked: a return, not a second show.
         logEvent('prompt', { id: want!.id, ...(want!.id === this.lastShown ? { back: true } : {}) }); this.lastShown = want!.id;
         this.lineText = text;
@@ -158,7 +177,7 @@ export class PromptHUD {
       }
       this.lineAlpha = Math.min(1, this.lineAlpha + dt * 2.5);
       this.line.alpha = this.lineAlpha;
-      this.ft.add(this.line, safeX(w / 2, this.line.width, w), c.device === 'touch' ? h * (h > w ? 0.66 : 0.5) : h - Math.max(70, h * 0.13)); // above the thumbs on a phone
+      this.ft.add(this.line, this.lineX, this.lineY); // placed when made: clear of the thumbs' buttons on a phone
     }
   }
 }

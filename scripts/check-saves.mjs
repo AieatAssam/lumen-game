@@ -38,12 +38,14 @@ await scenario('r8 major 1: every power-up works the moment it is picked up', {}
     await page.goto(`${base}?menu=0&tier=low&biome=forest&seed=${seed}&r=${seed}`); await ready(); await page.waitForTimeout(600);
     const u = await pt(() => window.__lumen.pt.level.powerUps()[0]);
     if (!u || seen.has(u.kind)) continue;
-    const k0 = await pt(() => ({ dmg: window.__lumen.pt.game.dmgK, rk: window.__lumen.dbg.world?.player?.radiusK ?? null }));
+    const k0 = await pt(() => ({ dmg: window.__lumen.pt.game.dmgK, light: window.__lumen.pt.lightDistance }));
     await pt((x) => window.__lumen.pt.game.respawn(x), u.x);
     let text = '';
     for (let i = 0; i < 20 && !text.startsWith(NAME[u.kind]); i++) { await page.waitForTimeout(150); text = await pt(() => window.__lumen.pt.promptText); }
-    const r = await pt(() => ({ ups: [...window.__lumen.pt.game.ups], dmg: window.__lumen.pt.game.dmgK }));
-    const live = r.ups.includes(u.kind) && (u.kind !== 'overcharge' || (r.dmg === 2 && k0.dmg === 1));
+    const r = await pt(() => ({ ups: [...window.__lumen.pt.game.ups], dmg: window.__lumen.pt.game.dmgK, light: window.__lumen.pt.lightDistance }));
+    // Overcharge: the rendered light reaches twice as far at once, not after a reload.
+    const live = r.ups.includes(u.kind) && (u.kind !== 'overcharge' || (r.dmg === 2 && k0.dmg === 1 && Math.abs(r.light - 2 * k0.light) < 0.5));
+    r.light0 = k0.light;
     check(`r8 major 1: ${u.kind} is live at once and its line is shown`, live && text.startsWith(NAME[u.kind]), JSON.stringify({ ...r, text }));
     seen.add(u.kind);
   }
@@ -81,6 +83,19 @@ await scenario('r8 major 3: a missed Well is no lesson learned', {}, async ({ pa
   await page.keyboard.down('KeyF'); await page.waitForTimeout(100); await page.keyboard.up('KeyF'); await page.waitForTimeout(900);
   const m = await pt(() => window.__lumen.pt.boss.s.mode);
   check('r8 major 3: a Well cast 4.5 m from the soaring Tempest, facing away, lands under it and downs it', m === 'downed', m);
+});
+
+await scenario('r9 minor: an automatic tier drop waits for the warnings to clear', {}, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&biome=forest`); await ready(); await page.waitForTimeout(800);
+  const t0 = await page.evaluate(() => window.__lumen.dbg.tier());
+  // A slam winding up over the player: its warning is drawn.
+  await pt(() => { const p = window.__lumen.pt, s = p.boss.s; p.game.respawn(p.arena.x0 + 20); s.mode = 'slamTele'; s.t = 0; s.slamX = p.arena.x0 + 20; });
+  await page.waitForTimeout(150);
+  const during = await page.evaluate(() => { window.__lumen.dbg.dynres.onFloor(); return { tier: window.__lumen.dbg.tier(), due: window.__lumen.pt.tierDue, drawn: window.__lumen.dbg.tele.drawn.length }; });
+  await pt(() => { const s = window.__lumen.pt.boss.s; s.mode = 'dormant'; s.t = 0; });
+  await page.waitForFunction(() => !window.__lumen.pt.tierDue, null, { timeout: 20000 }).catch(() => {});
+  const after = await page.evaluate(() => window.__lumen.dbg.tier());
+  check('r9 minor: a drop asked for under a live warning waits, then happens once it clears', t0 !== 'low' && during.drawn > 0 && during.tier === t0 && during.due && after !== t0, JSON.stringify({ t0, during, after }));
 });
 
 await scenario('r7 major 2: power-ups and health through Quit and Continue', { stored: run({ upgrades: { energy: 3 }, rev: 2 }) }, async ({ page, ready, pt, storedRun }) => {

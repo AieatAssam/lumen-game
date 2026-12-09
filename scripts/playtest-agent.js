@@ -38,7 +38,10 @@
     const pt = window.__lumen?.pt; if (!pt) return;
     const g = pt.game, lv = pt.level, x = g.x, mv = g.move;
     A.ticks++;
-    if (A.ticks > 30 && sessionStorage.getItem('pt.quit')) sessionStorage.removeItem('pt.quit'); // continued: back in play
+    if (A.ticks > 30 && sessionStorage.getItem('pt.quit')) { // continued: back in play (counted only through the main menu)
+      if (sessionStorage.getItem('pt.quitMenu')) sessionStorage.setItem('pt.quitsDone', String(Number(sessionStorage.getItem('pt.quitsDone') || 0) + 1));
+      sessionStorage.removeItem('pt.quit'); sessionStorage.removeItem('pt.quitMenu');
+    }
     if (A.quiet > 0) { A.quiet--; for (const c of [...held]) key(c, false); return; } // let go after a menu: the resume gate waits for it
     // Stall bookkeeping: progress is the furthest x.
     const deaths = pt.events.filter((e) => e.type === 'respawn').length;
@@ -82,7 +85,7 @@
     // Clumsy: late reactions and random noise.
     if (style === 'clumsy' && !steady) { if (rnd() < 0.08) o.jump = !o.jump; if (rnd() < 0.05) { o.right = false; o.left = rnd() < 0.5; } }
     // Masher: everything, all the time, and pauses at awkward moments.
-    if (style === 'masher') {
+    if (style === 'masher' && !steady) { // dying again and again in one place: it calms down until past it, as the clumsy player does
       for (const a of ['attack', 'dash', 'arc', 'well', 'time', 'nova']) if (rnd() < 0.06) tap(K[a]);
       if (rnd() < 0.001 || (pt.leaving && pt.veil > 0.2 && rnd() < 0.05) || (g.combat.hp <= 0 && rnd() < 0.2)) { tap(K.pause); A.pauseT = performance.now() + 500 + rnd() * 2000; } // 0.5-2.5 s of wall time, whatever the frame rate
     }
@@ -119,6 +122,7 @@
     A.quiet = 8;
     if (++A.menuT % 8) return; // menu moves a few times a second
     for (const c of [...held]) if (![K.up, K.down, K.enter].includes(c)) key(c, false);
+    if (s === 'main' && sessionStorage.getItem('pt.quit')) sessionStorage.setItem('pt.quitMenu', '1');
     if (s === 'main') menuStep(pt, pt.menu.items.some((i) => i.text().startsWith('New Game Plus')) ? ['New Game Plus'] : cfg.continue || sessionStorage.getItem('pt.quit') ? ['Continue'] : ['New Game']);
     else if (s === 'pause' && sessionStorage.getItem('pt.quit')) menuStep(pt, ['Quit']);
     else if (s === 'pause') { if (performance.now() >= A.pauseT) menuStep(pt, ['Resume']); }

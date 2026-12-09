@@ -55,6 +55,7 @@ import { disposeBiome, releasePrograms, releaseShadowPrograms, trackShadowMateri
 import { Telegraphs } from './render/telegraph';
 import { resetBiomeGlobals } from './render/biomeGlobals';
 import { bossNeed, MISS, NeedTimer, type Need } from './game/needs';
+import type { GameAction } from './game/input';
 
 declare global { interface Window { __lumen: { seed: number; ready: boolean; benchMeshes?: () => { label: string; ms: number }[]; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
 
@@ -87,6 +88,8 @@ function go(url: string): void {
 // The context the shell sees (a biome's own handlers come and go with it). A build waits for a live context; a build
 // that fails (the context lost mid-way, anything else) shows the notice and is tried again on the next restore.
 let glLost = false, building = false, failed = false;
+/** The page's own Math.random: a build seeds it for the world's generation; restored after every build, thrown or not. */
+const nativeRandom = Math.random;
 /** The tab was hidden during a biome swap (its exit fade, the wait for a context, the build): the next biome opens paused. */
 let hidDuringSwap = false;
 document.addEventListener('visibilitychange', () => { if (document.hidden && (building || glLost)) hidDuringSwap = true; });
@@ -104,7 +107,7 @@ async function build(): Promise<void> {
     console.warn('Lumen: the biome could not be built; trying again when the graphics device returns', e);
     failed = true; shellNote.style.display = 'flex';
     if (!glLost && !renderer.getContext().isContextLost()) setTimeout(() => { building = false; void build(); }, 1000); // not a lost context: try again shortly
-  } finally { building = false; }
+  } finally { building = false; Math.random = nativeRandom; }
 }
 // Back/forward cache: a page restored from it comes back as it was left (a veil up, mid-transition): load it afresh.
 addEventListener('pageshow', (e) => { if (e.persisted) { shell.bfcache++; go(location.href); } });
@@ -566,8 +569,9 @@ async function runBiome(): Promise<() => void> {
     quit: () => { save(); go(`${location.pathname}?${carry}seed=${seed}`); }, // the main menu, never straight back into play
   }, () => live.device);
   const needTimer = new NeedTimer(); let needShown: Need | null = null, needHp = Infinity, ptNeed: Need | null = null, needPrev: Need | null = null;
-  let needUsed = false, needHurt = false, needWon = false, needWellWas = false, needPHp = 0;
+  let needUsedAct: GameAction = 'attack', needArcCd = 0, needUsed = false, needHurt = false, needWon = false, needWellWas = false, needPHp = 0;
   const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : biome === 'caverns' ? 'Deep under the city the crystals sleep. Wake them.' : biome === 'peaks' ? 'Above the clouds the beacons are cold. Light them through the storm.' : biome === 'core' ? 'Beneath everything, the heart of the world is going out. Outshine it.' : undefined);
+  promptHUD.avoid = () => [...document.querySelectorAll('.lt-btn')].filter((e) => !e.classList.contains('hide')).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
   const moteCounter = new MoteCounter(ft);
   // ?motes=N: start with N motes banked (debug and demos: a pickup's effect on Luminance is steepest mid-curve).
   if (q.get('motes')) progression.collect(Math.max(0, Number(q.get('motes')) || 0));
@@ -615,7 +619,6 @@ async function runBiome(): Promise<() => void> {
   // Shader warm-up behind the menu: renderer.compile skips hidden objects (a boss's attack marks, power-up visuals), and
   // a program first drawn mid-fight stalls the frame while the driver finishes it (~50 ms). So once, early, every object
   // in the scene is drawn (shown, unculled, with its shadows) into the composer's buffer, then put back as it was.
-  let rewarmAt = 2;
   function prewarmHidden(): void {
     const changed: [THREE.Object3D, boolean, boolean][] = [];
     // Lights stay as they are: a hidden light shown would compile a light-count variant play never uses.
@@ -661,10 +664,14 @@ async function runBiome(): Promise<() => void> {
     fx.setTier(to); // particle capacity, spawn rings and state buffers, as a fresh load of that tier
     releasePrograms([scene, post.composer.passes, post, fx, volumetric, world, relightFx, motes, tele]); releaseShadowPrograms(); // only the new tier's programs are compiled again
     logEvent('tierDown', { from: runtime.tier, to }); runtime.tier = to;
-    rewarmAt = frames + 2; // the new tier's programs, hidden objects' included, compiled now rather than mid-fight
+    compileAll(); prewarmHidden(); // the new tier's programs, hidden objects' (a visible telegraph's) included, before the next frame draws
   }
+  let tierDue = false; // a drop waiting for the warnings to clear
   dynres.onFloor = () => {
     if (!tierFrom.startsWith('auto') || runtime.tier === 'low') return;
+    // Never inside a live warning or attack: a recompile hitch then costs a dodge. It waits for a clear frame.
+    if (tele.drawn.length > 0) { tierDue = true; return; }
+    tierDue = false;
     const down: Tier = runtime.tier === 'high' ? 'medium' : 'low';
     setAutoTier(down); console.info(`Lumen: ${runtime.tier} cannot hold the target here; ${down} now`);
     stepTier(down); dynres.reset();
@@ -803,7 +810,7 @@ async function runBiome(): Promise<() => void> {
   (window.__lumen as unknown as Record<string, unknown>).pt = {
     game, level: world.level, arena, biome, boss, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
     drop, save, load: playtest.load, events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
-    get leaving() { return leaving; }, get promptText() { return promptHUD.text; }, get need() { return ptNeed; }, get prompt() { return needShown?.id ?? null; }, get bossDeadT() { return bossDeadT; }, get started() { return started; }, get lum() { return ptLum; },
+    get leaving() { return leaving; }, get promptText() { return promptHUD.text; }, get promptRect() { return promptHUD.rect; }, get tierDue() { return tierDue; }, get lightDistance() { return world.player.light.distance; }, get need() { return ptNeed; }, get prompt() { return needShown?.id ?? null; }, get bossDeadT() { return bossDeadT; }, get started() { return started; }, get lum() { return ptLum; },
     get veil() { return Number(veil.style.opacity || 0); }, get flood() { return Number(flood.style.opacity || 0); },
     mem: () => ({ ...renderer.info.memory, programs: renderer.info.programs?.length ?? 0, heap: (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0, draws: drawCalls }),
   };
@@ -859,9 +866,9 @@ async function runBiome(): Promise<() => void> {
   });
   // Everything Luminance drives: the player light (intensity, radius, colour), the mote trail, bloom, the grade's
   // saturation (rebuilt only when it moves by 0.02), the world's glow, the music. Called only while the value changes.
-  let applied = -1, satApplied = -1;
+  let applied = -1, satApplied = -1, radiusApplied = 1;
   function applyLuminance(l: number): void {
-    luminance = applied = l;
+    luminance = applied = l; radiusApplied = world.player.radiusK;
     world.player.setLuminance(l);
     worldUniforms.uGlow.value = 0.6 + 1.2 * l;
     worldUniforms.uWindows.value = 0.035 + 0.12 * l; // the drowned city's windows come on as Luminance rises
@@ -906,7 +913,7 @@ async function runBiome(): Promise<() => void> {
     // Saved every few seconds of play when something was earned (motes, relights, buys): a killed tab loses little.
     if (running && game.simTime - autoSaveT > 4) {
       autoSaveT = game.simTime;
-      const sig = `${motes.pending()}/${progression.motes}/${progression.total}/${progression.relit.size}/${progression.taken.size}/${Object.values(progression.upgrades).join()}`;
+      const sig = `${motes.pending()}/${progression.motes}/${progression.total}/${progression.relit.size}/${progression.taken.size}/${Object.values(progression.upgrades).join()}/${[...game.ups].sort().join()}/${progression.upsTaken.size}`; // a pickup or a spent Phoenix too
       if (sig !== autoSig) { autoSig = sig; save(); }
     }
     if (running) {
@@ -965,17 +972,18 @@ async function runBiome(): Promise<() => void> {
     // (fences, charges, dives), the boss dragged down (the Well). The action used for nothing is a miss: reminded soon.
     if (running && need) {
       const acts = [need.act, need.also];
-      if (acts.some((a) => (a === 'dash' && game.combat.dashT > 0) || (a === 'well' && !!game.well) || (a === 'arc' && !!game.arcBolts) || (a === 'nova' && game.nova.t >= 0))) needUsed = true;
+      const used = acts.find((a) => (a === 'dash' && game.combat.dashT > 0) || (a === 'well' && !!game.well) || (a === 'arc' && game.arcCd > needArcCd) || (a === 'nova' && game.nova.t >= 0)); // Arc: its cooldown restarting (the bolts are gone by now)
+      if (used) { needUsed = true; needUsedAct = used; }
       if (game.combat.hp < needPHp) needHurt = true;
       if (boss.s.hp < needHp) { needTimer.succeed(need.id); needWon = true; }
-      if (needWellWas && !game.well && boss.s.mode !== 'downed' && boss.s.mode !== 'open' && acts.includes('well')) needTimer.miss(need.id); // the Well closed on nothing
+      if (needWellWas && !game.well && boss.s.mode !== 'downed' && boss.s.mode !== 'open' && acts.includes('well')) needTimer.miss(need.id, 'well'); // the Well closed on nothing
     }
     if (needPrev && needPrev.id !== need?.id) {
       const ok = needPrev.act === 'dash' ? needUsed && !needHurt : needPrev.act === 'well' || needPrev.also === 'well' ? boss.s.mode === 'downed' || boss.s.mode === 'open' : needWon;
-      if (ok) needTimer.succeed(needPrev.id); else if (needUsed) needTimer.miss(needPrev.id);
+      if (ok) needTimer.succeed(needPrev.id); else if (needUsed) needTimer.miss(needPrev.id, needUsedAct);
       needUsed = needHurt = needWon = false;
     }
-    needPrev = need; needHp = boss.s.hp; needPHp = game.combat.hp; needWellWas = !!game.well;
+    needPrev = need; needArcCd = game.arcCd; needHp = boss.s.hp; needPHp = game.combat.hp; needWellWas = !!game.well;
     game.wellTarget = need && (need.act === 'well' || need.also === 'well') ? boss.s.x : null;
     needShown = running ? needTimer.step(need, dt) : needShown;
     ptNeed = need;
@@ -994,7 +1002,7 @@ async function runBiome(): Promise<() => void> {
       gustNear: biome === 'peaks' && 'gust' in forestFx && (forestFx as { gust: number }).gust > 0,
       gravNear: biome === 'core' ? (forestFx as ReturnType<typeof coreFx>).grav : null,
       liftNear: game.lifts.some((L) => Math.abs(L.l.cx - game.x) < 7),
-      need: needShown ? (needTimer.missed.has(needShown.id) && MISS[needShown.act] ? MISS[needShown.act]! : needShown.say).replace('{key}', actionKeys(needShown.act, live.device)).replace('{key2}', needShown.also ? actionKeys(needShown.also, live.device) : '') : null,
+      need: needShown ? (needTimer.missed.has(needShown.id) && MISS[needTimer.missed.get(needShown.id)!] ? MISS[needTimer.missed.get(needShown.id)!]! : needShown.say).replace('{key}', actionKeys(needTimer.missed.get(needShown.id) ?? needShown.act, live.device)).replace('{key2}', needShown.also ? actionKeys(needShown.also, live.device) : '') : null,
     }, luminance, window.innerWidth, window.innerHeight, startX, running);
     moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
     world.player.updateMatrices();
@@ -1054,7 +1062,8 @@ async function runBiome(): Promise<() => void> {
     {
       const target = biome === 'core' && bossDeadT >= HEART.deathTime ? 1 : lumOverride ?? progression.luminance; // the relit world
       const next = applied < 0 || lumOverride !== null ? target : luminance + (target - luminance) * (1 - Math.exp(-dt / 0.33));
-      if (applied < 0 || Math.abs(next - applied) > 0.002) applyLuminance(next);
+      // Again whenever an input to the light moves: Luminance, or its radius (Overcharge picked up, an upgrade bought).
+      if (applied < 0 || Math.abs(next - applied) > 0.002 || world.player.radiusK !== radiusApplied) applyLuminance(next);
     }
     // Shrine: near one, interact opens its menu (the simulation pauses while the menu is open).
     const padPressed = navigator.getGamepads?.()[0]?.buttons[3]?.pressed ?? false;
@@ -1141,7 +1150,7 @@ async function runBiome(): Promise<() => void> {
     }
     post.impacts.update(stepMode ? 1 / 60 : dt, camera.aspect, frames < 3 || benchFight);
     if (frames === 1) fx.prewarm(6); // after one rendered frame, so embers collide against real depth
-    if (frames === rewarmAt) { if (frames !== 2) compileAll(); prewarmHidden(); }
+    if (frames === 2) prewarmHidden();
     else if (frames > 1) fx.update(stepMode ? Math.max(0, window.__lumen.target - fx.time) : dt, stepMode ? 1e6 : undefined);
     window.__lumen.time = game.simTime;
     window.__lumen.programs = renderer.info.programs?.length ?? 0;
@@ -1155,6 +1164,7 @@ async function runBiome(): Promise<() => void> {
     // A boss phase that needs the Well: where to cast it, as wide as the player's Well reaches (the rule's own radius).
     const cue = ptNeed?.act === 'well' && game.wellLevel > 0 ? [{ z: { x0: boss.s.x - wellRadius(game.wellLevel), x1: boss.s.x + wellRadius(game.wellLevel), h: 0, from: 0, cue: true }, floor: arena.floor }] : [];
     tele.update(dt, [...cue, ...(game.boss && !game.boss.dead ? game.boss.zones().map((z) => ({ z, floor: game.boss!.floor })) : []), ...crawlers.zones()]);
+    if (tierDue && tele.drawn.length === 0) dynres.onFloor?.();
     blob.visible = !quality.moonShadow;
     if (blob.visible) {
       const gp = world.player.group.position, gy = world.ground.height(gp.x), h = Math.max(0, gp.y - gy);
@@ -1349,7 +1359,7 @@ async function runBiome(): Promise<() => void> {
     // scripts/bench.mjs: the pass breakdown on demand (after the script has stepped the sim to the moment it wants),
     // with fight=true holding the impact passes on and a shockwave and sparks burst every block.
     window.__lumen.benchMeshes = benchMeshes;
-    (window.__lumen as unknown as Record<string, unknown>).dbg = { tele, tierDump: () => ({
+    (window.__lumen as unknown as Record<string, unknown>).dbg = { tele, tier: () => runtime.tier, tierDump: () => ({
     quality: { ...quality }, fx: fx.tierState(), fog: { buffer: volumetric.bufferSize, defines: volumetric.defines },
     shadows: { enabled: renderer.shadowMap.enabled, moon: world.moon.shadow.map?.width ?? 0, player: [world.player.light, world.player.leak].map((l) => [l.castShadow, l.shadow.map?.width ?? 0]) },
     programs: (renderer.info.programs ?? []).map((p) => p.name || String((p as unknown as { cacheKey: string }).cacheKey).replace(/^(\d+,)+/, '').replace(/\s+/g, ' ')).sort(), passes: Object.fromEntries(Object.entries(post.passes).map(([k, p]) => [k, !!(p as { enabled?: boolean }).enabled])), ssr: waterQuality.ssr, blob: blob.visible,

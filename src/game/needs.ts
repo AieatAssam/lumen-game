@@ -2,10 +2,10 @@
 // the naive playtest agent, so what the game says and what the fight needs cannot drift apart. Erasable TypeScript.
 import type { GameAction } from './input';
 import { geodeHeartY, GEODE, type GeodeState } from './geode.ts';
-import { tempestHeartY, type TempestState } from './tempest.ts';
+import { hitTempest, type TempestState } from './tempest.ts';
 import { COMBAT } from './combat.ts';
-/** A swing from the ground reaches about this high (the figure's strike height plus its reach). */
-const SWING_TOP = 1.1 + COMBAT.attackRange;
+/** Would a swing from the ground, under it, land (the game's own hit test, on a copy, a negligible amount)? */
+const groundSwing = (s: TempestState): boolean => hitTempest({ ...s, lastStrike: -2 }, s.x - COMBAT.attackRange, s.x + COMBAT.attackRange, 1.1, 1e-9, -1) > 0;
 
 export interface Need { id: string; act: GameAction; /** A second action the prompt names ({key2}). */ also?: GameAction; /** The prompt; {key} is the action's keys. */ say: string }
 type S = { mode: string; phase?: number };
@@ -28,8 +28,8 @@ export function bossNeed(biome: string, s: S, novaHeld = false): Need | null {
     case 'peaks':
       if (m === 'diveTele' || m === 'dive') return { id: 'tempest-dive', act: 'dash', say: 'It dives too low to jump:   {key}   Flare Dash through it' };
       if (m === 'soarTele' || m === 'soar' || m === 'soarBolt') return { id: 'tempest-soar', act: 'well', say: 'It soars out of reach:   {key}   cast a Gravity Well under it to drag it down' };
-      if (m === 'gale' || ((m === 'downed' || m === 'stagger') && tempestHeartY(s as TempestState) > SWING_TOP)) return { id: 'tempest-high', act: 'arc', say: 'Its heart opens high on the hover:   {key}   Arc reaches it' };
-      if ((m === 'grounded' || m === 'downed' || m === 'stagger') && tempestHeartY(s as TempestState) <= SWING_TOP) return { id: 'tempest-low', act: 'attack', say: 'Grounded, its heart is low:   {key}   strike it' };
+      if (m === 'gale' || ((m === 'downed' || m === 'stagger') && !groundSwing(s as TempestState))) return { id: 'tempest-high', act: 'arc', say: 'Its heart opens high on the hover:   {key}   Arc reaches it' };
+      if ((m === 'grounded' || m === 'downed' || m === 'stagger') && groundSwing(s as TempestState)) return { id: 'tempest-low', act: 'attack', say: 'Grounded, its heart is low:   {key}   strike it' };
       return null;
     case 'core':
       if (m === 'drift') return novaHeld
@@ -46,11 +46,12 @@ export function bossNeed(biome: string, s: S, novaHeld = false): Need | null {
 export class NeedTimer {
   private t = new Map<string, number>();
   private met = new Set<string>();
-  missed = new Set<string>();
+  /** Needs missed, with the action that missed (the line after names that one). */
+  missed = new Map<string, GameAction>();
   /** The counter worked: the reminder waits its full time again. */
   succeed(id: string): void { this.t.set(id, 0); this.met.add(id); this.missed.delete(id); }
   /** The action was used and did nothing: remind soon, saying how to do it right. */
-  miss(id: string): void { this.t.set(id, Math.max(this.t.get(id) ?? 0, 10)); this.missed.add(id); }
+  miss(id: string, act: GameAction): void { this.t.set(id, Math.max(this.t.get(id) ?? 0, 10)); this.missed.set(id, act); }
   step(n: Need | null, dt: number): Need | null {
     if (!n) return null;
     const t = (this.t.get(n.id) ?? 0) + dt; this.t.set(n.id, t);

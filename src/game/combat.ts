@@ -123,6 +123,8 @@ export interface CrawlerState {
   dir: number;        // facing, +1 right
   lungeHit: boolean;  // this lunge already landed
   lastStrike: number; // id of the last swing or dash that hit, so one strike hits once
+  /** The last few strike ids that hit (Time Dilation's echoes overlap: each echo is its own strike, landing once). */
+  recent?: number[];
   guard?: boolean;    // a Shardback: frontal swings glance off
   kind?: CrawlerKind;
   shock?: boolean;    // a Stormstrider landed its pounce this tick: the ground discharges
@@ -178,8 +180,8 @@ export function lungeLive(s: CrawlerState): boolean { return s.mode === 'lunge' 
  * Returns damage dealt; a strike hits once. Interrupts any action with a stagger; zero hp kills.
  */
 export function hitCrawler(s: CrawlerState, amount: number, fromDir: number, strikeId: number, pierce = false): number {
-  if (s.mode === 'dead' || s.lastStrike === strikeId || amount <= 0) return 0;
-  s.lastStrike = strikeId;
+  if (s.mode === 'dead' || s.lastStrike === strikeId || s.recent?.includes(strikeId) || amount <= 0) return 0;
+  s.lastStrike = strikeId; (s.recent ??= []).push(strikeId); if (s.recent.length > 8) s.recent.shift();
   if (guarded(s, fromDir, pierce)) return 0;
   const dealt = Math.min(amount, s.hp);
   s.hp -= dealt;

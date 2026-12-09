@@ -300,3 +300,6 @@ console.log('combat: ok');
   assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.15, `the Well gathers the same under dilation (${a.map((v) => v.toFixed(2))} vs ${b.map((v) => v.toFixed(2))})`);
   console.log(`check-combat: Time Dilation ${D.dilationTime(1)} s (${D.dilationTime(2)} s upgraded) at ${D.DILATION.scale}×: figure unscaled tick for tick, crawler on world time, deterministic, world lost ${lost.toFixed(2)} s; afterimages strike at level 3; the Well gathers alike`);
 }
+// Review 8: overlapping echoes (two strike ids alternating) each land once, not every other tick.
+{ const s = newCrawler(1); s.hp = 99; let n = 0; for (let k = 0; k < 10; k++) n += hitCrawler(s, 1, 1, k % 2 ? 901 : 902, true) > 0 ? 1 : 0;
+  assert.equal(n, 2, `two alternating echoes landed ${n} times`); console.log('check-combat: alternating echo strikes land once each'); }

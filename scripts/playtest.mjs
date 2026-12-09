@@ -67,6 +67,7 @@ async function run(style, seed) {
     if (ngStarted && s.ng > 0 && s.biome === 'forest' && s.sim > 20) done = true;
   }
   if (!done && !fails.length) fail(`time limit at ${lastBiome}`);
+  if (process.env.QUITS) { const q = await page.evaluate(() => Number(sessionStorage.getItem('pt.quitsDone') || 0)).catch(() => 0); if (q === 0) fail('QUITS: no Quit to menu and Continue happened'); else console.log(`  ${name}: ${q} Quit and Continue`); }
   // Per-load assertions.
   for (const l of loads) {
     const ev = l.events, seen = new Map();

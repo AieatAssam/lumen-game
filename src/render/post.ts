@@ -398,7 +398,13 @@ export interface PostChain {
   passes: Record<'normal' | 'ssao' | 'vol' | 'dof' | 'particles' | 'motion' | 'bloom' | 'grade' | 'impact' | 'water' | 'fxaa', { enabled: boolean }>;
 }
 
-export function createPost(
+/** The post chain; a throw part way disposes the composer it had made (and the passes added to it) before rethrowing. */
+export function createPost(...a: Parameters<typeof buildPost>): PostChain {
+  made = undefined;
+  try { return buildPost(...a); } catch (e) { (made as EffectComposer | undefined)?.dispose(); adding?.dispose(); made = undefined; adding = undefined; throw e; }
+}
+let made: EffectComposer | undefined, adding: Pass | undefined;
+function buildPost(
   renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera,
   volumetric: VolumetricPass, particles: Pass, focusDistance: number, exposure: number, lensDirt: number, saturation: number,
   biome: 'forest' | 'city' | 'caverns' | 'peaks' | 'core' = 'forest', quality: Quality = QUALITY.high, afterRender?: Pass,
@@ -407,7 +413,8 @@ export function createPost(
   // same edges at 1080p); ?aa=msaa for the multisampled scene, ?aa=none.
   const AA = new URLSearchParams(location.search).get('aa') ?? 'fxaa';
   const gradeLUT = biome === 'city' ? cityLUT : biome === 'caverns' ? cavernsLUT : biome === 'peaks' ? peaksLUT : biome === 'core' ? coreLUT : ashForestLUT;
-  const composer = new EffectComposer(renderer, { frameBufferType: hdrType(), multisampling: AA === 'msaa' ? Number(new URLSearchParams(location.search).get('msaa') ?? 2) : 0 });
+  const composer = made = new EffectComposer(renderer, { frameBufferType: hdrType(), multisampling: AA === 'msaa' ? Number(new URLSearchParams(location.search).get('msaa') ?? 2) : 0 });
+  { const add = composer.addPass.bind(composer); composer.addPass = (p: Pass, i?: number) => { adding = p; add(p, i); adding = undefined; }; } // a pass whose add throws is freed too
   composer.addPass(new RenderPass(scene, camera));
   if (afterRender) composer.addPass(afterRender); // the city's water, drawn over this frame's opaque copy
 
