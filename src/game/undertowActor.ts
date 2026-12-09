@@ -140,7 +140,8 @@ export class UndertowActor {
     this.hitFlash *= Math.exp(-7 * dt);
     const pulse = open ? 1.6 + 0.5 * Math.sin(this.age * 9) : 0.35;
     this.coreMat.color.setRGB(1.2, 4.5, 4.0).multiplyScalar(pulse + this.hitFlash);
-    this.u.uHeat.value = 0.12 + 0.6 * this.hitFlash;
+    // Seams glow and breathe; every wind-up (a *Tele mode) flares them: the tell reads on the whole body.
+    this.u.uHeat.value = 1.6 + 0.5 * Math.sin(this.age * 2.1) + (this.s.mode.endsWith('Tele') ? 3 : 0) + 2 * this.hitFlash;
     if (s.mode === 'dead') this.dying(dt);
   }
 

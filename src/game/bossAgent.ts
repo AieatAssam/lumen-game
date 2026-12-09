@@ -1,5 +1,6 @@
 // A rule-based player for the boss fight: dodges what is telegraphed, strikes the open core, otherwise keeps out of
 // the slam's reach. Never dashes. scripts/check-boss.ts proves the fight with it; ?demo=boss plays it in the game.
+// Other bosses (the demo in every biome) lack waves and marks: read as none.
 // Erasable TypeScript only.
 import { BOSS, coreOpen, coreX, type Arena, type BossState } from './boss.ts';
 
@@ -12,7 +13,7 @@ export function bossAgent(b: BossState, x: number, facing: number, arena: Arena,
   if (b.mode === 'slamTele' && Math.abs(x - b.slamX) < BOSS.slamR + 1.0) move = awayFrom(b.slamX);
   else if (b.mode === 'rainTele' || (b.mode === 'rain' && b.t < BOSS.rainLive)) {
     let best = x, bd = Infinity;
-    for (let k = 0; k + 1 < b.marks.length; k++) { const g = (b.marks[k] + b.marks[k + 1]) / 2; if (Math.abs(g - x) < bd) { bd = Math.abs(g - x); best = g; } }
+    for (let k = 0; k + 1 < (b.marks?.length ?? 0); k++) { const g = (b.marks[k] + b.marks[k + 1]) / 2; if (Math.abs(g - x) < bd) { bd = Math.abs(g - x); best = g; } }
     if (Math.abs(best - x) > 0.15) move = Math.sign(best - x);
   } else if (coreOpen(b)) {
     const cx = coreX(b), want = cx - toB * 1.1;
@@ -26,6 +27,6 @@ export function bossAgent(b: BossState, x: number, facing: number, arena: Arena,
     if (Math.abs(want - x) > 0.4) move = Math.sign(want - x);
   } else if (b.mode === 'dormant') move = 1; // walk in and wake it
   const sweepSoon = b.mode === 'sweepTele' && b.t > BOSS.sweepTele[b.phase] - 0.12;
-  const waveNear = b.waves.some((w) => w.live && w.dir * (x - w.x) > 0 && w.dir * (x - w.x) < 1.3);
+  const waveNear = (b.waves ?? []).some((w) => w.live && w.dir * (x - w.x) > 0 && w.dir * (x - w.x) < 1.3);
   return { move, jump: sweepSoon || waveNear || b.mode === 'sweep', attack };
 }
