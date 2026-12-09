@@ -22,7 +22,7 @@ import { CHAR_FOOT, initRapier } from './game/physics';
 import { LEVEL } from './world/terrain';
 import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
 import { Menu } from './ui/menu';
-import { PromptHUD } from './ui/prompts';
+import { fitLabel, PromptHUD } from './ui/prompts';
 import { Music } from './audio/music';
 import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt, sfxWellBoom, sfxWellCast, sfxDilate, sfxNova, sfxNovaCharge, sfxFlare, sfxCinders, sfxPour } from './audio/sfx';
 import { WellFx } from './render/well';
@@ -103,6 +103,7 @@ const music = new Music(biome);
 let pendingDrops = (): number => 0;
 /** The run as saved: drops still in flight are banked, as if arrived. */
 const runJSON = (): string => { const j = progression.toJSON(), n = pendingDrops(); j.motes += n; j.total += n; return JSON.stringify(j); };
+let menuWasOpen = false;
 let staleRun = false, autoSaveT = 0, autoSig = '';
 const save = (): boolean => {
   if (staleRun) return true;
@@ -627,7 +628,7 @@ const hitP = spawnParams();
 // Progression and motes: level motes are placed by the generator (deterministic per seed) and spawn when near;
 // collected ids are kept, so they stay gone. Enemies drop two motes on death.
 const motes = new Motes(fx, scene);
-const relightFx = new RelightFx(fx);
+const relightFx = new RelightFx(fx, scene, (x) => world.ground.height(x), ({ forest: new THREE.Color(0.3, 0.48, 0.15), city: new THREE.Color(0.28, 0.42, 0.2), caverns: new THREE.Color(0.2, 0.42, 0.5), peaks: new THREE.Color(0.36, 0.44, 0.24), core: new THREE.Color(0.7, 0.36, 0.12) } as const)[biome]); // plants regrow: moss, weeds, glow-fronds, alpine grass, ember flowers
 const levelMotes: { id: string; x: number; y: number }[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) for (const x of world.level.chunk(i).motes) levelMotes.push({ id: `${biome === 'forest' ? '' : biome + ':'}m${x.toFixed(2)}`, x, y: world.level.height(x) + 1.1 });
 let fxNext = 0.4;
@@ -701,8 +702,8 @@ function ending(dt: number): void {
   flood.style.opacity = String(t < H ? THREE.MathUtils.smoothstep(t, 0, H - 1) : 1 - THREE.MathUtils.smoothstep(t, H + 0.5, H + 4.5));
   if (t >= H && !relitAll) { relitAll = true; for (const id of stream.landmarks.keys()) progression.relit.add(id); save(); }
   const size = Math.min(52, Math.max(24, window.innerHeight * 0.05));
-  if (!endLabel && t > H + 2.5) endLabel = new FireLabel('The heart of the world burns again, and the light is yours', size, styleForLuminance(1));
-  if (!creditLabel && t > H + 9) creditLabel = new FireLabel('Lumen   ·   made by light and hand   ·   thank you for playing', size * 0.6, styleForLuminance(1));
+  if (!endLabel && t > H + 2.5) endLabel = fitLabel('The heart of the world burns again, and the light is yours', size, styleForLuminance(1), window.innerWidth);
+  if (!creditLabel && t > H + 9) creditLabel = fitLabel('Lumen   ·   made by light and hand   ·   thank you for playing', size * 0.6, styleForLuminance(1), window.innerWidth);
   if (creditLabel) { creditAlpha = Math.min(1, creditAlpha + dt * 0.5); creditLabel.alpha = creditAlpha * (1 - THREE.MathUtils.smoothstep(t, H + 17, H + 19)); ft.add(creditLabel, window.innerWidth / 2, window.innerHeight * 0.4); }
   if (t > H + 19 && !leaving) {
     leaving = true; logEvent('ending'); veil.style.transition = 'opacity 1.5s ease-in'; veil.style.opacity = '1';
@@ -760,6 +761,8 @@ function frame(): void {
     if (menu.open) { if (p.menu) menu.handle(p.menu); }
     else if (started && p.pause && !leaving) menu.show('pause');
   }
+  if (menu.open && !menuWasOpen) game.interrupt();
+  menuWasOpen = menu.open;
   const running = started && !menu.open && !leaving; // a transition owns the screen: the world holds still behind the veil
   const alpha = running ? game.advance(dt, sample) : 1;
   if (frames % 15 === 0) { const off = music.state !== 'running' && !navigator.webdriver; /* not in automated captures */ if (soundNote.style.display !== (off ? 'block' : 'none')) soundNote.style.display = off ? 'block' : 'none'; }
@@ -960,8 +963,10 @@ function frame(): void {
     novaOrb.scale.setScalar(1 + 0.15 * Math.sin(worldT * 4));
     // Passed by (jumped or dashed over), the orb follows the figure until taken: the final fight needs Nova.
     const op = novaOrb.position;
-    if (running && game.x > novaX + 1) { const k = 1 - Math.exp(-dt * 2.5); op.x += (game.x - op.x) * k; op.y += (game.y + 0.6 - op.y) * k; }
-    if (Math.hypot(game.x - op.x, game.y - op.y) < 1.6) {
+    // It follows fast enough to close on a running figure (lag 0.7 m at full speed, inside the 1.6 m reach); at the
+    // arena's edge, before the Heart can wake, it is taken whatever the gap.
+    if (running && game.x > novaX + 1) { const k = 1 - Math.exp(-dt * 6); op.x += (game.x - op.x) * k; op.y += (game.y + 0.6 - op.y) * k; }
+    if (Math.hypot(game.x - op.x, game.y - op.y) < 1.6 || (running && game.x > arena.x0 - 2)) {
       novaOrb.visible = false; progression.powers.add('nova'); applyArc(); save(); logEvent('unlock', { power: 'nova' });
       fx.shockwave(op.x, op.y - 1.2, 0, 1); world.player.flashAt(op.x, op.y, 80);
     }
@@ -1180,7 +1185,7 @@ function benchmark(): void {
   // scripts/bench.mjs: the pass breakdown on demand (after the script has stepped the sim to the moment it wants),
   // with fight=true holding the impact passes on and a shockwave and sparks burst every block.
   window.__lumen.benchMeshes = benchMeshes;
-  (window.__lumen as unknown as Record<string, unknown>).dbg = { scene, renderer, post, camera, THREE, ft, fx, menu, game, progression, touch }; // for ad-hoc A/B scripts
+  (window.__lumen as unknown as Record<string, unknown>).dbg = { scene, renderer, post, camera, THREE, ft, fx, menu, game, progression, touch, relightFx, stream }; // for ad-hoc A/B scripts
   window.__lumen.bench = (fight, quick = false) => {
     benchFight = fight;
     if (fight) { post.impacts.hit(0.5, 0.5, 1); post.impacts.update(0, camera.aspect, true); fx.shockwave(game.x + 2, game.y, 0, 1); }

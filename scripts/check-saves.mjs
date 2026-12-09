@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
 
 const PORT = Number(process.env.PORT ?? 4176), KEY = 'lumen.progress', base = `http://localhost:${PORT}/`;
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock', ...(process.env.DIST ? ['--outDir', process.env.DIST] : [])], { stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise((r) => server.stdout.on('data', (d) => { if (String(d).includes(String(PORT))) r(); }));
 const browser = await chromium.launch({ args: ['--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist'] });
 let failed = 0;
@@ -125,6 +125,28 @@ await scenario('A20 auto exposure adapts', {}, async ({ page, ready }) => {
   await page.waitForTimeout(500); const l1 = await read();
   await page.waitForTimeout(3500); const l2 = await read();
   check('A20: the eye adapts toward a brighter scene over seconds, not at once', l1 > l0 * 1.2 && l2 > l1 * 1.2, `${l0.toFixed(3)} -> ${l1.toFixed(3)} -> ${l2.toFixed(3)}`);
+});
+
+await scenario('A20 plants regrow on relight', {}, async ({ page, ready }) => {
+  await page.goto(`${base}?menu=0&tier=low&at=-6`); await ready(); await page.waitForTimeout(800);
+  const n0 = await page.evaluate(() => window.__lumen.dbg.relightFx.tufts.count);
+  await page.goto(`${base}?menu=0&tier=low&at=-6&relit=all&r=1`); await ready(); await page.waitForTimeout(800);
+  const n1 = await page.evaluate(() => window.__lumen.dbg.relightFx.tufts.count);
+  check('A20: plants stand around a relit landmark, none around a dead one', n0 === 0 && n1 >= 15, `${n0} -> ${n1}`);
+});
+
+await scenario('B5 half-float-only GPU', {}, async ({ page, ready }) => {
+  await page.goto(`${base}?menu=0&tier=high&nofloat=half`); await ready(); await page.waitForTimeout(1500);
+  const on = await page.evaluate(() => window.__lumen.dbg.post.passes.ssao.enabled);
+  check('B5: no SSAO (32-bit float target) on a GPU with half floats only', on === false);
+});
+
+await scenario('10 Nova orb catches a runner', { stored: run({ biome: 'core', powers: ['dash', 'arc', 'well', 'dilation'], rev: 2 }) }, async ({ page, ready }) => {
+  await page.goto(`${base}?menu=0&tier=low&playtest`); await ready();
+  await page.evaluate(() => { const p = window.__lumen.pt; p.game.respawn(p.novaX + 3); });
+  await page.keyboard.down('ArrowRight'); await page.waitForTimeout(4000); await page.keyboard.up('ArrowRight');
+  const got = await page.evaluate(() => window.__lumen.pt.events.some((e) => e.type === 'unlock' && e.power === 'nova'));
+  check('10: running on past the Nova orb, it catches up and is taken', got);
 });
 
 await browser.close(); server.kill();
