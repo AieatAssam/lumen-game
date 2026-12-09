@@ -33,6 +33,8 @@ export class Game {
   prevX: number; prevY: number;
   /** Camera position (world). */
   camX: number; camY: number; camVX = 0; camVY = 0;
+  /** Half the height the camera sees at the play plane (set by the frame loop from the camera's field of view). */
+  viewHalfH = 6;
   prevCamX: number; prevCamY: number;
   tick = 0;
   /** Last height the camera framed while the player was on a surface, so jumps do not bob the camera. */
@@ -464,7 +466,9 @@ export class Game {
     let ty = Math.max(this.ground.height(tx), this.camFeetY) + 1.7;
     // A boss in the air (the Tempest soaring) lifts the frame so its body stays in shot over the figure.
     const top = this.boss && 'frameTop' in this.boss ? this.boss.frameTop : NaN;
-    if (top === top) ty = Math.max(ty, Math.min(ty + 3.4, this.camFeetY + (top - this.camFeetY) * 0.5));
+    // Never so far that the feet (and the floor's warnings and cues there) leave the bottom of the screen: the lift
+    // stops a metre inside the frame's lower edge, whatever the screen's shape (a landscape phone sees little height).
+    if (top === top) ty = Math.max(ty, Math.min(ty + 3.4, this.camFeetY + (top - this.camFeetY) * 0.5, this.camFeetY + this.viewHalfH - 1.0));
     this.camVX += (k * (tx - this.camX) - c * this.camVX) * DT;
     this.camVY += (k * (ty - this.camY) - c * this.camVY) * DT;
     this.camX += this.camVX * DT;

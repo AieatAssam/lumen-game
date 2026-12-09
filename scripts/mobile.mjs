@@ -86,20 +86,39 @@ try {
   }
 } catch (e) { console.error(e); failed++; }
 
-// Review 9: with every power held, each biome's fight prompt stays clear of every touch button shown, both ways round.
+// Reviews 9 and 10: every boss's required cue, every power held, on a phone held either way and turned mid-lesson: the
+// text box is wholly on screen and clear of every touch button shown; the feet and the floor under the boss are in view.
 for (const [tag, vp] of [['portrait', { width: 390, height: 844 }], ['landscape', { width: 844, height: 390 }]]) {
   const ctx = await browser.newContext({ ...devices['iPhone 13'], viewport: vp, deviceScaleFactor: 3 });
   const page = await ctx.newPage();
-  const NEED = { forest: (s) => { s.mode = 'recover'; }, city: (s) => { s.mode = 'fenceTele'; }, caverns: (s) => { s.mode = 'sing'; }, peaks: (s) => { s.mode = 'soar'; s.phase = 2; }, core: (s) => { s.mode = 'drift'; } };
+  const NEED = { forest: (s) => { s.mode = 'recover'; }, city: (s) => { s.mode = 'fenceTele'; }, caverns: (s) => { s.mode = 'sing'; }, peaks: (s) => { s.mode = 'soar'; s.phase = 2; s.y = 9; }, core: (s) => { s.mode = 'drift'; } };
+  const hold = (biome) => page.evaluate(([f]) => { const s = window.__lumen.pt.boss.s; new Function('s', `(${f})(s)`)(s); s.t = 0.01; }, [NEED[biome].toString()]);
+  const measure = async (biome) => {
+    let r = null; for (let i = 0; i < 40 && !r; i++) { await page.waitForTimeout(150); await hold(biome); r = await page.evaluate(() => { const p = window.__lumen.pt; return p.prompt && p.need && p.promptText.startsWith(p.need.say.slice(0, 12)) && p.promptRect; }); }
+    if (!r) return ['no prompt'];
+    await page.waitForTimeout(1500); await hold(biome); // the camera settles on the framing
+    return page.evaluate((r) => {
+      const W = innerWidth, H = innerHeight, p = window.__lumen.pt, bad = [];
+      if (r.x < 0 || r.y < 0 || r.x + r.w > W || r.y + r.h > H) bad.push(`text off screen ${JSON.stringify(r)}`);
+      for (const e of document.querySelectorAll('.lt-btn')) { const b = e.getBoundingClientRect(); if (e.classList.contains('hide') || !b.width) continue; if (b.left < r.x + r.w && b.right > r.x && b.top < r.y + r.h && b.bottom > r.y) bad.push(`under ${e.getAttribute('aria-label')}`); }
+      const feet = p.screenY(p.game.x, p.game.y - 0.9), floor = p.screenY(p.boss.s.x, p.arena.floor);
+      if (feet > H - 4) bad.push(`feet below the screen (${feet.toFixed(0)} of ${H})`);
+      if (floor > H - 4) bad.push(`floor cue below the screen (${floor.toFixed(0)} of ${H})`);
+      return bad;
+    }, r);
+  };
   for (const biome of Object.keys(NEED)) {
+    await page.setViewportSize(vp);
     await page.goto(`http://localhost:${PORT}/?menu=0&tier=low&biome=${biome}&nova=1&well=2&r=${tag}`);
     await page.waitForFunction(() => window.__lumen?.ready && window.__lumen.pt, null, { timeout: 120000 }); await page.waitForTimeout(800);
-    await page.evaluate(() => window.__lumen.dbg.touch?.root?.querySelectorAll?.('.lt-btn').forEach((e) => e.classList.remove('hide')));
-    await page.evaluate(() => document.querySelectorAll('.lt-btn').forEach((e) => e.classList.remove('hide')));
-    await page.evaluate(([f]) => { const p = window.__lumen.pt; p.game.respawn(p.arena.x0 + 6); new Function('s', `(${f})(s)`)(p.boss.s); p.boss.s.t = 0; p.boss.s.x = p.arena.x0 + 20; }, [NEED[biome].toString()]);
-    let r = null; for (let i = 0; i < 30 && !r; i++) { await page.waitForTimeout(150); await page.evaluate(([f]) => new Function('s', `(${f})(s)`)(window.__lumen.pt.boss.s), [NEED[biome].toString()]); r = await page.evaluate(() => { const p = window.__lumen.pt; return p.prompt && p.need && p.promptText.startsWith(p.need.say.slice(0, 12)) && p.promptRect; }); }
-    const bad = r ? await page.evaluate((r) => [...document.querySelectorAll('.lt-btn')].filter((e) => !e.classList.contains('hide') && e.getBoundingClientRect().width > 0).map((e) => [e.getAttribute('aria-label'), e.getBoundingClientRect()]).filter(([, b]) => b.left < r.x + r.w && b.right > r.x && b.top < r.y + r.h && b.bottom > r.y).map(([n]) => n), r) : ['no prompt'];
-    check(`${tag} ${biome}: the fight prompt, every power held, clears every touch button`, bad.length === 0, `${bad.join(',')} ${JSON.stringify(r)}`);
+    await page.evaluate(() => document.querySelectorAll('.lt-btn').forEach((e) => { if (e.getAttribute('aria-label') !== 'interact') e.classList.remove('hide'); }));
+    await page.evaluate(() => { const p = window.__lumen.pt; p.game.respawn(p.arena.x0 + 14); p.boss.s.x = p.arena.x0 + 20; });
+    const a = await measure(biome);
+    check(`${tag} ${biome}: the required cue, every power held, is on screen and clear of the buttons`, a.length === 0, a.join('; '));
+    await page.setViewportSize({ width: vp.height, height: vp.width }); // turned mid-lesson
+    await page.evaluate(() => document.querySelectorAll('.lt-btn').forEach((e) => { if (e.getAttribute('aria-label') !== 'interact') e.classList.remove('hide'); }));
+    const b = await measure(biome);
+    check(`${tag} ${biome}: turned mid-lesson, the cue is laid out again on screen and clear of the buttons`, b.length === 0, b.join('; '));
   }
   await ctx.close();
 }

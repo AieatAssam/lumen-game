@@ -103,7 +103,7 @@ export function firstActive(c: PromptCtx): PromptTrigger | undefined {
 export class PromptHUD {
   private line?: FireLabel;
   private lineText = '';
-  private lineX = 0; private lineY = 0;
+  private lineX = 0; private lineY = 0; private layW = 0; private layH = 0; private relaid = false;
   /** Screen rectangles to keep the line clear of (the touch buttons shown). */
   avoid: () => DOMRect[] = () => [];
   /** The line's box on screen (checks). */
@@ -150,6 +150,8 @@ export class PromptHUD {
     if (want && READ_ONCE.has(want.id) && this.line && this.lineText === want.text(c.device, c)) { if ((this.readT += dt) > 6) { c.seen.add(want.done); this.readT = 0; } } else if (want && want.id !== this.readId) this.readT = 0;
     if (want) this.readId = want.id;
     const text = want ? want.text(c.device, c) : '';
+    // A resize or a phone turned: the line is laid out again for the new screen at once (not left where it was).
+    if (this.line && (w !== this.layW || h !== this.layH)) { this.ft.remove(this.line); this.line = undefined; this.lineText = ''; this.relaid = true; }
     if (this.line && text !== this.lineText) {
       this.lineAlpha = Math.max(0, this.lineAlpha - dt * 3);
       if (this.lineAlpha === 0) { this.ft.remove(this.line); this.line = undefined; this.lineText = ''; }
@@ -172,8 +174,8 @@ export class PromptHUD {
         if (!this.line) { this.line = fitLabel(text, px, style, w - si.l - si.r); this.lineX = safeX(w / 2, this.line.width, w); this.lineY = c.device === 'touch' ? h * (h > w ? 0.66 : 0.5) : h - Math.max(70, h * 0.13); }
         // The same lesson back after something hid it (a menu, the shrine) is marked: a return, not a second show.
         logEvent('prompt', { id: want!.id, ...(want!.id === this.lastShown ? { back: true } : {}) }); this.lastShown = want!.id;
-        this.lineText = text;
-        this.lineAlpha = 0;
+        this.lineText = text; this.layW = w; this.layH = h;
+        this.lineAlpha = this.relaid ? 1 : 0; this.relaid = false;
       }
       this.lineAlpha = Math.min(1, this.lineAlpha + dt * 2.5);
       this.line.alpha = this.lineAlpha;

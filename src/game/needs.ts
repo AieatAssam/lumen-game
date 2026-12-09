@@ -33,8 +33,8 @@ export function bossNeed(biome: string, s: S, novaHeld = false): Need | null {
       return null;
     case 'core':
       if (m === 'drift') return novaHeld
-        ? { id: 'heart-nova', act: 'nova', also: 'well', say: 'It burns high, out of a swing\'s reach:   hold {key}   Nova reaches it,   {key2}   a Well drags it down' }
-        : { id: 'heart-well', act: 'well', say: 'It burns high, out of a swing\'s reach:   {key}   a Gravity Well drags it down' };
+        ? { id: 'heart-nova', act: 'nova', also: 'well', say: 'Out of reach:   hold {key}   Nova,   or   {key2}   a Well drags it down' }
+        : { id: 'heart-well', act: 'well', say: 'Out of reach:   {key}   a Gravity Well drags it down' };
       if (m === 'open') return { id: 'heart-open', act: 'attack', also: 'arc', say: 'Spent, it sinks low: pour your light in,   {key}   strike   {key2}   Arc' };
       return null;
   }

@@ -810,7 +810,7 @@ async function runBiome(): Promise<() => void> {
   (window.__lumen as unknown as Record<string, unknown>).pt = {
     game, level: world.level, arena, biome, boss, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
     drop, save, load: playtest.load, events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
-    get leaving() { return leaving; }, get promptText() { return promptHUD.text; }, get promptRect() { return promptHUD.rect; }, get tierDue() { return tierDue; }, get lightDistance() { return world.player.light.distance; }, get need() { return ptNeed; }, get prompt() { return needShown?.id ?? null; }, get bossDeadT() { return bossDeadT; }, get started() { return started; }, get lum() { return ptLum; },
+    get leaving() { return leaving; }, get promptText() { return promptHUD.text; }, get promptRect() { return promptHUD.rect; }, get tierDue() { return tierDue; }, screenY: (x: number, y: number) => { const v = new THREE.Vector3(x, y, 0).project(camera); return (1 - v.y) / 2 * window.innerHeight; }, get lightDistance() { return world.player.light.distance; }, get need() { return ptNeed; }, get prompt() { return needShown?.id ?? null; }, get bossDeadT() { return bossDeadT; }, get started() { return started; }, get lum() { return ptLum; },
     get veil() { return Number(veil.style.opacity || 0); }, get flood() { return Number(flood.style.opacity || 0); },
     mem: () => ({ ...renderer.info.memory, programs: renderer.info.programs?.length ?? 0, heap: (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0, draws: drawCalls }),
   };
@@ -966,6 +966,7 @@ async function runBiome(): Promise<() => void> {
       camera.position.x += 1.2 * Math.sin(t * 0.03);
       camera.lookAt(camera.position.x, camera.position.y + 0.2, 0);
     }
+    game.viewHalfH = Math.abs(camera.position.z) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)); // what the screen's shape lets the camera see
     // The boss phase's required action: prompted when the phase first comes, and again if it goes unmet.
     const need = started && !leaving && boss.s.mode !== 'dead' ? bossNeed(biome, boss.s, game.novaLevel > 0) : null;
     // Only a success satisfies it: the boss hurt (strikes, Arc, Nova), the phase over with a dash used and no hit taken
