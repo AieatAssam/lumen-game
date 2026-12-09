@@ -508,7 +508,10 @@ function loadBenchFrame(dtMs: number): void {
   loadTimes.push(dtMs);
   if (loadTimes.length < 90) return;
   const p50 = [...loadTimes].sort((a, b) => a - b)[45];
-  const pick: Tier = p50 <= TARGET_MS * 1.3 ? 'high' : p50 <= TARGET_MS * 2.2 ? 'medium' : 'low';
+  // A phone (30 fps target) gets high only with room to spare (holding 60 on it: heat and battery will eat the rest),
+  // medium if it holds about 25-30 there, else low; a desktop keeps the 60 fps rule and dynamic resolution's margin.
+  const coarse = TARGET_MS > 20;
+  const pick: Tier = p50 <= (coarse ? 21 : TARGET_MS * 1.3) ? 'high' : p50 <= (coarse ? 40 : TARGET_MS * 2.2) ? 'medium' : 'low';
   console.info(`Lumen load benchmark: p50 ${p50.toFixed(1)} ms on high: ${pick}`);
   setAutoTier(pick); tierFrom = 'auto';
   // Restart on the lower tier only if the pick was stored (blocked storage would restart forever): else stay, with
