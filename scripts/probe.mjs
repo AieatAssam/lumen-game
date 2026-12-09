@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
 const PORT = 4175, q = process.argv[2] ?? "demo=boss", end = Number(process.argv[3] ?? 120), dt = Number(process.argv[4] ?? 2);
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'], cwd: '/Users/aieat/git/lumen-game' });
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'], cwd: '/Users/aieat/git/lumen-game' });
 await new Promise((r) => server.stdout.on('data', (d) => { if (String(d).includes(String(PORT))) r(); }));
 const b = await chromium.launch({ args: ['--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist'] });
 const p = await b.newPage({ viewport: { width: 640, height: 360 } });

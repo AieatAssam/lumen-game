@@ -9,5 +9,8 @@ export const playtest = {
   tick: null as ((t: number) => void) | null,
 };
 export function logEvent(type: string, data: Record<string, unknown> = {}): void {
-  if (playtest.on) playtest.events.push({ t: +playtest.clock().toFixed(3), type, ...data });
+  if (!playtest.on) return;
+  const e = { t: +playtest.clock().toFixed(3), type, ...data };
+  playtest.events.push(e);
+  (window as unknown as { __ptSink?: (load: number, e: PlayEvent) => void }).__ptSink?.(performance.timeOrigin, e); // the harness hears it at once, even from a page about to unload
 }

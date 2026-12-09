@@ -10,12 +10,16 @@ import { VolumetricPass } from './volumetric';
 
 // Lens: adds the bloom texture again weighted by procedural lens dirt (smudges, specks, a wipe
 // streak), then applies exposure. Sits after bloom and before tone mapping.
+/** The mean scene luminance the grade was tuned at: exposure is unchanged there. */
+export let EYE_KEY = 0.05;
+export const setEyeKey = (k: number) => { EYE_KEY = k; };
 class LensEffect extends Effect {
-  constructor(bloom: BloomEffect, exposure: number, dirt: number) {
+  constructor(bloom: BloomEffect, exposure: number, dirt: number, adapted: { value: THREE.Texture }) {
     super('LensEffect', /* glsl */ `
       ${noiseGLSL}
       uniform sampler2D tBloom;
-      uniform float exposure, dirtAmount;
+      uniform float exposure, dirtAmount, uKey;
+      uniform sampler2D tAdapted;
       float speck(vec2 uv, float scale, float seed) {
         vec2 g = uv * scale; vec2 c = floor(g);
         vec2 h = fract(sin(vec2(dot(c, vec2(127.1, 311.7)), dot(c, vec2(269.5, 183.3))) + seed) * 43758.5453);
@@ -29,15 +33,71 @@ class LensEffect extends Effect {
         float wipe = (1.0 - smoothstep(0.0, 0.35, abs(a.y - 0.35 * a.x - 0.1 + 0.08 * snoise(vec3(a * 3.0, 9.0))))) * 0.6;
         float d = 0.25 + smudge + wipe + speck(a, 18.0, 1.0) * 2.0 + speck(a, 41.0, 5.0) * 1.2;
         vec3 bloom = texture(tBloom, uv).rgb;
-        outputColor = vec4((inputColor.rgb + bloom * d * dirtAmount) * exposure, inputColor.a);
+        float eye = uKey <= 0.0 ? 1.0 : clamp(uKey / exp(texture(tAdapted, vec2(0.5)).r), 0.7, 1.6); // adaptation, within a band
+        outputColor = vec4((inputColor.rgb + bloom * d * dirtAmount) * exposure * eye, inputColor.a);
       }`, {
       blendFunction: BlendFunction.SET,
       uniforms: new Map<string, THREE.Uniform>([
         ['tBloom', new THREE.Uniform(bloom.texture)],
         ['exposure', new THREE.Uniform(exposure)],
         ['dirtAmount', new THREE.Uniform(dirt)],
+        ['tAdapted', adapted as THREE.Uniform],
+        ['uKey', new THREE.Uniform(EYE_KEY)],
       ]),
     });
+  }
+}
+
+// Auto exposure (the eye adapting): the scene's mean log luminance from 64 taps of the HDR frame into a 1x1 target,
+// eased toward on the GPU (no readback, no stall) at different rates for brightening and darkening. LensEffect
+// reads the adapted value and scales exposure by key / adapted, within a narrow band: the grade stays as tuned for an
+// ordinary scene, and only real swings (a cave, a lightning-lit storm, the ending's flood) move it.
+export class ExposurePass extends Pass {
+  private readonly meter = new THREE.ShaderMaterial({
+    uniforms: { tIn: { value: null } },
+    vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `uniform sampler2D tIn;
+      void main() {
+        float s = 0.0;
+        for (int i = 0; i < 8; i++) for (int j = 0; j < 8; j++) {
+          vec3 c = texture(tIn, (vec2(i, j) + 0.5) / 8.0).rgb;
+          s += log(max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-4));
+        }
+        gl_FragColor = vec4(s / 64.0, 0.0, 0.0, 1.0);
+      }`,
+    depthTest: false, depthWrite: false,
+  });
+  private readonly adapt = new THREE.ShaderMaterial({
+    uniforms: { tPrev: { value: null }, tCur: { value: null }, uK: { value: new THREE.Vector2() } },
+    vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `uniform sampler2D tPrev, tCur; uniform vec2 uK;
+      void main() {
+        float p = texture(tPrev, vec2(0.5)).r, c = texture(tCur, vec2(0.5)).r;
+        gl_FragColor = vec4(uK.y > 0.5 ? c : mix(p, c, c > p ? uK.x : uK.x * 0.5), 0.0, 0.0, 1.0); // darkening adapts slower
+      }`,
+    depthTest: false, depthWrite: false,
+  });
+  private readonly cur = new THREE.WebGLRenderTarget(1, 1, { type: hdrType(), depthBuffer: false });
+  private a = new THREE.WebGLRenderTarget(1, 1, { type: hdrType(), depthBuffer: false });
+  private b = this.a.clone();
+  private first = true;
+  /** The adapted log luminance (1x1, red). */
+  readonly texture = { value: this.a.texture as THREE.Texture };
+  constructor() {
+    super('ExposurePass'); this.needsSwap = false; this.fullscreenMaterial = this.meter;
+    if (hdrType() === THREE.UnsignedByteType) { // no float targets to hold a log value: a fixed eye at the key
+      this.enabled = false;
+      const t = new THREE.DataTexture(new Float32Array([Math.log(EYE_KEY), 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true;
+      this.texture.value = t;
+    }
+  }
+  override render(renderer: THREE.WebGLRenderer, input: THREE.WebGLRenderTarget, _out: THREE.WebGLRenderTarget, dt = 1 / 60): void {
+    this.meter.uniforms.tIn.value = input.texture;
+    this.fullscreenMaterial = this.meter; renderer.setRenderTarget(this.cur); renderer.render(this.scene, this.camera);
+    this.adapt.uniforms.tPrev.value = this.a.texture; this.adapt.uniforms.tCur.value = this.cur.texture;
+    (this.adapt.uniforms.uK.value as THREE.Vector2).set(1 - Math.exp(-Math.min(dt, 0.1) * 1.6), this.first ? 1 : 0);
+    this.fullscreenMaterial = this.adapt; renderer.setRenderTarget(this.b); renderer.render(this.scene, this.camera);
+    [this.a, this.b] = [this.b, this.a]; this.texture.value = this.a.texture; this.first = false;
   }
 }
 
@@ -319,6 +379,9 @@ export class Impacts {
 
 export interface PostChain {
   composer: EffectComposer;
+  /** Auto exposure (adapted scene luminance). */
+  eye: ExposurePass;
+  lens: Effect;
   bloom: BloomEffect;
   grain: GrainEffect;
   impacts: Impacts;
@@ -397,7 +460,10 @@ export function createPost(
   const bloom = new BloomEffect({ mipmapBlur: true, intensity: 0.9, radius: 0.8, luminanceThreshold: 0.0, luminanceSmoothing: 0.0, levels: 8 });
   bloom.blendMode.opacity.value = 0.06;
   bloom.luminancePass.enabled = false; // threshold 0 passes everything: the copy is wasted, the blur reads the input directly
-  const bloomPass = new EffectPass(camera, bloom, new LensEffect(bloom, exposure, lensDirt));
+  const eye = new ExposurePass();
+  composer.addPass(eye);
+  const lens = new LensEffect(bloom, exposure, lensDirt, eye.texture);
+  const bloomPass = new EffectPass(camera, bloom, lens);
   composer.addPass(bloomPass);
 
   // 7-8. Tone mapping, grade, vignette, grain; chromatic aberration on impacts only (first, so it reads the HDR input).
@@ -428,5 +494,5 @@ export function createPost(
     for (let j = 0; j < liveData.length; j++) liveData[j] = a[j] + (b[j] - a[j]) * f;
     live.needsUpdate = true;
   };
-  return { composer, bloom, grain, impacts: new Impacts(ripple, ripplePass, ca), setSaturation, dilation, motion, pinSSAO: (w, h) => { ssao.resolution.preferredWidth = Math.round(w / 2); ssao.resolution.preferredHeight = Math.round(h / 2); }, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, motion: mbPass, water: afterRender ?? { enabled: false }, fxaa: fxaaPass, impact: ripplePass, bloom: bloomPass, grade: gradePass } };
+  return { composer, eye, lens, bloom, grain, impacts: new Impacts(ripple, ripplePass, ca), setSaturation, dilation, motion, pinSSAO: (w, h) => { ssao.resolution.preferredWidth = Math.round(w / 2); ssao.resolution.preferredHeight = Math.round(h / 2); }, passes: { normal: normalPass, ssao: ssaoPass, vol: volumetric, dof: dofPass, particles, motion: mbPass, water: afterRender ?? { enabled: false }, fxaa: fxaaPass, impact: ripplePass, bloom: bloomPass, grade: gradePass } };
 }

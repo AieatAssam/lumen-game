@@ -14,7 +14,7 @@ import { logEvent, playtest } from './playtest';
 import { Particles, spawnParams, TIER_CAPACITY, type Tier } from './render/particles';
 import { worldUniforms } from './render/materials';
 import { VolumetricPass } from './render/volumetric';
-import { createPost } from './render/post';
+import { createPost, setEyeKey } from './render/post';
 import { mulberry32 } from './rng';
 import { DEMOS, LiveInput, demoInput, type RawInput } from './game/input';
 import { DT, Game } from './game/game';
@@ -170,6 +170,9 @@ const volumetric = new VolumetricPass(camera, world.moon, world.player.light, wo
 const mathRandom = Math.random;
 Math.random = mulberry32(seed ^ 0x55a0);
 const fx = new Particles(renderer, { tier, seed, camera, playerLight: world.player.light, moon: world.moon, fog: FOG, focus: CAMERA_DISTANCE });
+// Auto exposure keys on each biome's own mean scene luminance (measured on high), so its tuned look holds on average
+// and the eye moves only with real swings inside it: caves, lightning, the ending's flood. ?eye=0 holds it still.
+setEyeKey(q.get('eye') === '0' ? 0 : ({ forest: 0.108, city: 0.022, caverns: 0.016, peaks: 0.024, core: 0.015 } as const)[biome]);
 const post = createPost(renderer, scene, camera, volumetric, fx, CAMERA_DISTANCE, 1.0, Number(q.get('dirt') ?? (biome === 'forest' ? 0.2 : 0.07)),
   0.8 + 0.55 * luminance, // luminance brings colour back into the world
   biome, quality, biome === 'city' ? new WaterPass(scene, camera, (world as City).water) : biome === 'caverns' ? new WaterPass(scene, camera, [(world as Caverns).crystals]) : undefined);

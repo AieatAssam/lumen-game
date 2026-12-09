@@ -13,7 +13,7 @@ const PORT = 4177, FIGHT_AT = 12;
 // Each biome's boss with its scripted agent, from the arena's start (seed 1).
 const FIGHT = { forest: 'demo=boss', city: 'agent=undertow&at=1259&menu=0', caverns: 'agent=geode&at=1259&menu=0', peaks: 'agent=tempest&at=1259&menu=0', core: 'agent=heart&at=1259&menu=0' };
 const [biomes, tiers, modes] = [['forest,city,caverns,peaks,core'], ['high,medium,low'], ['walk,fight']].map((d, i) => (process.argv[2 + i] ?? d[0]).split(','));
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', ...(process.env.DIST ? ['--outDir', process.env.DIST] : [])], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock', ...(process.env.DIST ? ['--outDir', process.env.DIST] : [])], { stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise((r) => server.stdout.on('data', (d) => { if (String(d).includes(String(PORT))) r(); }));
 const browser = await chromium.launch({ args: ['--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist'] });
 const rows = [];

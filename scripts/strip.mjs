@@ -10,7 +10,7 @@ import { chromium } from 'playwright';
 const PORT = Number(process.env.PORT ?? 4174);
 const [query, startAT, count, step, out, cropArg] = process.argv.slice(2);
 const crop = Number(cropArg ?? 420);
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise((resolve, reject) => {
   const t = setTimeout(() => reject(new Error('vite preview did not start')), 20000);
   server.stdout.on('data', (d) => { if (String(d).includes(String(PORT))) { clearTimeout(t); resolve(); } });

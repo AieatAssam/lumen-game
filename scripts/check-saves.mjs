@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
 
 const PORT = Number(process.env.PORT ?? 4176), KEY = 'lumen.progress', base = `http://localhost:${PORT}/`;
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise((r) => server.stdout.on('data', (d) => { if (String(d).includes(String(PORT))) r(); }));
 const browser = await chromium.launch({ args: ['--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist'] });
 let failed = 0;
@@ -115,6 +115,16 @@ await scenario('A20 exit prompt after an unused power', { stored: run({ biome: '
   await page.waitForFunction(() => window.__lumen.pt.game.simTime > 20, null, { timeout: 90000 });
   const ids = await page.evaluate(() => window.__lumen.pt.events.filter((e) => e.type === 'prompt').map((e) => e.id));
   check('A20: the Gravity Well announcement yields to the exit prompt though the Well was never used', ids.includes('well') && ids.includes('exit'), ids.join(','));
+});
+
+await scenario('A20 auto exposure adapts', {}, async ({ page, ready }) => {
+  await page.goto(`${base}?menu=0&tier=high`); await ready(); await page.waitForTimeout(3000);
+  const read = () => page.evaluate(() => { const d = window.__lumen.dbg, px = new Uint16Array(4); d.renderer.readRenderTargetPixels(d.post.eye.a, 0, 0, 1, 1, px); return Math.exp(d.THREE.DataUtils.fromHalfFloat(px[0])); });
+  const l0 = await read();
+  await page.evaluate(() => { const d = window.__lumen.dbg; d.scene.traverse((o) => { if (o.isLight) o.intensity *= 12; }); });
+  await page.waitForTimeout(500); const l1 = await read();
+  await page.waitForTimeout(3500); const l2 = await read();
+  check('A20: the eye adapts toward a brighter scene over seconds, not at once', l1 > l0 * 1.2 && l2 > l1 * 1.2, `${l0.toFixed(3)} -> ${l1.toFixed(3)} -> ${l2.toFixed(3)}`);
 });
 
 await browser.close(); server.kill();

@@ -16,7 +16,7 @@ const CONC = Number(process.env.CONC ?? 2), LIMIT_S = Number(process.env.LIMIT ?
 const AGENT = readFileSync(new URL('./playtest-agent.js', import.meta.url), 'utf8');
 mkdirSync(OUT, { recursive: true });
 
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise((r) => server.stdout.on('data', (d) => { if (String(d).includes(String(PORT))) r(); }));
 const browser = await chromium.launch({ args: ['--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist', '--enable-precise-memory-info'] });
 const REPEATABLE = new Set(['gust', 'light', 'heavy', 'exit', 'hold', 'wall', 'shrine', 'nova']);
@@ -27,6 +27,8 @@ async function run(style, seed) {
   await ctx.addInitScript(({ cfg }) => { if (!sessionStorage.getItem('pt.cfg')) sessionStorage.setItem('pt.cfg', cfg); }, { cfg: JSON.stringify({ style, rng: seed }) });
   await ctx.addInitScript(AGENT);
   const page = await ctx.newPage();
+  const byLoad = new Map(); // performance.timeOrigin -> load record; events arrive through the sink as they happen
+  await page.exposeFunction('__ptSink', (load, e) => { let l = byLoad.get(load); if (!l) { l = { url: '', biome: '?', events: [], mem: [], sim: 0, ng: 0 }; byLoad.set(load, l); loads.push(l); } l.events.push(e); });
   const errors = [], fails = [], loads = [];
   let cur = null; // this page load's record
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -40,12 +42,14 @@ async function run(style, seed) {
     try {
       s = await page.evaluate(() => {
         const L = window.__lumen, pt = L?.pt; if (!pt || !L.ready) return null;
-        return { url: location.href, biome: pt.biome, events: pt.events, screen: L.screen(), agent: L.ptAgent, x: pt.game.x, y: pt.game.y, hp: pt.game.combat.hp, lum: pt.lum, veil: pt.veil, flood: pt.flood, leaving: pt.leaving, mem: pt.mem(), sim: pt.game.simTime, ng: pt.progression.ng ?? 0, nan: [pt.game.x, pt.game.y, pt.game.camX, pt.game.camY].some((v) => !Number.isFinite(v)) };
+        return { load: performance.timeOrigin, url: location.href, biome: pt.biome, events: pt.events, screen: L.screen(), agent: L.ptAgent, x: pt.game.x, y: pt.game.y, hp: pt.game.combat.hp, lum: pt.lum, veil: pt.veil, flood: pt.flood, leaving: pt.leaving, mem: pt.mem(), sim: pt.game.simTime, ng: pt.progression.ng ?? 0, nan: [pt.game.x, pt.game.y, pt.game.camX, pt.game.camY].some((v) => !Number.isFinite(v)) };
       });
     } catch { continue; } // navigating
     if (!s) continue;
-    if (!cur || cur.url !== s.url || s.events.length < cur.events.length) { cur = { url: s.url, biome: s.biome, events: [], mem: [], sim: 0, ng: s.ng }; loads.push(cur); }
-    cur.events = s.events; cur.sim = s.sim; cur.mem.push(s.mem);
+    cur = byLoad.get(s.load);
+    if (!cur) { cur = { url: '', biome: '?', events: [], mem: [], sim: 0, ng: 0 }; byLoad.set(s.load, cur); loads.push(cur); }
+    Object.assign(cur, { url: s.url, biome: s.biome, sim: s.sim, ng: s.ng }); cur.mem.push(s.mem);
+    s.events = cur.events;
     if (s.nan) fail(`${s.biome}: NaN position`);
     if (s.lum >= 0 && s.lum < 0.004 && s.veil < 0.05 && s.flood < 0.05 && !s.leaving && !s.screen) fail(`${s.biome}: black frame at x ${s.x.toFixed(1)}`);
     if (s.agent && s.agent.stallT > 45) { fail(`${s.biome}: stuck at x ${s.x.toFixed(1)}, y ${s.y.toFixed(1)} (best ${s.agent.bestX.toFixed(1)})`); await page.screenshot({ path: `${OUT}/${name}-stuck-${s.biome}.png` }); break; }
@@ -71,6 +75,9 @@ async function run(style, seed) {
     const m = l.mem.filter((x) => x.geometries), g = m.map((x) => x.geometries + x.textures);
     if (g.length > 6 && g.at(-1) > g[Math.floor(g.length / 3)] * 1.6 + 40) fail(`${l.biome}: GPU objects grew ${g[Math.floor(g.length / 3)]} -> ${g.at(-1)}`);
     const d = m.map((x) => x.draws); if (Math.max(...d) > 1500) fail(`${l.biome}: ${Math.max(...d)} draw calls`);
+    const hp = m.map((x) => x.heap).filter(Boolean); // JS heap within the biome: late third against the early third
+    if (hp.length > 12) { const a = hp.slice(Math.floor(hp.length / 6), Math.floor(hp.length / 3)), b = hp.slice(-Math.floor(hp.length / 6)); const ma = Math.min(...a), mb = Math.min(...b); if (mb > ma * 1.5 + 30e6) fail(`${l.biome}: JS heap grew ${(ma / 1e6).toFixed(0)} -> ${(mb / 1e6).toFixed(0)} MB`); }
+    const pg = m.map((x) => x.programs); if (pg.length > 6 && pg.at(-1) > pg[Math.floor(pg.length / 3)] + 10) fail(`${l.biome}: shader programs grew ${pg[Math.floor(pg.length / 3)]} -> ${pg.at(-1)}`);
   }
   if (errors.length) await page.screenshot({ path: `${OUT}/${name}-error.png` }).catch(() => {});
   for (const e of errors.slice(0, 3)) fail(`console: ${e.slice(0, 160)}`);

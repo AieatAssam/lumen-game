@@ -13,7 +13,7 @@ const QUERY = process.argv[2] ?? 'still=1';
 const URL = `http://localhost:${PORT}/?${QUERY}`;
 const OUT = process.argv[3] ?? 'screenshots/lumen.png';
 
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', ...(process.env.DIST ? ['--outDir', process.env.DIST] : [])], {
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock', ...(process.env.DIST ? ['--outDir', process.env.DIST] : [])], {
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 const ready = new Promise((resolve, reject) => {
