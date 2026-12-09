@@ -136,9 +136,23 @@ await scenario('A5 context loss with storage blocked', { blocked: true }, async 
 
 await scenario('A15 controller-only sound hint', {}, async ({ page, ready }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'webdriver', { get: () => false }));
+  // The browser's autoplay rule, as a real one applies it: resume() without user activation leaves the context
+  // suspended (Playwright's Chromium would otherwise allow it). Calls are counted; a fake pad is plugged in.
+  await page.addInitScript(() => {
+    const res = AudioContext.prototype.resume; window.__resumes = 0; let act = false;
+    for (const ev of ['keydown', 'pointerdown', 'touchend']) addEventListener(ev, (e) => { if (e.isTrusted) act = true; }, true);
+    const AC = window.AudioContext; window.AudioContext = class extends AC { constructor(...a) { super(...a); if (!act) void this.suspend(); } };
+    AudioContext.prototype.resume = function () { window.__resumes++; return act ? res.call(this) : Promise.resolve(); };
+    const pad = { id: 'fake', index: 0, connected: true, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
+    window.__pad = pad; navigator.getGamepads = () => [pad];
+  });
   await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(600);
-  const note = () => page.evaluate(() => [...document.querySelectorAll('div')].some((d) => d.textContent.startsWith('Sound is off') && d.style.display === 'block'));
-  check('A15: with no key, click or tap, a note says how to turn sound on', await note());
+  const note = () => page.evaluate(() => [...document.querySelectorAll('div')].some((d) => d.textContent.startsWith('Press any key or tap once for sound') && d.style.display === 'block'));
+  const r0 = await page.evaluate(() => window.__resumes);
+  await page.evaluate(() => { window.__pad.buttons[0].pressed = true; }); await page.waitForTimeout(200);
+  await page.evaluate(() => { window.__pad.buttons[0].pressed = false; }); await page.waitForTimeout(200);
+  check('A15: sound is tried at load and on a pad button edge', r0 >= 1 && (await page.evaluate(() => window.__resumes)) > r0, `${r0}`);
+  check('A15: with no key, click or tap, a note says how to turn sound on', await note(), await page.evaluate(() => window.__lumen.audio().state));
   await page.keyboard.press('KeyX'); await page.waitForTimeout(800);
   check('A15: a key press starts sound and the note goes', !(await note()) && (await page.evaluate(() => window.__lumen.audio().state)) === 'running');
 });

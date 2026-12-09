@@ -68,6 +68,8 @@ export class LiveInput {
     addEventListener('blur', () => this.clear());
   }
 
+  /** Every gamepad button-down edge (sound tries to start on it: some browsers allow that, others do not). */
+  onPadEdge?: () => void;
   /** Forget everything held or queued (focus lost, tab hidden). */
   clear(): void { this.down.clear(); this.tapped.clear(); this.queue = []; this.touch?.clear(); }
 
@@ -93,7 +95,7 @@ export class LiveInput {
     if (pad) {
       for (const b of PAD_TRACK) {
         const now = !!pad.buttons[b]?.pressed;
-        if (now && !this.padPrev.get(b)) this.queue.push({ menu: PAD_MENU[b], pause: BINDINGS.pause.pad.includes(b) });
+        if (now && !this.padPrev.get(b)) { this.queue.push({ menu: PAD_MENU[b], pause: BINDINGS.pause.pad.includes(b) }); this.onPadEdge?.(); }
         this.padPrev.set(b, now);
       }
       if (pad.buttons.some((b) => b?.pressed)) this.device = 'gamepad';

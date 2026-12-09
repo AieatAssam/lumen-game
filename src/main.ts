@@ -514,10 +514,14 @@ else menu.show('main');
 // Audio starts (or resumes, after a phone lock or an interruption) on any trusted gesture, every time it is needed.
 const gestureStart = () => { if (music.state !== 'running') music.start(); };
 for (const ev of ['pointerdown', 'keydown', 'touchend', 'click']) addEventListener(ev, gestureStart);
+// Also on every pad button edge and once at load: where the browser allows it (a sticky activation, a site it trusts,
+// a browser that counts the pad), sound starts with no key at all; where it refuses, resume() simply stays suspended.
+live.onPadEdge = gestureStart;
+gestureStart();
 // Browsers start sound only on a key, click or tap: a gamepad press is not one (HTML user activation), and every biome
 // is a new page. Until sound runs, a quiet corner note says how to get it, so a controller-only player is not left in
 // silence without knowing why.
-const soundNote = Object.assign(document.createElement('div'), { textContent: 'Sound is off: press any key, click or tap to turn it on', style: 'position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(10px,env(safe-area-inset-bottom));color:#f3c58a;opacity:0.75;font:italic 14px Georgia,serif;pointer-events:none;display:none;text-shadow:0 0 6px #000' });
+const soundNote = Object.assign(document.createElement('div'), { textContent: 'Press any key or tap once for sound', style: 'position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(10px,env(safe-area-inset-bottom));color:#f3c58a;opacity:0.75;font:italic 14px Georgia,serif;pointer-events:none;display:none;text-shadow:0 0 6px #000' });
 document.body.append(soundNote);
 music.setLuminance(luminance);
 
