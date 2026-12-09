@@ -366,12 +366,15 @@ async function runBiome(): Promise<() => void> {
   // Power-ups last until the biome ends: held ones come back on Continue, and a taken pickup (Phoenix used too) stays taken.
   for (const k of progression.ups) game.ups.add(k as PowerUp);
   for (const u of pickups) if (progression.upsTaken.has(String(u.x))) u.m.visible = false;
-  syncRun = () => { progression.ups = new Set(game.ups); };
+  // Only while the run is still in this biome: every exit (enterCity, enterCaverns...) has already cleared the set for
+  // the next one, and the outgoing game's must not be copied back.
+  syncRun = () => { if (progression.biome === biome) progression.ups = new Set(game.ups); };
   if (q.get('up')) for (const k of q.get('up')!.split(',')) game.ups.add(k as PowerUp); // ?up=swarm,prism: held from the start
   let boon: PowerUp | null = null, boonT = 0;
   const applyBoons = () => { world.player.radiusK = applyUpgrades(progression, game.ups.has('overcharge')); };
   const takeUp = (u: typeof pickups[number]) => {
-    u.m.visible = false; game.ups.add(u.kind); progression.upsTaken.add(String(u.x)); // by place: a kind can lie twice boon = u.kind; boonT = 0; applyBoons();
+    u.m.visible = false; game.ups.add(u.kind); progression.upsTaken.add(String(u.x)); // by place: a kind can lie twice
+    boon = u.kind; boonT = 0; applyBoons();
     fx.shockwave(u.x, u.m.position.y - 1.2, 0, 0.6); world.player.flashAt(u.x, u.m.position.y, 60);
     const o = music.effectsBus(); if (o) sfxWellCast(o, 0.4);
   };
@@ -799,7 +802,7 @@ async function runBiome(): Promise<() => void> {
   (window.__lumen as unknown as Record<string, unknown>).pt = {
     game, level: world.level, arena, biome, boss, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
     drop, save, load: playtest.load, events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
-    get leaving() { return leaving; }, get need() { return ptNeed; }, get prompt() { return needShown?.id ?? null; }, get bossDeadT() { return bossDeadT; }, get started() { return started; }, get lum() { return ptLum; },
+    get leaving() { return leaving; }, get promptText() { return promptHUD.text; }, get need() { return ptNeed; }, get prompt() { return needShown?.id ?? null; }, get bossDeadT() { return bossDeadT; }, get started() { return started; }, get lum() { return ptLum; },
     get veil() { return Number(veil.style.opacity || 0); }, get flood() { return Number(flood.style.opacity || 0); },
     mem: () => ({ ...renderer.info.memory, programs: renderer.info.programs?.length ?? 0, heap: (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0, draws: drawCalls }),
   };
@@ -1061,7 +1064,8 @@ async function runBiome(): Promise<() => void> {
     trail.active = started;
     const dashing = running && game.dashing;
     for (const e of [dashTrail, dashSparks, dashEmbers]) { e.active = dashing; e.p.x = game.x - game.dashDir * 0.3; e.p.y = game.y + 0.35; e.p.z = 0; }
-    dashTrail.p.vx = game.dashDir * 2.5; dashSparks.p.vx = game.dashDir * 5; // carried along by the streak dashEmbers.p.y = game.y - 0.5;
+    dashTrail.p.vx = game.dashDir * 2.5; dashSparks.p.vx = game.dashDir * 5; // carried along by the streak
+    dashEmbers.p.y = game.y - 0.5;
     fx.setTimeScale(game.hitStop > 0 ? 0.08 : game.worldScale);
     music.setTimeScale(game.worldScale);
     // Time Dilation, drawn: the grade drains and cools, a ring of light sweeps out at onset; afterimages glow and fade.
@@ -1182,7 +1186,7 @@ async function runBiome(): Promise<() => void> {
     let sum = 0, got = 0;
     for (const qq of qs) {
       // Results arrive asynchronously; in the benchmark we can afford to spin briefly.
-      for (let k = 0; k < (got ? 2000 : 50) && !gl.getQueryParameter(qq, gl.QUERY_RESULT_AVAILABLE); k++) // no result at all: give up soon gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      for (let k = 0; k < (got ? 2000 : 50) && !gl.getQueryParameter(qq, gl.QUERY_RESULT_AVAILABLE); k++) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // no result at all: give up soon
       if (gl.getQueryParameter(qq, gl.QUERY_RESULT_AVAILABLE)) { sum += gl.getQueryParameter(qq, gl.QUERY_RESULT) / 1e6; got++; }
       gl.deleteQuery(qq);
     }

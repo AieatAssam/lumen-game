@@ -31,6 +31,38 @@ const leave = async (page) => {
   await page.waitForNavigation({ timeout: 30000 });
 };
 
+await scenario('r8 major 1: every power-up works the moment it is picked up', {}, async ({ page, ready, pt }) => {
+  const NAME = { overcharge: 'Overcharge', swarm: 'Swarm', prism: 'Prism', magnet: 'Magnet', phoenix: 'Phoenix' };
+  const seen = new Set();
+  for (let seed = 1; seen.size < 5 && seed <= 10; seed++) {
+    await page.goto(`${base}?menu=0&tier=low&biome=forest&seed=${seed}&r=${seed}`); await ready(); await page.waitForTimeout(600);
+    const u = await pt(() => window.__lumen.pt.level.powerUps()[0]);
+    if (!u || seen.has(u.kind)) continue;
+    const k0 = await pt(() => ({ dmg: window.__lumen.pt.game.dmgK, rk: window.__lumen.dbg.world?.player?.radiusK ?? null }));
+    await pt((x) => window.__lumen.pt.game.respawn(x), u.x);
+    let text = '';
+    for (let i = 0; i < 20 && !text.startsWith(NAME[u.kind]); i++) { await page.waitForTimeout(150); text = await pt(() => window.__lumen.pt.promptText); }
+    const r = await pt(() => ({ ups: [...window.__lumen.pt.game.ups], dmg: window.__lumen.pt.game.dmgK }));
+    const live = r.ups.includes(u.kind) && (u.kind !== 'overcharge' || (r.dmg === 2 && k0.dmg === 1));
+    check(`r8 major 1: ${u.kind} is live at once and its line is shown`, live && text.startsWith(NAME[u.kind]), JSON.stringify({ ...r, text }));
+    seen.add(u.kind);
+  }
+  check('r8 major 1: all five power-ups were picked up', seen.size === 5, [...seen].join(','));
+});
+
+await scenario('r8 major 2: power-ups end with their biome', { stored: run({ bossDown: true, rev: 2 }) }, async ({ page, ready, pt, storedRun }) => {
+  await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(600);
+  const u = await pt(() => window.__lumen.pt.level.powerUps()[0]);
+  await pt((x) => window.__lumen.pt.game.respawn(x), u.x); await page.waitForTimeout(600);
+  const held = await pt(() => [...window.__lumen.pt.game.ups]);
+  const b0 = await page.evaluate(() => window.__shell.builds);
+  await pt(() => { const p = window.__lumen.pt; p.game.respawn(p.arena.x1 - 3); });
+  await page.waitForFunction((b0) => window.__shell.builds > b0 && window.__lumen?.ready && window.__lumen.pt?.biome === 'city', b0, { timeout: 120000 }); await page.waitForTimeout(800);
+  const r = await pt(() => ({ ups: [...window.__lumen.pt.game.ups], taken: [...window.__lumen.pt.progression.upsTaken] }));
+  const s = await storedRun();
+  check('r8 major 2: a biome finished holding a power-up: the next starts with none held or taken, in play and in the save', held.length === 1 && r.ups.length === 0 && r.taken.length === 0 && (s.ups ?? []).length === 0, JSON.stringify({ held, ...r, saved: s.ups }));
+});
+
 await scenario('r7 major 2: power-ups and health through Quit and Continue', { stored: run({ upgrades: { energy: 3 }, rev: 2 }) }, async ({ page, ready, pt, storedRun }) => {
   await page.goto(`${base}?tier=low`); await ready(); await page.waitForTimeout(800);
   await page.keyboard.press('Enter'); await page.waitForFunction(() => window.__lumen.screen() === null); await page.waitForTimeout(500);
