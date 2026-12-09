@@ -36,6 +36,27 @@ void main() {
   vec3 c = bb(k) * (0.45 + 1.0 * g) * (1.0 - 0.7 * spot) * (1.0 - 0.5 * rim) + bb(min(k + 0.3, 1.0)) * vein * (0.7 + 0.5 * beat) * (1.0 - spot);
   gl_FragColor = vec4(c * (1.0 + 0.15 * beat + uFlash), 1.0);
 }`;
+// The crust: cooled basalt plates over the star, split by seams of plasma. The seams widen as light is poured in
+// (fill), so the Heart visibly breaks open on the way to white; each plate's lip glows where it meets a seam.
+const CRUST_FS = /* glsl */ `
+uniform float uT; uniform float uFill; uniform float uFlash;
+varying vec3 vN; varying vec3 vP;
+float h(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+vec3 h3(vec3 p) { return vec3(h(p), h(p + 17.3), h(p + 41.9)); }
+void main() {
+  vec3 p = normalize(vP) * 3.2 + vec3(0.0, uT * 0.02, 0.0);
+  vec3 i = floor(p); float d1 = 9.0, d2 = 9.0;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
+    vec3 c = i + vec3(x, y, z); float d = length(p - c - h3(c));
+    if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+  }
+  float seam = d2 - d1, w = mix(0.06, 0.42, uFill);
+  if (seam < w) discard; // the star shows through
+  float lip = 1.0 - smoothstep(w, w + 0.12, seam), rim = pow(1.0 - abs(vN.z), 3.0);
+  vec3 rock = vec3(0.05, 0.035, 0.03) * (0.6 + 0.8 * h(i + floor(p * 4.0) * 0.01)) + vec3(0.25, 0.08, 0.02) * rim;
+  vec3 hot = mix(vec3(2.4, 0.5, 0.06), vec3(4.0, 2.8, 1.4), uFill);
+  gl_FragColor = vec4(rock + hot * lip * lip * (1.0 + uFlash), 1.0);
+}`;
 const CORONA_FS = /* glsl */ `
 uniform float uT; uniform float uFill; varying vec2 vUv;
 void main() {
@@ -47,6 +68,7 @@ void main() {
 }`;
 
 export class HeartActor {
+  private readonly crustMat: THREE.ShaderMaterial; private readonly crust: THREE.Mesh;
   readonly s: HeartState;
   readonly mesh: THREE.Mesh;
   private readonly corona: THREE.Mesh;
@@ -67,6 +89,8 @@ export class HeartActor {
     this.s = newHeart(homeX, seed);
     this.starMat = new THREE.ShaderMaterial({ vertexShader: STAR_VS, fragmentShader: STAR_FS, uniforms: { uT: { value: 0 }, uFill: { value: 0 }, uFlash: { value: 0 } }, toneMapped: false });
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(HEART.r, 48, 32), this.starMat);
+    this.crustMat = new THREE.ShaderMaterial({ vertexShader: STAR_VS, fragmentShader: CRUST_FS, uniforms: { uT: { value: 0 }, uFill: { value: 0 }, uFlash: { value: 0 } }, toneMapped: false });
+    this.crust = new THREE.Mesh(new THREE.SphereGeometry(HEART.r * 1.04, 64, 40), this.crustMat); this.mesh.add(this.crust);
     this.coronaMat = new THREE.ShaderMaterial({ vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: CORONA_FS, uniforms: { uT: { value: 0 }, uFill: { value: 0 } }, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
     this.corona = new THREE.Mesh(new THREE.PlaneGeometry(HEART.r * 5, HEART.r * 5), this.coronaMat);
     const waveMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.8, 0.12), transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
@@ -164,6 +188,7 @@ export class HeartActor {
     const swell = 1 + 0.5 * k + (this.dead ? 1.2 * sstep(this.deathT, 0, HEART.deathTime) : 0);
     this.mesh.position.set(x, y, 0); this.mesh.scale.setScalar(swell); this.mesh.rotation.y = this.age * 0.15;
     this.corona.position.set(x, y, -0.5); this.corona.scale.setScalar(swell * (1 + 0.04 * Math.sin(this.age * 2.3)));
+    const cu = this.crustMat.uniforms; cu.uT.value = this.age; cu.uFill.value = this.s.mode === 'dormant' ? 0 : k; cu.uFlash.value = this.hitFlash;
     this.starMat.uniforms.uT.value = this.age; this.starMat.uniforms.uFill.value = this.s.mode === 'dormant' ? 0.05 : k; this.starMat.uniforms.uFlash.value = this.hitFlash;
     this.coronaMat.uniforms.uT.value = this.age; this.coronaMat.uniforms.uFill.value = k;
   }
