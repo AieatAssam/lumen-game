@@ -40,7 +40,10 @@ const CORE_FRAG = /* glsl */ `
     float hot = exp(-length((vL - vec3(0.0, 1.22, 0.04)) * vec3(1.0, 0.6, 1.0)) * 5.0);
     float e = pow(body, 2.5) * (0.1 + 1.2 * flow * flow + 1.6 * veins) + hot * body * 2.5;
     vec3 c = mix(uEdge, uHot, clamp(hot * 2.0 + veins * 0.5, 0.0, 1.0));
-    gl_FragColor = vec4(c * e, 1.0);
+    // Opaque, so crossing limbs never sum to a white blob: each form keeps a dim, cool turning edge that reads
+    // against the bright core behind it (head over shoulders, near arm over torso).
+    float edge = smoothstep(0.0, 0.55, f);
+    gl_FragColor = vec4(c * e * edge + uEdge * 0.05 * (1.0 - edge), 1.0);
   }`;
 
 // The swing's arc of light: a ring sector whose brightness trails behind a moving head, fading to nothing.
@@ -183,16 +186,15 @@ export class Player {
       uniforms: this.coreUniforms,
       vertexShader: 'uniform mat4 uInvGroup;\n' + CORE_VERT,
       fragmentShader: noiseGLSL + CORE_FRAG,
-      blending: THREE.AdditiveBlending, depthWrite: false, transparent: true,
     });
     // Capsules are built at their bone length and never scaled along it, so caps stay round and joints close.
     const limb = (r: number, len: number) => {
       const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(0.001, len - 2 * r), 6, 14), core);
       m.renderOrder = 2; return m;
     };
-    this.torso = limb(0.15, TORSO); this.torso.scale.set(1.1, 1, 0.7);
+    this.torso = limb(0.15, TORSO); this.torso.scale.set(1.2, 1, 0.75);
     this.neck = limb(0.05, NECK);
-    this.head = new THREE.Mesh(new THREE.SphereGeometry(0.095, 32, 20), core);
+    this.head = new THREE.Mesh(new THREE.SphereGeometry(0.112, 32, 20), core);
     this.head.renderOrder = 2; this.head.scale.set(0.9, 1, 1);
     this.thigh = [limb(0.065, LEG), limb(0.065, LEG)];
     this.shin = [limb(0.06, LEG), limb(0.06, LEG)];
