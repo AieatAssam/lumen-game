@@ -239,6 +239,60 @@ await scenario('r11 major 5: Phoenix revives on the footing actually stood on (a
   check('r11 major 5: the sweep met a bridge in the caverns, a lift in the core, and lava', !!found['caverns bridge'] && !!found['core lift'] && Object.keys(found).some((k) => k.endsWith('lava')), JSON.stringify(Object.keys(found)));
 });
 
+await scenario('r13 major 1: a ground dash over a pit or lava leaves the ground; Phoenix never revives over a hazard', {}, async ({ page, ready, pt }) => {
+  let entered = 0;
+  for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core']) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&dash=1&r=dashpit`); await ready(); await page.waitForTimeout(800);
+    const pits = await pt(() => { const p = window.__lumen.pt, L = p.level, out = []; for (let x = 20; x < p.arena.x0 - 10 && out.length < 4; x += 0.5) { const q = L.pitAt(x); if (q && !q.shallow && q.x1 - q.x0 >= 2.5 && !out.some((o) => o.x0 === q.x0)) out.push({ x0: q.x0, x1: q.x1 }); } return out; });
+    for (const q of pits) {
+      const r = await pt(async (q) => {
+        const p = window.__lumen.pt, g = p.game, x = q.x0 - 0.7, y = p.level.height(x) + 1.0;
+        g.respawn(x); g.ups.add('phoenix'); g.combat.invuln = 0;
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', key: 'ArrowRight' }));
+        await new Promise((r) => setTimeout(r, 120));
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ShiftLeft', key: 'Shift' }));
+        await new Promise((r) => setTimeout(r, 60));
+        window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ShiftLeft', key: 'Shift' }));
+        window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowRight', key: 'ArrowRight' }));
+        const L = p.level, bad = [], revives = [], t0 = performance.now(); let over = false, spent = false;
+        while (performance.now() - t0 < 2500) {
+          await new Promise((r) => requestAnimationFrame(r));
+          const inPit = g.x > q.x0 + 0.55 && g.x < q.x1 - 0.55; // past the capsule's reach of either lip
+          if (inPit) over = true;
+          const onLift = g.lifts.some((K) => Math.abs(K.l.cx - g.x) < K.l.hx + 0.3);
+          if (inPit && g.grounded && !onLift && !L.boxUnder(g.x, g.y - 0.62)) bad.push([+g.x.toFixed(2), +g.y.toFixed(2)]); // grounded over a lethal pit with no box underfoot
+          if (inPit && !g.footingSafe(g.x, g.y) && g.safeX > q.x0 + 0.55 && g.safeX < q.x1 - 0.55 && !L.boxUnder(g.safeX, g.safeY - 0.62)) bad.push(['safe', +g.safeX.toFixed(2)]);
+          if (!spent && !g.ups.has('phoenix')) { spent = true; revives.push({ x: +g.x.toFixed(2), safe: g.footingSafe(g.x, g.y) }); }
+        }
+        return { over, bad: bad.slice(0, 3), revives, deathsAfter: p.events.filter((e) => e.type === 'death').length };
+      }, q);
+      if (r.over) entered++;
+      check(`r13 major 1 ${biome} pit ${q.x0.toFixed(1)}-${q.x1.toFixed(1)}: never grounded over the pit during or after the dash; any Phoenix revive is on safe footing`, !r.bad.length && r.revives.every((v) => v.safe), JSON.stringify(r));
+    }
+  }
+  check('r13 major 1: the dashes carried the body over pits in the sweep', entered >= 3, `${entered}`);
+});
+
+await scenario('r13 major 2: a fresh run that walks into the first foes without ever jumping sees Strike before first contact', {}, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low&biome=forest&r=nojump`); await ready(); await page.waitForTimeout(800);
+  const r = await pt(async () => {
+    const p = window.__lumen.pt, g = p.game, hp0 = g.combat.hp;
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', key: 'ArrowRight' }));
+    let strikeAt = null, hitAt = null, near = null; const t0 = performance.now();
+    while (performance.now() - t0 < 25000 && hitAt === null) {
+      await new Promise((r) => requestAnimationFrame(r));
+      const d = Math.min(...p.crawlerXs().map((cx) => cx - g.x).filter((v) => v > -1));
+      if (near === null && d < 7) near = +g.x.toFixed(1);
+      if (strikeAt === null && /strike outward/i.test(p.promptText ?? '')) strikeAt = +g.x.toFixed(1);
+      if (g.combat.hp < hp0) hitAt = +g.x.toFixed(1);
+      if (d < 1.5) window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowRight', key: 'ArrowRight' })); // stand and let it come
+    }
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowRight', key: 'ArrowRight' }));
+    return { near, strikeAt, hitAt, jumped: p.events.some((e) => e.type === 'prompt' && e.id === 'jump' && e.done) };
+  });
+  check('r13 major 2: Strike is on screen before the first foe makes contact, with no jump ever made', r.strikeAt !== null && (r.hitAt === null || r.strikeAt <= r.hitAt) && r.near !== null, JSON.stringify(r));
+});
+
 await scenario('r11 minor: the power a boss leaves is announced before the exit takes the player (every biome)', {}, async ({ page, ready, pt }) => {
   for (const [biome, id, word] of [['forest', 'dash', 'Flare Dash'], ['city', 'arc', 'Arc is yours'], ['caverns', 'well', 'Gravity Well'], ['peaks', 'dilation', 'Time Dilation']]) {
     await page.goto(`${base}?menu=0&tier=low&biome=${biome}&r=ann`); await page.evaluate(() => localStorage.clear()); await page.goto(`${base}?menu=0&tier=low&biome=${biome}&r=ann2`); await ready(); await page.waitForTimeout(800);

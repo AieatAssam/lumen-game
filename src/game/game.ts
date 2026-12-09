@@ -216,6 +216,7 @@ export class Game {
     let ev: Events;
     if (dashing) {
       dashMotion(this.move, this.dashDir, COMBAT.dashTime - this.combat.dashT, DT, TUNING.maxSpeed);
+      this.move.grounded = this.phys.contacts.grounded; // a real ground test every tick, a dash's too (a ground dash leaves the ground over a pit)
       ev = NO_EVENTS;
     } else ev = stepController(this.move, this.novaT >= 0 ? { ...input, move: input.move * NOVA.slow } : input, this.phys.contacts, DT, tuningFor(this.gravityK = this.ground.level.gravityAt(this.x)));
     this.pending.jump ||= ev.jump;
@@ -257,7 +258,7 @@ export class Game {
     if (this.y - CHAR_FOOT < this.ground.killY(this.x)) { this.die(); this.tick++; return; }
     // The last footing, as a full position on the surface actually stood on (a bridge, a platform: not the pit bed
     // below it). A lift's deck is not kept: it moves on, over the lava.
-    if (this.move.grounded && !this.lifts.some((L) => Math.abs(L.l.cx - this.x) < L.l.hx + 0.3 && Math.abs(this.y - CHAR_FOOT - L.top) < 0.3)) { this.safeX = this.x; this.safeY = this.y; }
+    if (this.move.grounded && this.phys.contacts.grounded && this.footingSafe(this.x, this.y) && !this.lifts.some((L) => Math.abs(L.l.cx - this.x) < L.l.hx + 0.3 && Math.abs(this.y - CHAR_FOOT - L.top) < 0.3)) { this.safeX = this.x; this.safeY = this.y; }
     // Crossed, on the ground or not (a jump-dash spends a whole checkpoint window in the air): the checkpoint holds,
     // and where it puts the figure back is resolved to safe ground.
     for (const rx of this.rests) if (rx > this.restPassed && rx > this.checkpoint && this.x >= rx - 1.5) { this.restPassed = rx; this.checkpoint = this.safeAt?.(rx) ?? rx; this.onCheckpoint?.(this.checkpoint); }
@@ -362,9 +363,9 @@ export class Game {
 
   /** An area strike (the burning field, the Well's detonation) reaches the boss too, by the boss's own hit rule: the
    * Heart by its distance from the centre, the others as a swing across the area would. */
-  private bossArea(x: number, y: number, r: number, dmg: number, id: number): void {
+  private bossArea(x: number, y: number, r: number, dmg: number, id: number, far = true): void {
     const b = this.boss; if (!b) return;
-    if ('nova' in b) b.nova(x, y, r, dmg, id, this.onEnemyHit);
+    if ('nova' in b) b.nova(x, y, r, dmg, id, this.onEnemyHit, far);
     else b.strike(x - r, x + r, y, dmg, this.facing, id, this.onEnemyHit);
   }
 
@@ -400,7 +401,7 @@ export class Game {
     const id = ++this.strikeId;
     this.enemies?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage * this.dmgK, this.facing, id, this.onEnemyHit, true);
     this.flyers?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage * this.dmgK, this.facing, id, this.onEnemyHit);
-    this.bossArea(w.x, w.y, w.r, WELL.damage * this.dmgK, id);
+    this.bossArea(w.x, w.y, w.r, WELL.damage * this.dmgK, id, false); // the Well's detonation: a closed, high Heart is out of it
     if (this.wellLevel >= 3) { this.shield = WELL.shield; this.shieldT = WELL.shieldTime; }
     this.hitStop = Math.max(this.hitStop, 0.07); this.trauma = Math.min(1, this.trauma + 0.6);
     this.onWell?.('boom', w.x, w.y);
@@ -433,13 +434,18 @@ export class Game {
   die(): void {
     logEvent('death', { x: +this.x.toFixed(1), y: +this.y.toFixed(1), hp: this.combat.hp, boss: this.boss?.s.mode });
     this.impact(this.x, this.y, 0.6, 'hurt'); this.onHurt?.();
-    if (!phoenixSaves(this.ups)) { this.respawn(); return; }
+    if (!this.footingSafe(this.safeX, this.safeY) || !phoenixSaves(this.ups)) { this.respawn(); return; } // never a revive over a hazard (Phoenix kept)
     this.respawn(this.safeX, this.safeY);
     this.hitStop = 0.08; this.trauma = 1;
     this.onPhoenix?.(this.x, this.y);
   }
   /** Last x the figure stood on solid ground (Phoenix's revive point after a pit). */
   safeX = 0; safeY = 0;
+  /** Footing a revive may use: not over a lethal pit's span unless a box (a bridge, a ledge) is underfoot there. */
+  footingSafe(x: number, y: number): boolean {
+    const p = this.ground.level.pitAt(x);
+    return !p || !!p.shallow || this.ground.level.boxUnder(x, y - CHAR_FOOT); // a wading pool is ground; over a lethal pit only a box is
+  }
 
   /** Back to the checkpoint (or x) with full health and a short invulnerability window. Everything transient (a coiled
    * swing, a Nova charge, wall contact, buffered presses, hit-stop) ends here: nothing crosses the death. */

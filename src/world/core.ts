@@ -276,7 +276,9 @@ export function buildCore(seed: number): Core {
     vertexShader: /* glsl */ `varying vec2 vP; void main() { vP = position.xy / 280.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */ `varying vec2 vP; void main() { float r = length(vP) * 2.333; float k = exp(-max(r - 1.0, 0.0) * 4.0) * (1.0 - smoothstep(0.7, 1.0, length(vP))); gl_FragColor = vec4(vec3(1.0, 0.7, 0.4) * k * 0.22, 1.0); }`,
   }));
-  corona.position.copy(star.position).add(new THREE.Vector3(0, 0, 130)); corona.renderOrder = 2;
+  // Held 130 m in front of the star's centre along the line to the eye, facing it: the halo stays centred on the disc.
+  corona.onBeforeRender = (_r, _s, cam) => { corona.position.copy(cam.position).sub(star.position).setLength(130).add(star.position); corona.quaternion.copy(cam.quaternion); corona.updateMatrixWorld(); };
+  corona.frustumCulled = false; corona.renderOrder = 2;
   scene.add(corona);
 
   // Far ground (the sea floor, black shores), the megastructures, the molten sea over all of it.

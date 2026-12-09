@@ -277,12 +277,16 @@ export function route(lv: LevelData, lift = 0.5): Crossing[] {
 }
 
 /** What to teach at x: the nearest crossing ahead (within reach of a prompt) whose technique is not yet learned. */
+/** A crossing counts as passed this far before its end: a body held on a wall at an edge's end (the forest shaft)
+ * would otherwise flicker between that edge and the wall climb after it. */
+export const PAST = 0.25;
+
 export function aheadTech(cs: Crossing[], x: number, learned: (t: Tech) => boolean, range = 14): Tech | null {
-  return cs.find((k) => k.x1 > x && k.x0 - x < range && k.tech !== 'walk' && !learned(k.tech))?.tech ?? null;
+  return cs.find((k) => k.x1 > x + PAST && k.x0 - x < range && k.tech !== 'walk' && !learned(k.tech))?.tech ?? null;
 }
 
 /** That crossing's technique only if it also starts within `near` m (the front crossing, never one behind it). */
 export function nearTech(cs: Crossing[], x: number, learned: (t: Tech) => boolean, near: number): Tech | null {
-  const k = cs.find((c) => c.x1 > x && c.x0 - x < 14 && c.tech !== 'walk' && !learned(c.tech));
+  const k = cs.find((c) => c.x1 > x + PAST && c.x0 - x < 14 && c.tech !== 'walk' && !learned(c.tech));
   return k && k.x0 - x < near ? k.tech : null;
 }

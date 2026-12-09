@@ -95,7 +95,9 @@ import { tickDilation, newDilation } from '../src/game/combat.ts';
   const bad: string[] = [];
   for (const [biome, K] of Object.entries(B)) for (const mode of K.modes) {
     const arena = new LevelData(1, biome as never).arena, s = K.mk(arena.x0 + 22, 1); s.mode = mode; s.t = 0; if (biome === 'core') s.y = HEART.low;
-    let id = 5e6; for (let k = 0; k < 400 && s.mode === mode; k++) { for (let y = 0.25; y <= 9; y += 0.25) K.hit(s, s.x - 1.5, s.x + 1.5, y, 50, id, true); id++; K.step(s, DT, arena.x0 + 2, true, arena); }
+    // Spend the whole share within one tick, then exactly one step: it must leave the opening (no natural expiry).
+    let id = 5e6; for (let k = 0; k < 200; k++) { let got = 0; for (let y = 0.25; y <= 9; y += 0.25) got += Number(K.hit(s, s.x - 1.5, s.x + 1.5, y, 50, id, true)) || 0; id++; if (!got) break; }
+    K.step(s, DT, arena.x0 + 2, true, arena);
     if (s.mode === mode && s.mode !== 'dead') bad.push(`${biome} ${mode}`);
   }
   assert.equal(bad.length, 0, `still open with its share spent: ${bad.join(', ')}`);

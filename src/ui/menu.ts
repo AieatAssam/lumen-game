@@ -228,7 +228,8 @@ export class Menu {
       b.setAttribute('aria-label', item.text());
       b.disabled = !enabled;
       b.style.cssText = `position:absolute;left:${cx - this.rects[i].w / 2}px;top:${y - hitH / 2}px;width:${this.rects[i].w}px;height:${hitH}px;touch-action:manipulation;background:none;border:0;padding:0;cursor:pointer;pointer-events:auto;outline:none;`;
-      b.addEventListener('mouseenter', () => { if (this.sel !== i && enabled) { this.sel = i; this.music.tick(); this.build(); } });
+      // A real mouse only: a tap's synthesized enter would rebuild the list and drop the button before its click.
+      b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && this.sel !== i && enabled) { this.sel = i; this.music.tick(); this.build(); } });
       b.addEventListener('click', () => { this.sel = i; this.handle('confirm'); });
       this.root.appendChild(b);
       this.buttons.push(b);

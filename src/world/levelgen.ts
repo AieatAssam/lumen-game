@@ -823,6 +823,19 @@ export class LevelData {
     const a = this.chunk(LEVEL_CHUNKS - 1);
     this.arena = { x0: LEVEL_X1 - ARENA_CHUNKS * CHUNK + 10, x1: LEVEL_X1 - 1, floor: a.heights[0] };
   }
+  /** A box (a bridge, a ledge) whose top is under feet at (x, feetY), within 0.3 m. */
+  boxUnder(x: number, feetY: number): boolean {
+    const i = Math.floor((x - LEVEL_X0) / CHUNK);
+    for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < LEVEL_CHUNKS && this.chunk(j).boxes.some((b) => Math.abs(x - b.cx) < b.hx && Math.abs(feetY - (b.cy + b.hy)) < 0.3)) return true;
+    return false;
+  }
+  /** The pit (gap, water or lava) whose span holds x, if any. */
+  pitAt(x: number): Pit | undefined {
+    const i = Math.floor((x - LEVEL_X0) / CHUNK);
+    for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < LEVEL_CHUNKS) { const p = this.chunk(j).pits.find((q) => x > q.x0 && x < q.x1); if (p) return p; }
+    return undefined;
+  }
+
   chunk(i: number): ChunkData {
     let c = this.cache.get(i);
     if (!c) { c = generateChunk(this.seed, i, this.biome); this.cache.set(i, c); }

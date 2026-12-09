@@ -4,7 +4,7 @@
 // a crossing that needs another one. And the review's instances, positive and negative.
 import assert from 'node:assert/strict';
 import { LevelData, START_X } from '../src/world/levelgen.ts';
-import { route, aheadTech, nearTech, type Tech } from '../src/world/route.ts';
+import { route, aheadTech, nearTech, PAST, type Tech } from '../src/world/route.ts';
 import { TUNING } from '../src/game/controller.ts';
 import { CROSS, firstActive, NEAR_CROSS, type PromptCtx } from '../src/ui/promptRules.ts';
 
@@ -27,11 +27,11 @@ export function walk(seed: number, biome: typeof BIOMES[number], learned: Set<Te
     const line = firstActive(c)?.text('keyboard', c); on?.(x, line);
     if (boon && !(aheadNear && (aheadNear !== 'jumpdash' || dashUnlocked)) && (boonT += dt) >= 7) { seen.add(`up-${boon}`); boon = null; }
     // Before every unlearned crossing (from 6 m out to its start), the line on screen is its own technique's lesson.
-    const next = cs.find((k) => k.x1 > x && k.tech !== 'walk' && !knows(k.tech));
+    const next = cs.find((k) => k.x1 > x + PAST && k.tech !== 'walk' && !knows(k.tech));
     if (next && next.x0 - x <= 6 && next.x0 >= x && (next.tech !== 'jumpdash' || dashUnlocked)) assert.equal(line, CROSS[next.tech]('keyboard'), `${biome} ${seed}: ${next.tech} at ${next.x0.toFixed(2)}-${next.x1.toFixed(2)} untaught at x ${x} (on screen: ${line})`);
     // A crossing lesson on screen names the crossing in front (never another crossing's technique).
     const shown = (Object.keys(CROSS) as Tech[]).find((t) => t !== 'walk' && CROSS[t]('keyboard') === line);
-    if (shown) assert.equal(shown, cs.find((k) => k.x1 > x && k.x0 - x < 14 && !knows(k.tech) && k.tech !== 'walk')?.tech, `${biome} ${seed} x ${x}: the lesson on screen names another crossing's technique`);
+    if (shown) assert.equal(shown, cs.find((k) => k.x1 > x + PAST && k.x0 - x < 14 && !knows(k.tech) && k.tech !== 'walk')?.tech, `${biome} ${seed} x ${x}: the lesson on screen names another crossing's technique`);
     for (const k of cs) if (x > k.x1 && x - 0.5 <= k.x1 && k.tech !== 'walk' && (k.tech !== 'jumpdash' || dashUnlocked)) { if (!learned.has(k.tech)) taught++; learned.add(k.tech); } // crossed it that way
   }
   return taught;

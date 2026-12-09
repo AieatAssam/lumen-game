@@ -70,10 +70,10 @@ export function releasePrograms(roots: unknown[]): void {
 
 /** The renderer's own shadow materials (WebGLShadowMap keeps its base depth and distance materials private): caught as
  * they are made, so a tier step releases their programs too. Call before the renderer is created. */
-const shadowMats: THREE.Material[] = [];
+let shadowMats: WeakRef<THREE.Material>[] = []; // weak: a material dropped with its biome is not kept alive here
 export function trackShadowMaterials(): void {
   for (const [C, k] of [[THREE.MeshDepthMaterial, 'isMeshDepthMaterial'], [THREE.MeshDistanceMaterial, 'isMeshDistanceMaterial']] as const) {
-    Object.defineProperty(C.prototype, k, { configurable: true, get() { return undefined; }, set(this: THREE.Material, v: boolean) { Object.defineProperty(this, k, { value: v, writable: true }); shadowMats.push(this); } });
+    Object.defineProperty(C.prototype, k, { configurable: true, get() { return undefined; }, set(this: THREE.Material, v: boolean) { Object.defineProperty(this, k, { value: v, writable: true }); shadowMats.push(new WeakRef(this)); } });
   }
 }
-export const releaseShadowPrograms = (): void => { for (const m of shadowMats) m.dispose(); };
+export const releaseShadowPrograms = (): void => { shadowMats = shadowMats.filter((r) => { const m = r.deref(); m?.dispose(); return !!m; }); };

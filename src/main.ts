@@ -24,7 +24,7 @@ import { CHAR_FOOT, initRapier } from './game/physics';
 import { LEVEL } from './world/terrain';
 import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
 import { Menu, actionKeys } from './ui/menu';
-import { fitLabel, NEAR_CROSS, PromptHUD, PROMPTS } from './ui/prompts';
+import { CROSS, fitLabel, NEAR_CROSS, PromptHUD, PROMPTS } from './ui/prompts';
 import { Music } from './audio/music';
 import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt, sfxWellBoom, sfxWellCast, sfxDilate, sfxNova, sfxNovaCharge, sfxFlare, sfxCinders, sfxPour } from './audio/sfx';
 import { WellFx } from './render/well';
@@ -299,7 +299,7 @@ async function runBiome(): Promise<() => void> {
   // The level's route and how each crossing on it is made (the verifier's own search: world/route.ts). A technique is
   // learned when the player makes such a crossing that way; until then, the next crossing needing it is taught.
   const crossings = demo ? [] : route(world.level);
-  let crossAt: Crossing | null = null, crossUsed = false, crossTakeoff = 0;
+  const crossing = new Map<Crossing, { used: boolean; takeoff: number }>();
   // New Game Plus: denser packs, one more crawler (and flyer) beside every one for each round.
   const dense = (xs: number[], dx: number) => { const n = xs.length; for (let r = 1; r < progression.density; r++) for (let i = 0; i < n; i++) xs.push(xs[i] + dx * r); return xs; };
   dense(levelCrawlers, 1.3);
@@ -330,7 +330,9 @@ async function runBiome(): Promise<() => void> {
   // Continue after this biome's boss died: it stays dead (not drawn, not simulated) and the exit stays open.
   function restoreBossDown(): void {
     game.boss = undefined; boss.s.mode = 'dead' as never; boss.s.hp = 0;
-    boss.mesh.visible = false; boss.cull = () => { boss.mesh.visible = false; };
+    // Every piece the actor draws (body, core, limbs, corona...), not only its main mesh.
+    const hide = () => { for (const v of Object.values(boss)) if (v instanceof THREE.Object3D) v.visible = false; };
+    hide(); boss.cull = hide;
   }
   if (boss instanceof HeartActor) {
     boss.onFlare = () => { const o = music.effectsBus(); if (o) sfxFlare(o); };
@@ -607,6 +609,7 @@ async function runBiome(): Promise<() => void> {
   if (saved && progression.bossDown) { restoreBossDown(); if (biome === 'core') bossDeadT = 0; else { bossDeadT = 15; shrinePlace(boss.s.x); } } // past the power's announcement: it was made before the save
   // The city follows the forest: its lessons are already learned, only Arc is still to come.
   const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' || biome === 'core' ? ['well'] : []), ...(biome === 'core' ? ['arc', 'dilation'] : [])] : []);
+  for (const t of progression.techs) seen.add(`tech:${t}`); // techniques crossed with earlier in the run (saved)
   if (screenParam) menu.show(screenParam as 'main');
   else if (started) menu.close();
   else menu.show('main');
@@ -832,7 +835,8 @@ async function runBiome(): Promise<() => void> {
     promptStrings: () => {
       const out = new Set<string>(), dev = 'touch' as const, keys = (t: string, a: GameAction, b?: GameAction) => t.replace('{key}', actionKeys(a, dev)).replace('{key2}', b ? actionKeys(b, dev) : '');
       const ctx = { device: dev, seen: new Set<string>(), need: 'N' } as unknown as Parameters<(typeof PROMPTS)[number]['text']>[1];
-      for (const p of PROMPTS) if (p.id !== 'need') { try { out.add(p.text(dev, ctx)); } catch { /* a lesson needing more context */ } }
+      for (const p of PROMPTS) if (p.id !== 'need' && p.id !== 'cross' && p.id !== 'crossNow') out.add(p.text(dev, ctx)); // a throw is a fixture gap: let it fail
+      for (const t of Object.keys(CROSS) as Tech[]) if (t !== 'walk') out.add(CROSS[t](dev)); // every crossing lesson
       const MODES = 'bolt boltTele charge chargeTele dive diveTele drift fall fallTele fence fenceTele flare flareTele gale galeTele grounded hover open rain rainTele recover roar sing singTele slam slamTele spear spearTele stagger stalk stuck stunned surface sweep sweepTele soar downed'.split(' ');
       for (const mode of MODES) for (const y of [0.5, 1, 1.6, 2.4, 3, 5, 9]) for (const phase of [0, 1, 2]) for (const nova of [false, true]) {
         const n = bossNeed(biome, { ...boss.s, mode, y, phase } as typeof boss.s, nova); if (!n) continue;
@@ -942,7 +946,7 @@ async function runBiome(): Promise<() => void> {
     // Saved every few seconds of play when something was earned (motes, relights, buys): a killed tab loses little.
     if (running && game.simTime - autoSaveT > 4) {
       autoSaveT = game.simTime;
-      const sig = `${motes.pending()}/${progression.motes}/${progression.total}/${progression.relit.size}/${progression.taken.size}/${Object.values(progression.upgrades).join()}/${[...game.ups].sort().join()}/${progression.upsTaken.size}`; // a pickup or a spent Phoenix too
+      const sig = `${motes.pending()}/${progression.motes}/${progression.total}/${progression.relit.size}/${progression.taken.size}/${Object.values(progression.upgrades).join()}/${[...game.ups].sort().join()}/${progression.techs.size}/${progression.upsTaken.size}`; // a pickup or a spent Phoenix too
       if (sig !== autoSig) { autoSig = sig; save(); }
     }
     if (running) {
@@ -977,14 +981,15 @@ async function runBiome(): Promise<() => void> {
       if (game.gravityK < 1 && !game.grounded && game.move.vy < 0) seen.add('light'); // soared in a light zone
       // The crossing under way: entered at its start, made when the body is past its end; the technique counts only
       // if it was used on the way (an air dash, a lift ridden, a wall kicked off, a held jump's height).
-      const cNow = crossings.find((k) => game.x >= k.x0 - 1 && game.x <= k.x1 + 1);
-      if (cNow && cNow !== crossAt) { crossAt = cNow; crossUsed = false; crossTakeoff = game.y; }
-      if (crossAt) {
-        const t = crossAt.tech;
+      // Every crossing whose span holds the body is under way at once (overlapping ones too: a wall climb inside the
+      // span of the jump before it is credited to the wall jump).
+      for (const k of crossings) if (game.x >= k.x0 - 1 && game.x <= k.x1 + 1 && !crossing.has(k)) crossing.set(k, { used: false, takeoff: game.y });
+      for (const [k, st] of crossing) {
+        const t = k.tech;
         if ((t === 'jumpdash' && game.dashing && !game.grounded) || (t === 'lift' && game.grounded && game.lifts.some((L) => Math.abs(L.l.cx - game.x) < L.l.hx + 0.2 && Math.abs(game.y - CHAR_FOOT - L.top) < 0.2))
-          || (t === 'walljump' && ev.wallJump) || (t === 'hold' && game.y - crossTakeoff > ENVELOPE.tapApex + 0.25) || (t === 'jump' && !game.grounded)) crossUsed = true;
-        if (game.x > crossAt.x1 + 0.5 && game.grounded) { if (crossUsed) { seen.add(`tech:${t}`); progression.techs.add(t); } crossAt = null; }
-        else if (game.x < crossAt.x0 - 2) crossAt = null;
+          || (t === 'walljump' && ev.wallJump) || (t === 'hold' && game.y - st.takeoff > ENVELOPE.tapApex + 0.25) || (t === 'jump' && !game.grounded)) st.used = true;
+        if (game.x > k.x1 + 0.5 && game.grounded) { if (st.used) { seen.add(`tech:${t}`); progression.techs.add(t); } crossing.delete(k); }
+        else if (game.x < k.x0 - 2) crossing.delete(k);
       }
       if (game.gravityK > 1 && ev.jump) seen.add('heavy');
       if (game.grounded && game.lifts.some((L) => Math.abs(L.l.cx - game.x) < L.l.hx && Math.abs(game.y - 0.62 - L.top) < 0.15)) seen.add('lift');

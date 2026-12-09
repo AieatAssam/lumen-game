@@ -100,8 +100,8 @@ export class HeartActor {
   /** A live Gravity Well at wx drags the drifting heart down, open. */
   well(wx: number, r?: number): void { if (wellHeart(this.s, wx, r)) this.onSlam?.(this.s.x, this.arena.floor + HEART.low); }
   /** A Nova burst at (x, y): reaches the heart wherever it hangs, inside the burst's radius. */
-  nova(x: number, y: number, r: number, dmg: number, id: number, onHit: (h: CrawlerHit) => void): void {
-    if (Math.hypot(this.s.x - x, this.arena.floor + this.s.y - y) <= r) this.pour(hitHeart(this.s, this.s.x, this.s.x, this.s.y, dmg, id, true), onHit);
+  nova(x: number, y: number, r: number, dmg: number, id: number, onHit: (h: CrawlerHit) => void, far = true): void { // far false (a Well's detonation): an open heart only
+    if ((far || heartOpen(this.s)) && Math.hypot(this.s.x - x, this.arena.floor + this.s.y - y) <= r) this.pour(hitHeart(this.s, this.s.x, this.s.x, this.s.y, dmg, id, true), onHit);
   }
 
   step(dt: number, px: number, feetY: number, alive: boolean, hurt: (amount: number, fromX: number) => void): void {

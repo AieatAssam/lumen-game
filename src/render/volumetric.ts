@@ -114,7 +114,7 @@ void main() {
 #endif
     float tr = exp(-tau);
 #ifdef ANALYTIC
-    S += T * (moonIn * 0.8 + uAmbient) * (1.0 - tr); // the whole ray: the open air near the camera is mostly unshadowed
+    S += T * (moonIn * 0.8 * uFarMoon / 0.35 + uAmbient) * (1.0 - tr); // the whole ray: mostly unshadowed in the open (a cave's vault scaled by uFarMoon)
 #else
     S += T * (moonIn * uFarMoon + uAmbient) * (1.0 - tr); // beyond the march: average occlusion (canopy; a cave's vault nearly all)
 #endif

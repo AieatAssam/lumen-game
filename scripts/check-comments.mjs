@@ -12,7 +12,7 @@ function flagged(l) {
   const t = c.replace(/^\/\/\s*/, '');
   const segs = t.split(';').map((x) => x.trim()), last = segs.length > 1 ? segs.at(-2) : '';
   const stmt = /;\s*$/.test(t) && /^[a-zA-Z_$][\w$.]*(\s*[-+*]?=\s*[^=]|\()/.test(last); // the last clause is code: x = 1; f();
-  const cm = t.match(/([a-z_$][\w$]*(?:\.[\w$]+)*)\(([^()]*)\)\s*;?\s*$/i); // ends in a call: applyBoons(), applyBoons(p, q), a.b(x)
+  const cm = t.match(/([a-z_$][\w$]*(?:\.[\w$]+)*)\(((?:[^()]|\([^()]*\))*)\)\s*;?\s*$/i); // ends in a call: applyBoons(), applyBoons(p, q), a.b(x), f(g())
   const call = !!cm && (/[a-z][A-Z]/.test(cm[1]) || cm[1].includes('.') || cm[2] === '');
   const camelSet = /(^|\s)[a-z_$][\w$]*([a-z][A-Z]|_)[\w$]*\s*[-+*]?=\s*[^=\s][^=]*;?\s*$/.test(t); // ends in boonT = 0
   const assign = /\b[a-z_$][\w$]*(\.[\w$]+)+\s*=\s*[^=\s]/i.test(t); // obj.prop = value
@@ -22,7 +22,7 @@ for (const f of files) readFileSync(f, 'utf8').split('\n').forEach((l, i) => { i
 if (bad.length) { console.error(`check-comments: code after a // comment:\n${bad.join('\n')}`); process.exit(1); }
 
 // Self-test: the forms review 10 found slipping through are caught; prose is not.
-for (const [l, want] of [['x(); //by place applyBoons()', true], ['x(); // by place applyBoons(p, q)', true], ['x(); // by place boonT = 0', true], ['x(); // by place applyBoons();', true],
+for (const [l, want] of [['x(); //by place applyBoons()', true], ['x(); // by place applyBoons(p, q)', true], ['x(); // by place boonT = 0', true], ['x(); // by place applyBoons();', true], ['x(); // by place applyBoons(makeProgression())', true],
   ['x(); // the swing lands at the end of the coil', false], ['x(); // as a swing would (once per beat)', false], ['x(); // 0.3 s = 18 ticks', false]])
   if (flagged(l) !== want) { console.error(`check-comments: self-test: ${l} ${want ? 'not caught' : 'flagged'}`); process.exit(1); }
 console.log(`check-comments: no code after a line-end comment in ${files.length} files (self-test passed)`);
