@@ -371,14 +371,17 @@ export class VolumetricPass extends Pass {
   }
 
   private fullW = 1; private fullH = 1;
-  /** A tier step in place: march at 1/div (2 or 4), or analytic fog only (0); the buffer is resized to match. */
-  setDiv(div: 0 | 2 | 4): void {
-    if (div === this.div) return;
+  /** A tier step in place: the program a fresh load of that tier builds (march at 1/div, or analytic fog only; shafts
+   * from the player's light or not) and the buffer resized to match. */
+  setTier(div: 0 | 2 | 4, playerShadow: boolean): void {
     this.div = div;
-    const d = { ...this.march.defines }; if (div === 0) d.ANALYTIC = ''; else delete d.ANALYTIC;
-    this.march.defines = d; this.march.needsUpdate = true;
+    const d = { ...this.march.defines };
+    if (div === 0) d.ANALYTIC = ''; else delete d.ANALYTIC;
+    if (playerShadow) delete d.NO_PLAYER_SHADOW; else d.NO_PLAYER_SHADOW = '';
+    if (JSON.stringify(d) !== JSON.stringify(this.march.defines)) { this.march.defines = d; this.march.needsUpdate = true; }
     this.setSize(this.fullW, this.fullH);
   }
+  get defines(): string[] { return Object.keys(this.march.defines ?? {}).sort(); }
   /** The fog buffer's size (for checks). */
   get bufferSize(): [number, number] { return [this.half.width, this.half.height]; }
   override setSize(width: number, height: number): void {

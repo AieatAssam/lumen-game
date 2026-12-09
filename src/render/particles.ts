@@ -452,10 +452,13 @@ export interface ParticleOptions {
 interface Ring { start: number; end: number; head: number }
 
 export class Particles extends Pass {
-  readonly capacity: number;
+  capacity = 0;
   private drawGeo!: THREE.InstancedBufferGeometry;
-  /** A tier step in place: draw at most the new tier's capacity (the slots past it are not drawn). */
-  setTier(t: Tier): void { this.drawGeo.instanceCount = Math.min(this.capacity, Math.ceil(TIER_CAPACITY[t] / WIDTH) * WIDTH); }
+  /** A tier step in place: the same allocation a fresh load of that tier makes (capacity, both spawn rings, state
+   * buffers, the drawn count); the live particles of the old tier are let go (one frame of no particles). */
+  setTier(t: Tier): void { if (t !== this.tier) { this.tier = t; this.alloc(t); this.bindState(); } }
+  /** For checks: everything the tier decides. */
+  tierState(): Record<string, unknown> { return { tier: this.tier, capacity: this.capacity, rows: this.rows, simulated: [this.targets[0].width, this.targets[0].height], drawn: this.drawGeo.instanceCount, rings: this.rings.map((r) => [r.start, r.end]), death: this.death.length }; }
   get drawCount(): number { return this.drawGeo.instanceCount; }
   tier: Tier;
   readonly wind = wind;
@@ -466,8 +469,8 @@ export class Particles extends Pass {
   private timeScale = 1;
   private acc = 0;
   private alpha = 1;
-  private readonly rows: number;
-  private targets: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
+  private rows = 0;
+  private targets!: [THREE.WebGLRenderTarget, THREE.WebGLRenderTarget];
   private cur = 0;
   private readonly simMat: THREE.ShaderMaterial;
   private readonly drawMat: THREE.ShaderMaterial;
@@ -478,8 +481,8 @@ export class Particles extends Pass {
   private readonly recTex: THREE.DataTexture;
   private recCount = 0;
   private droppedWarned = false;
-  private readonly rings: [Ring, Ring];
-  private readonly death: Float32Array;
+  private rings!: [Ring, Ring];
+  private death!: Float32Array;
   private readonly emitters: Emitter[] = [];
   private readonly rng: Rng;
   private seedCounter = 0;
@@ -493,23 +496,9 @@ export class Particles extends Pass {
     this.needsDepthTexture = true;
     this.needsSwap = false;
     this.tier = opts.tier;
-    this.rows = Math.ceil(TIER_CAPACITY[opts.tier] / WIDTH);
-    this.capacity = this.rows * WIDTH;
     this.rng = mulberry32(opts.seed ^ 0x9e3779b9);
-    const ambient = Math.floor(this.capacity * 0.25);
-    this.rings = [{ start: 0, end: ambient, head: 0 }, { start: ambient, end: this.capacity, head: ambient }];
-    this.death = new Float32Array(this.capacity).fill(-1);
-
     // No float render targets (some phones): the particles stay off rather than drawing garbage state.
     this.off = !runtime.caps.float32;
-    const rt = () => new THREE.WebGLRenderTarget(WIDTH, this.rows, {
-      count: 3, type: THREE.FloatType, format: THREE.RGBAFormat, depthBuffer: false,
-      minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false,
-    });
-    this.targets = [rt(), rt()];
-    // Start empty: clear both state buffers once.
-    if (!this.off) for (const t of this.targets) { gl.setRenderTarget(t); gl.setClearColor(0x000000, 0); gl.clear(true, false, false); }
-    gl.setRenderTarget(null);
 
     this.recTex = new THREE.DataTexture(this.recData, REC_TEXELS, MAX_RECORDS, THREE.RGBAFormat, THREE.FloatType);
     this.recTex.minFilter = this.recTex.magFilter = THREE.NearestFilter;
@@ -537,7 +526,8 @@ export class Particles extends Pass {
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
     g.setIndex([0, 1, 2, 0, 2, 3]);
-    g.instanceCount = this.capacity; this.drawGeo = g;
+    this.drawGeo = g;
+    this.alloc(opts.tier);
     this.drawMat = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: DRAW_VERT, fragmentShader: DRAW_FRAG,
       depthTest: false, depthWrite: false, transparent: true,
@@ -562,6 +552,27 @@ export class Particles extends Pass {
     mesh.frustumCulled = false;
     this.drawScene.add(mesh);
     this.bindState();
+  }
+
+  /** Everything sized by the tier, made the same way at load and on a tier step. */
+  private alloc(tier: Tier): void {
+    this.targets?.forEach((t) => t.dispose());
+    this.rows = Math.ceil(TIER_CAPACITY[tier] / WIDTH);
+    this.capacity = this.rows * WIDTH;
+    const ambient = Math.floor(this.capacity * 0.25);
+    // Both spawn rings inside the drawn range, always: derived from the capacity just allocated.
+    this.rings = [{ start: 0, end: ambient, head: 0 }, { start: ambient, end: this.capacity, head: ambient }];
+    this.death = new Float32Array(this.capacity).fill(-1);
+    const rt = () => new THREE.WebGLRenderTarget(WIDTH, this.rows, {
+      count: 3, type: THREE.FloatType, format: THREE.RGBAFormat, depthBuffer: false,
+      minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false,
+    });
+    this.targets = [rt(), rt()]; this.cur = 0;
+    // Start empty: clear both state buffers once.
+    if (!this.off) for (const t of this.targets) { this.gl.setRenderTarget(t); this.gl.setClearColor(0x000000, 0); this.gl.clear(true, false, false); }
+    this.gl.setRenderTarget(null);
+    this.drawGeo.instanceCount = this.capacity;
+    this.recCount = 0;
   }
 
   override setDepthTexture(depthTexture: THREE.Texture): void {

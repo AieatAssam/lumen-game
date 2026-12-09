@@ -75,13 +75,22 @@ await scenario('C2 no reload under the player', {}, async ({ page, ready }) => {
 });
 
 await scenario('B4 tier step in place', {}, async ({ page, ready }) => {
-  await page.goto(`${base}?menu=0&tier=high`); await ready(); await page.waitForTimeout(1500);
-  const before = await page.evaluate(() => { const d = window.__lumen.dbg; return { fog: d.volumetric.bufferSize, draw: d.fx.drawCount, px: d.renderer.getPixelRatio() }; });
-  await page.evaluate(() => window.__lumen.dbg.stepTier('low'));
-  await page.keyboard.down('ArrowRight'); await page.waitForTimeout(1500); await page.keyboard.up('ArrowRight'); // moving: motion blur would switch itself back on
-  const after = await page.evaluate(() => { const d = window.__lumen.dbg, p = d.post.passes; return { mb: p.motion.enabled, ssao: p.ssao.enabled, dof: p.dof.enabled, moon: d.world.moon.castShadow, player: d.world.player.light.castShadow, fog: d.volumetric.bufferSize, draw: d.fx.drawCount, px: d.renderer.getPixelRatio() }; });
-  check('B4: after a step to Low in place, the render state is Low (passes, shadows, fog buffer, particle draws), scale kept',
-    !after.mb && !after.ssao && !after.dof && !after.moon && !after.player && after.fog[0] < before.fog[0] && after.draw < before.draw && after.px === before.px, JSON.stringify({ before, after }));
+  // Round 5: a stepped tier and a fresh load of it are the same state (particle slots simulated and drawn, both spawn
+  // rings, fog buffer and program, shadow maps, enabled passes, water SSR, the blob), High to Low and High to Medium.
+  const dump = () => page.evaluate(() => window.__lumen.dbg.tierDump());
+  const settle = async () => { await page.keyboard.down('ArrowRight'); await page.waitForTimeout(1200); await page.keyboard.up('ArrowRight'); await page.waitForTimeout(300); };
+  for (const to of ['low', 'medium']) {
+    await page.goto(`${base}?menu=0&tier=high&dyn=0&r=${to}`); await ready(); await page.waitForTimeout(1000);
+    await page.evaluate((to) => window.__lumen.dbg.stepTier(to), to); await settle();
+    const stepped = await dump();
+    await page.goto(`${base}?menu=0&tier=${to}&dyn=0&r=f${to}`); await ready(); await page.waitForTimeout(1000); await settle();
+    const fresh = await dump();
+    const diff = Object.keys(fresh).filter((k) => JSON.stringify(fresh[k]) !== JSON.stringify(stepped[k]));
+    check(`B4 (r5): High stepped to ${to} in place equals a fresh ${to} load`, diff.length === 0, diff.length ? diff.map((k) => `${k}: stepped ${JSON.stringify(stepped[k])} fresh ${JSON.stringify(fresh[k])}`).join(' ; ') : JSON.stringify(stepped.fx));
+    // New B1: every spawn ring (each emitter type draws from one) lies inside the drawn range, stepped or fresh.
+    const inside = (d) => d.fx.rings.every(([a, b]) => a >= 0 && b <= d.fx.drawn && b <= d.fx.capacity);
+    check(`B1 (r5): every particle spawn ring is inside the drawn slots (${to}, stepped and fresh)`, inside(stepped) && inside(fresh), JSON.stringify([stepped.fx.rings, stepped.fx.drawn]));
+  }
 });
 
 await scenario('B2 fragment vs newer save', { stored: run({ biome: 'caverns', rev: 10, powers: ['dash', 'arc'] }) }, async ({ page, ready, pt }) => {
@@ -188,6 +197,11 @@ await scenario('A15 controller-only sound hint', {}, async ({ page, ready }) => 
   const [r2, s1] = await page.evaluate(() => [window.__resumes, window.__starts]);
   check('A15: every pad button edge tries sound (X: 5 swings, 5 tries)', r2 - r1 >= 5, `${r2 - r1}`);
   check('B1: no one-shot is scheduled while sound is suspended (no backlog on resume)', s1 === s0, `${s1 - s0} sources started`);
+  // Round 5: every other way sound is made (menu ticks, thunder, the ending chord, a hit) goes through the same gate.
+  const s2 = await page.evaluate(() => { const m = window.__lumen.dbg.music; for (let i = 0; i < 4; i++) { m.tick(); m.thunder(60, true); } m.resolve(); window.__lumen.pt.game.onHurt?.(); return window.__starts; });
+  await page.waitForTimeout(300);
+  const s3 = await page.evaluate(() => window.__starts);
+  check('B1 (r5): menu ticks, thunder, the ending chord and a hit start nothing while suspended', s3 === s2 && s2 === s1, `${s3 - s1} sources started`);
   check('A15: with no key, click or tap, a note says how to turn sound on', await note(), await page.evaluate(() => window.__lumen.audio().state));
   await page.keyboard.press('KeyX'); await page.waitForTimeout(800);
   check('A15: a key press starts sound and the note goes', !(await note()) && (await page.evaluate(() => window.__lumen.audio().state)) === 'running');

@@ -578,12 +578,12 @@ async function runBiome(): Promise<() => void> {
   }
 
   // Low tier: no shadow maps, a soft dark blob under the figure instead, shrinking and fading as it leaves the ground.
-  const blob = quality.moonShadow ? null : (() => {
+  const blob = (() => { // made on every tier (a step to low shows it), drawn only where there are no shadow maps
     const c = document.createElement('canvas'); c.width = c.height = 64;
     const g = c.getContext('2d')!, rg = g.createRadialGradient(32, 32, 0, 32, 32, 32);
     rg.addColorStop(0, 'rgba(0,0,0,1)'); rg.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = rg; g.fillRect(0, 0, 64, 64);
     const m = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.9).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, color: 0x000000 }));
-    m.renderOrder = 1; scene.add(m);
+    m.renderOrder = 1; m.visible = !quality.moonShadow; scene.add(m);
     return m;
   })();
 
@@ -598,13 +598,15 @@ async function runBiome(): Promise<() => void> {
     Object.assign(quality, QUALITY[to]); // post.motion() and every other reader see the new tier from this frame on
     post.passes.normal.enabled = post.passes.ssao.enabled = quality.ssao && runtime.caps.float32;
     post.passes.dof.enabled = quality.dof; post.passes.motion.enabled = quality.motionBlur;
-    world.player.light.castShadow = world.player.leak.castShadow = quality.playerShadow;
-    // The moon's map: smaller, or (low) not rendered at all; the last map stays bound for whatever samples it.
-    if (!quality.moonShadow) world.moon.castShadow = false;
-    else if (world.moon.shadow.mapSize.x > quality.moonShadow) { world.moon.shadow.mapSize.set(quality.moonShadow, quality.moonShadow); world.moon.shadow.map?.dispose(); world.moon.shadow.map = null; }
-    volumetric.setDiv(quality.vol as 0 | 2 | 4); // fog march resolution
+    // Shadows as a fresh load of the tier sets them: the player's lights cast or not (their maps freed when not), the
+    // moon's map at the tier's size, or (low) no shadow maps at all and the blob under the figure.
+    for (const l of [world.player.light, world.player.leak]) { l.castShadow = quality.playerShadow; if (!l.castShadow && l.shadow.map) { l.shadow.map.dispose(); l.shadow.map = null; } }
+    renderer.shadowMap.enabled = quality.moonShadow > 0;
+    const ms = quality.moonShadow || world.moon.shadow.mapSize.x;
+    if (world.moon.shadow.mapSize.x !== ms || !quality.moonShadow) { world.moon.shadow.mapSize.set(ms, ms); world.moon.shadow.map?.dispose(); world.moon.shadow.map = null; }
+    volumetric.setTier(quality.vol as 0 | 2 | 4, quality.playerShadow); // fog march resolution and shafts
     setWaterSSR(quality.ssr);
-    fx.setTier(to); fx.tier = to; // particle draw capacity
+    fx.setTier(to); // particle capacity, spawn rings and state buffers, as a fresh load of that tier
     logEvent('tierDown', { from: runtime.tier, to }); runtime.tier = to;
   }
   dynres.onFloor = () => {
@@ -1069,7 +1071,8 @@ async function runBiome(): Promise<() => void> {
     const t0 = performance.now();
     if (frames > 20 && glide >= 0) streamStats.work.push(t0 - w0);
     renderer.info.reset();
-    if (blob) {
+    blob.visible = !quality.moonShadow;
+    if (blob.visible) {
       const gp = world.player.group.position, gy = world.ground.height(gp.x), h = Math.max(0, gp.y - gy);
       blob.position.set(gp.x, gy + 0.03, gp.z);
       blob.scale.setScalar(1 + h * 0.25);
@@ -1262,7 +1265,11 @@ async function runBiome(): Promise<() => void> {
     // scripts/bench.mjs: the pass breakdown on demand (after the script has stepped the sim to the moment it wants),
     // with fight=true holding the impact passes on and a shockwave and sparks burst every block.
     window.__lumen.benchMeshes = benchMeshes;
-    (window.__lumen as unknown as Record<string, unknown>).dbg = { scene, renderer, post, camera, THREE, ft, fx, menu, game, progression, touch, relightFx, stream, volumetric, world, dynres, stepTier }; // for ad-hoc A/B scripts
+    (window.__lumen as unknown as Record<string, unknown>).dbg = { tierDump: () => ({
+    quality: { ...quality }, fx: fx.tierState(), fog: { buffer: volumetric.bufferSize, defines: volumetric.defines },
+    shadows: { enabled: renderer.shadowMap.enabled, moon: world.moon.shadow.map?.width ?? 0, player: [world.player.light, world.player.leak].map((l) => [l.castShadow, l.shadow.map?.width ?? 0]) },
+    passes: Object.fromEntries(Object.entries(post.passes).map(([k, p]) => [k, !!(p as { enabled?: boolean }).enabled])), ssr: waterQuality.ssr, blob: blob.visible,
+  }), music, scene, renderer, post, camera, THREE, ft, fx, menu, game, progression, touch, relightFx, stream, volumetric, world, dynres, stepTier }; // for ad-hoc A/B scripts
     window.__lumen.bench = (fight, quick = false) => {
       benchFight = fight;
       if (fight) { post.impacts.hit(0.5, 0.5, 1); post.impacts.update(0, camera.aspect, true); fx.shockwave(game.x + 2, game.y, 0, 1); }

@@ -16,7 +16,7 @@ assert.ok(log.length - n <= 4, `does not oscillate: ${log.length - n} changes in
 // Fast enough: stays at full size, never changes.
 const e = new DynamicResolution(() => assert.fail('changed size on a fast GPU')); run(e, () => 10, 60); assert.equal(e.scale, 1);
 // Isolated hitches (a 300 ms load stall now and then) are ignored.
-const h = new DynamicResolution(() => assert.fail('reacted to a hitch')); for (let i = 0; i < 5; i++) { h.update(300); for (let k = 0; k < 30; k++) h.update(TARGET_MS); } assert.equal(h.scale, 1);
+const h = new DynamicResolution(() => assert.fail('reacted to a hitch')); for (let i = 0; i < 5; i++) { h.update(300); for (let k = 0; k < 180; k++) h.update(TARGET_MS); } assert.equal(h.scale, 1); // a hitch every 3 s
 // Review 2, B4: a sustained run of 251 ms frames is the frame rate, not a hitch: it steps down.
 const slow = new DynamicResolution(() => {}); for (let i = 0; i < 40; i++) slow.update(251); assert.ok(slow.scale < 1, `251 ms frames step down, scale ${slow.scale}`);
 // A phone (30 fps target) at a steady 38 ms (26 fps) is missing its target: it steps down.
@@ -48,3 +48,32 @@ console.log('check-quality: B4 window rule (35-36 ms, 251/251/33, floor report, 
 // An isolated hitch in steady 30 fps does not.
 { const h = new DynamicResolution(() => assert.fail('a lone hitch at 30 fps'), 1000 / 30); for (let i = 0; i < 600; i++) h.update(i % 100 === 50 ? 250 : 1000 / 30); }
 console.log('check-quality: round 4 (26.7 fps pattern, separate spells, lone hitch at 30 fps)');
+
+// Round 5: the rule as a property. For any repeating cadence (short period, so it repeats inside the 2 s window):
+// mean rate under the target (+3%) -> leaves full scale within 4 s; at or over the target -> never; one hitch (up to
+// 400 ms) every 3 s or more on an at-target cadence -> never. Both targets, many random cadences.
+{
+  const rnd = (() => { let a = 12345; return () => ((a = (a * 1103515245 + 12345) >>> 0) / 2 ** 32); })();
+  let tried = 0;
+  for (const T of [1000 / 30, 1000 / 60]) for (let c = 0; c < 400; c++) {
+    const len = 1 + Math.floor(rnd() * 7), pat = Array.from({ length: len }, () => T * (0.6 + rnd() * 1.2));
+    const mean = pat.reduce((a, b) => a + b, 0) / len;
+    if (Math.max(...pat) > 4 * T) continue;
+    const slow = mean > T * 1.03 * 1.02, fast = mean <= T; // a 2% band around the line is left out (window edges)
+    if (!slow && !fast) continue;
+    tried++;
+    let left = -1, t = 0;
+    const d = new DynamicResolution((s) => { if (s < 1 && left < 0) left = t; }, T);
+    for (let i = 0; t < 10000; i++) { const dt = pat[i % len]; d.update(dt); t += dt; }
+    if (slow) assert.ok(left >= 0 && left <= 4000, `mean ${mean.toFixed(1)} ms on ${T.toFixed(1)}: left full scale at ${left} ms [${pat.map((x) => x.toFixed(1))}]`);
+    else assert.ok(left < 0, `mean ${mean.toFixed(1)} ms on ${T.toFixed(1)} stepped down at ${left} ms [${pat.map((x) => x.toFixed(1))}]`);
+  }
+  for (const T of [1000 / 30, 1000 / 60]) for (const hitch of [100, 250, 400]) {
+    const d = new DynamicResolution(() => assert.fail(`a ${hitch} ms hitch every 3 s at ${T.toFixed(1)} ms`), T);
+    for (let t = 0, next = 3000; t < 30000;) { const dt = t >= next ? (next += 3000, hitch) : T; d.update(dt); t += dt; }
+  }
+  // The reported cadences: six 33.3 ms then one 50 (28 fps), and alternating 28/38 (mean 33: holds).
+  { const a = new DynamicResolution(() => {}, 1000 / 30); let t = 0; for (let i = 0; t < 4000; i++) { const dt = i % 7 === 6 ? 50 : 100 / 3; a.update(dt); t += dt; } assert.ok(a.scale < 1, `six 33s and a 50 steps down within 4 s: ${a.scale}`); }
+  { const a = new DynamicResolution(() => assert.fail('28/38 (mean 33 ms) stepped down'), 1000 / 30); for (let i = 0; i < 2000; i++) a.update(i % 2 ? 38 : 28); }
+  console.log(`check-quality: round 5 (mean rule: ${tried} random cadences on 30 and 60 fps, hitches every 3 s, 6x33+50, 28/38)`);
+}

@@ -46,9 +46,10 @@ export const TARGET_MS = typeof matchMedia !== 'undefined' && matchMedia('(point
  * 36 ms already means one frame in eight is late; at 60 fps the target sits at the refresh and jitters more. */
 export class DynamicResolution {
   scale = 1;
-  /** The window's median frame time, ms. */
+  /** The window's mean frame interval (its longest left out), ms. */
   ms = 0;
   private readonly win: number[] = [];
+  private winSum = 0;
   private miss = 0;
   private calm = 0;
   private wait = 4;
@@ -62,41 +63,40 @@ export class DynamicResolution {
   private apply: (scale: number) => void;
   private readonly target: number;
   constructor(apply: (scale: number) => void, target = TARGET_MS) { this.apply = apply; this.target = target; }
-  /** Judged on a window of the last 48 frames, not a smoothed mean: a miss is a median over the budget (+5%) or more
-   * than a quarter of the frames over it. Long frames count, clamped at 250 ms: one alone is 1 frame in 48 (a hitch,
-   * ignored); a run of them (251, 251, 33...) is the frame rate. */
+  /** One rule: the mean frame interval over the last 2 s against the target (+3%), with the single longest interval
+   * of the window left out (a lone hitch is not the frame rate). Any steady cadence whose mean rate is under the target
+   * misses, whatever its shape (33/33/33/50, six 33s and a 50, alternating 28/38); any at or over it does not. */
   update(dtMs: number): void {
     if (dtMs <= 0) return;
-    dtMs = Math.min(dtMs, 250);
-    this.win.push(dtMs); if (this.win.length > 48) this.win.shift();
-    const budget = this.target * 1.05, sorted = [...this.win].sort((a, b) => a - b);
-    this.ms = sorted[sorted.length >> 1];
-    const over = this.win.filter((t) => t > budget).length / this.win.length;
-    // Mean interval with the two longest frames left out (an isolated hitch is not the frame rate; 33/33/33/50 is).
-    const trim = sorted.slice(0, Math.max(1, sorted.length - 2)), mean = trim.reduce((a, b) => a + b, 0) / trim.length;
+    dtMs = Math.min(dtMs, 1000);
+    this.win.push(dtMs); this.winSum += dtMs;
+    while (this.winSum - this.win[0] >= 2000) this.winSum -= this.win.shift()!;
+    const budget = this.target * 1.03;
+    const longest = Math.max(...this.win), n = this.win.length;
+    this.ms = n > 1 ? (this.winSum - longest) / (n - 1) : dtMs;
     // The last quarter second alone says whether play is calm now (the window still holds the slow spell behind).
     const recent = this.win.slice(-8), nowMean = recent.reduce((a, b) => a + b, 0) / recent.length;
     if (nowMean <= budget) { if ((this.calmNow += dtMs / 1000) > 0.5) this.floorT = 0; } else this.calmNow = 0;
     this.sinceUp += dtMs / 1000;
-    if (!this.enabled || this.win.length < 12) return;
-    if (this.ms > budget || over > 0.25 || mean > budget) {
+    if (!this.enabled || this.winSum < 1500) return; // judge on at least 1.5 s of evidence
+    if (this.ms > budget) {
       this.calm = 0;
       if ((this.miss += dtMs / 1000) > 0.5 && this.scale > this.min + 1e-3) {
         if (this.sinceUp < 3) this.wait = Math.min(60, this.wait * 2); // the last probe up did not hold
         this.set(this.scale - 0.1);
       } else if (this.scale <= this.min + 1e-3 && (this.floorT += dtMs / 1000) > 6) { this.floorT = 0; this.onFloor?.(); }
     } else {
-      this.miss = 0;
+      this.miss = Math.max(0, this.miss - dtMs / 1000); // a window edge dipping under the line does not wipe the evidence
       this.calm += dtMs / 1000;
       if (this.calm > this.wait && this.scale < 1 - 1e-3) { this.set(this.scale + 0.1); this.sinceUp = 0; }
     }
   }
   /** After a tier step: fresh evidence at the same scale (going back to full size would quadruple the pixels first). */
-  reset(): void { this.win.length = 0; this.floorT = 0; this.miss = this.calm = 0; this.wait = 4; }
+  reset(): void { this.win.length = 0; this.winSum = 0; this.floorT = 0; this.miss = this.calm = 0; this.wait = 4; }
   private set(s: number): void {
     this.scale = Math.round(Math.min(1, Math.max(this.min, s)) * 10) / 10;
     this.miss = this.calm = 0;
-    this.win.length = 0; // fresh evidence at the new size
+    this.win.length = 0; this.winSum = 0; // fresh evidence at the new size
     this.apply(this.scale);
   }
 }
