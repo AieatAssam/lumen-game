@@ -1,3 +1,4 @@
+import { disposeScene } from '../render/dispose';
 // The crystal caverns (biome 3): a vast cave under the drowned city. Violet and cyan.
 //
 // Enclosed space: a vaulted ceiling runs over the play plane and back into the dark (streamed per chunk near the
@@ -193,9 +194,10 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
     }
     env.add(new THREE.Mesh(new THREE.SphereGeometry(14, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.6, 0.8, 1.0).multiplyScalar(2) })).translateY(90));
     const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(env, 0.04, 1, 1000).texture;
+    const envRT = pmrem.fromScene(env, 0.04, 1, 1000);
+    scene.environment = envRT.texture; scene.userData.envRT = envRT; // disposed with the scene (render/dispose)
     scene.environmentIntensity = 0.5;
-    pmrem.dispose();
+    pmrem.dispose(); disposeScene(env);
   }
 
   // Lights: cold light falling through the openings (shadowed by the vault: shafts), a violet fill, the crystal pool.

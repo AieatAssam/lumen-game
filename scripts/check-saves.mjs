@@ -171,6 +171,7 @@ await scenario('A15 controller-only sound hint', {}, async ({ page, ready }) => 
     AudioContext.prototype.resume = function () { window.__resumes++; return act ? res.call(this) : Promise.resolve(); };
     const pad = { id: 'fake', index: 0, connected: true, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
     window.__pad = pad; navigator.getGamepads = () => [pad];
+    window.__unact = navigator.userActivation?.hasBeenActive === false;
     window.__starts = 0; for (const P of [OscillatorNode, AudioBufferSourceNode]) { const st = P.prototype.start; P.prototype.start = function (...a) { window.__starts++; return st.apply(this, a); }; }
   });
   await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(600);
@@ -178,7 +179,9 @@ await scenario('A15 controller-only sound hint', {}, async ({ page, ready }) => 
   const r0 = await page.evaluate(() => window.__resumes);
   await page.evaluate(() => { window.__pad.buttons[0].pressed = true; }); await page.waitForTimeout(200);
   await page.evaluate(() => { window.__pad.buttons[0].pressed = false; }); await page.waitForTimeout(200);
-  check('A15: sound is tried at load and on a pad button edge', r0 >= 1 && (await page.evaluate(() => window.__resumes)) > r0, `${r0}`);
+  // At load it is tried only where the browser does not report the page unactivated (Chromium does: no try, no warning).
+  const unact = await page.evaluate(() => window.__unact);
+  check('A15: sound is tried on a pad button edge (and at load unless the page reports no activation)', (unact || r0 >= 1) && (await page.evaluate(() => window.__resumes)) > r0, `load ${r0}, unactivated ${unact}`);
   // Round 4: pad X (Attack, not a menu button) also tries; five swings while suspended schedule no sound at all.
   const r1 = await page.evaluate(() => window.__resumes), s0 = await page.evaluate(() => window.__starts);
   for (let i = 0; i < 5; i++) { await page.evaluate(() => { window.__pad.buttons[2].pressed = true; }); await page.waitForTimeout(120); await page.evaluate(() => { window.__pad.buttons[2].pressed = false; }); await page.waitForTimeout(250); }

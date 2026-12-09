@@ -35,7 +35,23 @@ export class Music {
   private lum = 0;
   private settings: Settings = loadSettings();
   /** The drowned city: a rain-and-water bed, a sodium hum, drips, and the score moved to its own key and modes. */
-  constructor(private readonly biome: 'forest' | 'city' | 'caverns' | 'peaks' | 'core' = 'forest') {}
+  constructor(private biome: 'forest' | 'city' | 'caverns' | 'peaks' | 'core' = 'forest') {}
+  /** Bumped on every rebuild: the old bed's self-rescheduling loops (drips, pops, rings) see it and stop. */
+  private gen = 0;
+  private built = false;
+  /** A biome change in the same document: the same AudioContext (and the activation that started it) carries on; the
+   * old bed and score stop and the new biome's are built on it (at once if it runs, else when it starts running). */
+  setBiome(b: 'forest' | 'city' | 'caverns' | 'peaks' | 'core'): void {
+    if (b === this.biome) return;
+    this.biome = b;
+    if (!this.ctx || !this.built) return;
+    this.gen++; window.clearTimeout(this.noteTimer);
+    for (const n of this.live) { try { n.stop(); } catch { /* not started */ } }
+    this.live.clear();
+    this.voiceGains = []; this.heartHum = undefined; this.gale = undefined;
+    this.built = false;
+    if (this.ctx.state === 'running') this.build(this.ctx);
+  }
   private get city(): boolean { return this.biome === 'city'; }
   private get caves(): boolean { return this.biome === 'caverns'; }
   private get peaks(): boolean { return this.biome === 'peaks'; }
@@ -52,15 +68,20 @@ export class Music {
 
   /** Call from a user gesture (pointer, key or touch). Idempotent. */
   start(): void {
-    if (this.ctx) { void this.ctx.resume(); return; }
+    // A second try with no activation yet cannot succeed where the browser reports activation (it only logs a warning).
+    if (this.ctx) { if (navigator.userActivation?.hasBeenActive !== false || this.ctx.state === 'running') void this.ctx.resume(); return; }
     const ctx = new AudioContext();
     this.ctx = ctx;
     void ctx.resume(); // created inside the gesture, but some browsers still start it suspended
     // Time Dilation pitches the world down: every oscillator and buffer source made on this context (bed, notes and
     // one-shots alike) is tracked while it plays, so setTimeScale reaches them all.
+    // Every source on this context is made here and started through here: the one gate for the whole game's sound.
+    // While the clock is stopped a start is dropped (not queued), so nothing piles up to fire at once on resume.
     const mkO = ctx.createOscillator.bind(ctx), mkB = ctx.createBufferSource.bind(ctx);
     const track = <T extends OscillatorNode | AudioBufferSourceNode>(n: T): T => {
-      this.live.add(n); n.addEventListener('ended', () => this.live.delete(n));
+      const st = n.start.bind(n), sp = n.stop.bind(n);
+      n.start = (...a: Parameters<T['start']>) => { if (ctx.state !== 'running') return; this.live.add(n); n.addEventListener('ended', () => this.live.delete(n)); (st as (...x: unknown[]) => void)(...a); };
+      n.stop = (...a: Parameters<T['stop']>) => { if (this.live.has(n)) (sp as (...x: unknown[]) => void)(...a); };
       if (this.cents) n.detune.value = this.cents;
       return n;
     };
@@ -94,12 +115,22 @@ export class Music {
     verb.connect(verbSend);
     verbSend.connect(this.master);
 
-    this.buildBed(ctx, verb);
+    this.verbNode = verb;
+    // The bed and score are built only on a running clock (a bed started while suspended would be dropped by the gate).
+    ctx.addEventListener('statechange', () => { if (ctx.state === 'running' && !this.built) this.build(ctx); });
+    if (ctx.state === 'running') this.build(ctx);
+  }
+
+  private verbNode!: ConvolverNode;
+  private build(ctx: AudioContext): void {
+    this.built = true;
+    this.buildBed(ctx, this.verbNode);
     this.scheduleNote();
     this.setLuminance(this.lum);
   }
 
   private buildBed(ctx: AudioContext, verb: ConvolverNode): void {
+    const gen = this.gen; // a later rebuild retires this bed's loops
     // Drone: two detuned saws through a dark low-pass, with a very slow detune drift.
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass'; lp.frequency.value = 180; lp.Q.value = 0.7;
@@ -145,8 +176,8 @@ export class Music {
         o.connect(g); g.connect(this.musicBus); o.start();
       }
       const drip = () => { // drips off ledges into puddles
-        if (ctx.state !== 'running') { window.setTimeout(drip, 1000); return; } // a suspended clock: schedule nothing against it
-        if (!this.ctx) return;
+        if (this.gen !== gen) return; if (ctx.state !== 'running') { window.setTimeout(drip, 1000); return; } // a suspended clock: schedule nothing against it
+        if (!this.ctx || this.gen !== gen) return;
         const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
         o.frequency.setValueAtTime(900 + Math.random() * 1400, t); o.frequency.exponentialRampToValueAtTime(300 + Math.random() * 300, t + 0.08);
         g.gain.setValueAtTime(0.02 + Math.random() * 0.03, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
@@ -187,8 +218,8 @@ export class Music {
       sw.connect(swa); swa.connect(rgn.gain); sw.start();
       rumble.connect(lpr); lpr.connect(rgn); rgn.connect(this.musicBus); rumble.start();
       const pop = () => {
-        if (ctx.state !== 'running') { window.setTimeout(pop, 1000); return; } // a suspended clock: schedule nothing against it
-        if (!this.ctx) return;
+        if (this.gen !== gen) return; if (ctx.state !== 'running') { window.setTimeout(pop, 1000); return; } // a suspended clock: schedule nothing against it
+        if (!this.ctx || this.gen !== gen) return;
         const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
         o.frequency.setValueAtTime(60 + Math.random() * 90, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.25);
         g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.06 + Math.random() * 0.06, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
@@ -217,8 +248,8 @@ export class Music {
       wg.gain.value = 0.025; // less open-air wind
       // Drips into still pools, far apart, each with a long tail in the vault.
       const drip = () => {
-        if (ctx.state !== 'running') { window.setTimeout(drip, 1000); return; } // a suspended clock: schedule nothing against it
-        if (!this.ctx) return;
+        if (this.gen !== gen) return; if (ctx.state !== 'running') { window.setTimeout(drip, 1000); return; } // a suspended clock: schedule nothing against it
+        if (!this.ctx || this.gen !== gen) return;
         const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
         o.frequency.setValueAtTime(1400 + Math.random() * 1800, t); o.frequency.exponentialRampToValueAtTime(500 + Math.random() * 400, t + 0.06);
         g.gain.setValueAtTime(0.015 + Math.random() * 0.03, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
@@ -228,8 +259,8 @@ export class Music {
       drip();
       // Crystal tones: struck-glass partials (inharmonic), from the scale, more often as the caverns wake.
       const ring = () => {
-        if (ctx.state !== 'running') { window.setTimeout(ring, 1000); return; } // a suspended clock: schedule nothing against it
-        if (!this.ctx) return;
+        if (this.gen !== gen) return; if (ctx.state !== 'running') { window.setTimeout(ring, 1000); return; } // a suspended clock: schedule nothing against it
+        if (!this.ctx || this.gen !== gen) return;
         const t = ctx.currentTime, f = midi(CAVE_SCALE[Math.floor(Math.random() * CAVE_SCALE.length)], 5 + Math.floor(Math.random() * 2));
         for (const [k, a, d] of [[1, 0.02, 4], [2.76, 0.008, 2.2], [5.4, 0.004, 1.1]] as const) {
           const o = ctx.createOscillator(); o.frequency.value = f * k; const g = ctx.createGain();
@@ -394,6 +425,7 @@ export class Music {
 
   /** Output level for checks: RMS of the master bus over the last ~46 ms. 0 when not started. */
   rms(): number {
+    if (!this.analyser) return 0;
     if (!this.ctx) return 0;
     const buf = new Float32Array(this.analyser.fftSize);
     this.analyser.getFloatTimeDomainData(buf);

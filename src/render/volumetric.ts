@@ -220,7 +220,14 @@ void main() {
 
 // Tileable 3-octave value-noise FBM baked into a 64^3 texture once at load: the march then pays one
 // texture fetch per step for its density variation instead of evaluating simplex noise.
+/** Baked once per seed and kept for the document (shared by every biome build; never disposed). */
+const bakeNoise3DCache = new Map<string, THREE.Data3DTexture>();
 function bakeNoise3D(seed: number, size = 64): THREE.Data3DTexture {
+  const key = `${seed}:${size}`, hit = bakeNoise3DCache.get(key);
+  if (hit) return hit;
+  const t = bakeNoise3DRaw(seed, size); t.userData.keep = true; bakeNoise3DCache.set(key, t); return t;
+}
+function bakeNoise3DRaw(seed: number, size: number): THREE.Data3DTexture {
   const r = mulberry32(seed);
   const lattice = new Float32Array(32 * 32 * 32).map(() => r());
   const s = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);

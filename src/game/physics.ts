@@ -26,6 +26,9 @@ export class Physics {
   /** Contacts from the last move, for the controller's next step. */
   contacts: Contacts = { grounded: false, wall: 0 };
 
+  /** Frees the Rapier world (WASM memory): a biome change in place builds a new one. */
+  free(): void { this.world.removeCharacterController(this.kcc); this.world.free(); }
+
   constructor(startX: number, startFeetY: number) {
     this.world = new RAPIER.World({ x: 0, y: 0 }); // gravity is the controller's job
     this.body = this.world.createRigidBody(

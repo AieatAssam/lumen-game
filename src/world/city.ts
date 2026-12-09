@@ -1,3 +1,4 @@
+import { disposeScene } from '../render/dispose';
 // The drowned city (biome 2): a flooded district at night in the rain. Teal and sodium yellow.
 //
 // Depth bands: drowned towers on the horizon standing in the flood (static, instanced), streets of ruined buildings
@@ -210,9 +211,10 @@ export function buildCity(seed: number): City {
     const envSky = createCitySky(moonDir, { value: worldUniforms.uSeedOffset.value }, { value: 0 });
     envScene.add(envSky);
     const pmrem = new THREE.PMREMGenerator(renderer());
-    scene.environment = pmrem.fromScene(envScene, 0.02, 1, 10000).texture;
+    const envRT = pmrem.fromScene(envScene, 0.02, 1, 10000);
+    scene.environment = envRT.texture; scene.userData.envRT = envRT; // disposed with the scene (render/dispose)
     scene.environmentIntensity = 1.6;
-    pmrem.dispose();
+    pmrem.dispose(); disposeScene(envScene); // the sky it was baked from is not drawn again
   }
 
   // Lights: a cold moon behind the overcast (back light through the rain), teal sky fill, sodium bounce from below.

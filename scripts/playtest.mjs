@@ -17,7 +17,7 @@ const AGENT = readFileSync(new URL('./route-bot.js', import.meta.url), 'utf8') +
 mkdirSync(OUT, { recursive: true });
 
 // Its own process group: npx's vite child dies with it on any exit (a timeout's SIGTERM included), never left holding the port.
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock', ...(process.env.DIST ? ['--outDir', process.env.DIST] : [])], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 const stop = () => { try { process.kill(-server.pid, 'SIGTERM'); } catch { /* gone */ } };
 process.on('exit', stop); for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { stop(); process.exit(1); });
 await new Promise((r, j) => { server.stdout.on('data', (d) => { if (String(d).includes(String(PORT))) r(); }); server.stderr.on('data', (d) => { if (/in use|error/i.test(String(d))) j(new Error(`preview: ${d}`)); }); });
@@ -45,7 +45,7 @@ async function run(style, seed) {
     try {
       s = await page.evaluate(() => {
         const L = window.__lumen, pt = L?.pt; if (!pt || !L.ready) return null;
-        return { load: performance.timeOrigin, url: location.href, biome: pt.biome, events: pt.events, screen: L.screen(), agent: L.ptAgent, x: pt.game.x, y: pt.game.y, hp: pt.game.combat.hp, lum: pt.lum, veil: pt.veil, flood: pt.flood, leaving: pt.leaving, mem: pt.mem(), sim: pt.game.simTime, ng: pt.progression.ng ?? 0, nan: [pt.game.x, pt.game.y, pt.game.camX, pt.game.camY].some((v) => !Number.isFinite(v)) };
+        return { load: pt.load, url: location.href, biome: pt.biome, events: pt.events, screen: L.screen(), agent: L.ptAgent, x: pt.game.x, y: pt.game.y, hp: pt.game.combat.hp, lum: pt.lum, veil: pt.veil, flood: pt.flood, leaving: pt.leaving, mem: pt.mem(), sim: pt.game.simTime, ng: pt.progression.ng ?? 0, nan: [pt.game.x, pt.game.y, pt.game.camX, pt.game.camY].some((v) => !Number.isFinite(v)) };
       });
     } catch { continue; } // navigating
     if (!s) continue;

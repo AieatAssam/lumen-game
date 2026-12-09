@@ -19,7 +19,8 @@
   let taps = [];
   const out = (o) => { for (const [a, c] of Object.entries(K)) if (a in o) key(c, !!o[a]); };
 
-  const A = { jit: 0, retry: 0, dashPit: false, lastX: -1e9, bestX: -1e9, stallT: 0, jumpT: 0, atkT: 0, menuT: 0, shrineDone: new Set(), phase: 0, pauseT: 0, ticks: 0 };
+  const fresh = () => ({ jit: 0, retry: 0, dashPit: false, lastX: -1e9, bestX: -1e9, stallT: 0, jumpT: 0, atkT: 0, menuT: 0, shrineDone: new Set(), phase: 0, pauseT: 0, ticks: 0 });
+  let A = fresh();
   const log = (m) => { const l = JSON.parse(sessionStorage.getItem('pt.notes') || '[]'); l.push(m); sessionStorage.setItem('pt.notes', JSON.stringify(l.slice(-50))); };
 
   // Menu driver: move the selection to the wanted item, confirm.
@@ -89,7 +90,7 @@
   function frame() {
     requestAnimationFrame(frame);
     const pt = window.__lumen?.pt; if (!pt || !window.__lumen.ready) return;
-    if (!pt.game.__ptHooked) { pt.game.__ptHooked = true; pt.setTick(tick); }
+    if (!pt.game.__ptHooked) { pt.game.__ptHooked = true; A = fresh(); pt.setTick(tick); } // a new biome build: a new run of the route
     const s = window.__lumen.screen();
     for (const c of taps) key(c, false); taps = [];
     if (!s) return;

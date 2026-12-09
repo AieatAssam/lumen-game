@@ -402,7 +402,14 @@ void main() {
 }`;
 
 // Tiling 3-channel value-noise volume (two octaves): the vector potential for curl turbulence, and smoke density.
+/** Baked once per seed and kept for the document (shared by every biome build; never disposed). */
+const bakeCurlCache = new Map<string, THREE.Data3DTexture>();
 function bakeCurl(seed: number, size = 32): THREE.Data3DTexture {
+  const key = `${seed}:${size}`, hit = bakeCurlCache.get(key);
+  if (hit) return hit;
+  const t = bakeCurlRaw(seed, size); t.userData.keep = true; bakeCurlCache.set(key, t); return t;
+}
+function bakeCurlRaw(seed: number, size: number): THREE.Data3DTexture {
   const r = mulberry32(seed);
   const lattice = Float32Array.from({ length: 3 * 16 * 16 * 16 }, () => r());
   const s = (t: number) => t * t * (3 - 2 * t);
