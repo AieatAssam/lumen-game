@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { GEODE, geodeHeartY, geodeHits, geodeOpen, hitGeode, newGeode, resetGeode, stepGeode, type GeodeMode, type GeodeState } from './geode';
+import { GEODE, geodeHeartY, geodeHits, geodeZones, geodeOpen, hitGeode, newGeode, resetGeode, stepGeode, type GeodeMode, type GeodeState } from './geode';
 import type { Arena } from './boss';
 import type { CrawlerHit } from './crawler';
 import { LimbRig, segmentGeometry, type LimbSpec } from '../render/limbRig';
@@ -9,6 +9,7 @@ import { Spring } from '../render/player';
 import { spawnParams, type Particles } from '../render/particles';
 import { crystalCluster } from '../world/caverns';
 import { fbm2, mulberry32, valueNoise2D } from '../rng';
+import type { Zone } from './hazards';
 
 // The Geode, drawn: one heavy body of cave stone (a displaced lathe: haunch, barrel, hump, low head), a ridge of
 // crystal clusters along its back, four short pillar legs on a LimbRig. The heart is a faceted crystal that sinks into
@@ -143,6 +144,9 @@ export class GeodeActor {
     for (const o of [this.mesh, this.heart, this.legs]) o.visible = show;
   }
   get dead(): boolean { return this.s.mode === 'dead'; }
+  /** The hitboxes live now and the floor they stand on: drawn as telegraphs (render/telegraph.ts) on every tier. */
+  zones(): Zone[] { return geodeZones(this.s); }
+  get floor(): number { return this.arena.floor; }
   get glow(): number { return this.dead ? Math.exp(-this.deathT * 0.9) * sstep(this.deathT, 0, 0.1) : 0; }
   get glowX(): number { return this.heartP.x; }
   get glowY(): number { return this.heartP.y; }

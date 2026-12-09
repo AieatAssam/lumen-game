@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { TEMPEST, hitTempest, newTempest, resetTempest, stepTempest, tempestHeartY, tempestHits, tempestOpen, wellTempest, type TempestMode, type TempestState } from './tempest';
+import { TEMPEST, hitTempest, newTempest, resetTempest, stepTempest, tempestHeartY, tempestHits, tempestZones, tempestOpen, wellTempest, type TempestMode, type TempestState } from './tempest';
 import type { Arena } from './boss';
 import type { CrawlerHit } from './crawler';
 import { LimbRig, segmentGeometry, type LimbSpec } from '../render/limbRig';
@@ -8,6 +8,7 @@ import { Spring } from '../render/player';
 import { spawnParams, type Particles } from '../render/particles';
 import { ArcBolts } from '../render/arc';
 import { fbm2, valueNoise2D } from '../rng';
+import type { Zone } from './hazards';
 
 // The Tempest, drawn: a storm-hawk the size of a house. A keeled body of iron-grey plumage (a displaced lathe: tail,
 // breast, neck, hooked head), a lightning rod of a crest, two great wings of overlapping slate feathers that beat
@@ -166,6 +167,9 @@ export class TempestActor {
     for (const o of [this.mesh, this.heart, this.legs]) o.visible = show;
   }
   get dead(): boolean { return this.s.mode === 'dead'; }
+  /** The hitboxes live now and the floor they stand on: drawn as telegraphs (render/telegraph.ts) on every tier. */
+  zones(): Zone[] { return tempestZones(this.s); }
+  get floor(): number { return this.arena.floor; }
   get glow(): number { return this.dead ? Math.exp(-this.deathT * 0.9) * sstep(this.deathT, 0, 0.1) : 0; }
   get glowX(): number { return this.heartP.x; }
   get glowY(): number { return this.heartP.y; }

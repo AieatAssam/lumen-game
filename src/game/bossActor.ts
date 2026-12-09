@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BOSS, bossHits, coreOpen, coreX, hitBoss, newBoss, resetBoss, stepBoss, type Arena, type BossMode, type BossState } from './boss';
+import { BOSS, bossHits, bossZones, coreOpen, coreX, hitBoss, newBoss, resetBoss, stepBoss, type Arena, type BossMode, type BossState } from './boss';
 import type { CrawlerHit } from './crawler';
 import { bodyGeometry } from './crawler';
 import { LimbRig, segmentGeometry, type LimbSpec } from '../render/limbRig';
 import { proceduralMaterial, type CharUniforms } from '../render/materials';
 import { Spring } from '../render/player';
 import { spawnParams, type Particles } from '../render/particles';
+import type { Zone } from './hazards';
 
 // The Cinder Warden, drawn: a hunched char carcass the size of a house on four long legs (LimbRig, planted by IK, the
 // same rig as the crawler's), two arms driven by the same two-bone IK toward targets, springs on its ride height,
@@ -107,6 +108,9 @@ export class BossActor {
   }
 
   get dead(): boolean { return this.s.mode === 'dead'; }
+  /** The hitboxes live now and the floor they stand on: drawn as telegraphs (render/telegraph.ts) on every tier. */
+  zones(): Zone[] { return bossZones(this.s); }
+  get floor(): number { return this.arena.floor; }
   /** Death glow 0..1 and where, for the shared effects light. */
   get glow(): number { return this.dead ? Math.exp(-this.deathT * 0.9) * sstep(this.deathT, 0, 0.1) : 0; }
   get glowX(): number { return this.coreP.x; }

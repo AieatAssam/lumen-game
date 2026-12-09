@@ -52,6 +52,7 @@ import { bossAgent } from './game/bossAgent';
 import { RelightFx, firePoint } from './render/relight';
 
 import { disposeBiome } from './render/dispose';
+import { Telegraphs } from './render/telegraph';
 
 declare global { interface Window { __lumen: { seed: number; ready: boolean; benchMeshes?: () => { label: string; ms: number }[]; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
 
@@ -262,6 +263,8 @@ async function runBiome(): Promise<() => void> {
     demo || fxMode ? [] : q.get('strider') ? [START_X + Number(q.get('at') || 0) + Number(q.get('strider'))] : levelChunks((c) => c.striders), // ?strider=dx for captures
     demo || fxMode ? [] : q.get('swarm') ? Array.from({ length: 22 }, (_, i) => START_X + Number(q.get('at') || 0) + Number(q.get('swarm')) + i * 0.8) : levelChunks((c) => c.swarm));
   game.enemies = crawlers;
+  const tele = new Telegraphs(scene); // every damaging zone drawn as geometry, on every tier
+  crawlers.onShock = (z, f) => tele.flash(z, f);
   const levelFlyers: number[] = [];
   for (let i = 0; i < LEVEL_CHUNKS; i++) levelFlyers.push(...world.level.chunk(i).flyers);
   dense(levelFlyers, 2.5);
@@ -1071,6 +1074,7 @@ async function runBiome(): Promise<() => void> {
     const t0 = performance.now();
     if (frames > 20 && glide >= 0) streamStats.work.push(t0 - w0);
     renderer.info.reset();
+    tele.update(dt, game.boss && !game.boss.dead ? game.boss.zones() : [], game.boss?.floor ?? 0);
     blob.visible = !quality.moonShadow;
     if (blob.visible) {
       const gp = world.player.group.position, gy = world.ground.height(gp.x), h = Math.max(0, gp.y - gy);
@@ -1265,7 +1269,7 @@ async function runBiome(): Promise<() => void> {
     // scripts/bench.mjs: the pass breakdown on demand (after the script has stepped the sim to the moment it wants),
     // with fight=true holding the impact passes on and a shockwave and sparks burst every block.
     window.__lumen.benchMeshes = benchMeshes;
-    (window.__lumen as unknown as Record<string, unknown>).dbg = { tierDump: () => ({
+    (window.__lumen as unknown as Record<string, unknown>).dbg = { tele, tierDump: () => ({
     quality: { ...quality }, fx: fx.tierState(), fog: { buffer: volumetric.bufferSize, defines: volumetric.defines },
     shadows: { enabled: renderer.shadowMap.enabled, moon: world.moon.shadow.map?.width ?? 0, player: [world.player.light, world.player.leak].map((l) => [l.castShadow, l.shadow.map?.width ?? 0]) },
     passes: Object.fromEntries(Object.entries(post.passes).map(([k, p]) => [k, !!(p as { enabled?: boolean }).enabled])), ssr: waterQuality.ssr, blob: blob.visible,

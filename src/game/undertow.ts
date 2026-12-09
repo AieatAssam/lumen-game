@@ -7,6 +7,7 @@
 // fences meet. Arc does not exist until it dies. Erasable TypeScript only.
 import { mulberry32 } from '../rng.ts';
 import type { Arena } from './boss.ts';
+import { hitZones, zone, type Zone } from './hazards.ts';
 
 export const UNDERTOW = {
   hp: 20,
@@ -52,12 +53,13 @@ export function undertowOpen(s: UndertowState): boolean { return s.mode === 'stu
 export function undertowCoreX(s: UndertowState): number { return s.mode === 'stuck' ? s.spears[0] : s.mode === 'surface' || s.mode === 'stagger' ? s.meet : s.x; }
 
 /** Player hitboxes live this tick (px: player x, h: feet above the floor). */
-export function undertowHits(s: UndertowState, px: number, h: number, hit: (fromX: number) => void): void {
-  if (s.landed) return;
-  const U = UNDERTOW, fire = (fromX: number) => { s.landed = true; hit(fromX); };
-  if (s.mode === 'spear') for (const x of s.spears) if (Math.abs(px - x) < U.spearR && h < U.spearH) return fire(x);
-  if (s.mode === 'sweep' && Math.abs(px - s.sweepX) < U.sweepHalf + 0.2 && h < U.sweepH) return fire(s.sweepX - s.dir);
-  if (s.mode === 'fence') for (const f of s.fence) if (Math.abs(px - f) < U.fenceHalf + 0.2 && h < U.fenceH) return fire(f + (f < s.meet ? -1 : 1));
+export function undertowHits(s: UndertowState, px: number, h: number, hit: (fromX: number) => void): void { hitZones(s, undertowZones(s), px, h, hit); }
+export function undertowZones(s: UndertowState): Zone[] {
+  const U = UNDERTOW, z: Zone[] = [];
+  if (s.mode === 'spear') for (const x of s.spears) z.push(zone(x, U.spearR, U.spearH, x));
+  if (s.mode === 'sweep') z.push(zone(s.sweepX, U.sweepHalf + 0.2, U.sweepH, s.sweepX - s.dir));
+  if (s.mode === 'fence') for (const f of s.fence) z.push(zone(f, U.fenceHalf + 0.2, U.fenceH, f + (f < s.meet ? -1 : 1)));
+  return z;
 }
 
 export function stepUndertow(s: UndertowState, dt: number, px: number, alive: boolean, arena: Arena): void {

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { HEART, heartFill, heartHits, heartOpen, hitHeart, newHeart, resetHeart, stepHeart, wellHeart, type HeartMode, type HeartState } from './heart';
+import { HEART, heartFill, heartHits, heartZones, heartOpen, hitHeart, newHeart, resetHeart, stepHeart, wellHeart, type HeartMode, type HeartState } from './heart';
 import type { Arena } from './boss';
 import type { CrawlerHit } from './crawler';
 import { spawnParams, type Particles } from '../render/particles';
+import type { Zone } from './hazards';
 
 // The Dimming Heart, drawn: a dying star the size of a house hung over the arena. A churning sphere of granulated
 // plasma, deep red and sullen, turning orange, gold and at last white as light is poured into it; a corona round it
@@ -81,6 +82,9 @@ export class HeartActor {
   reset(): void { if (this.dead) return; resetHeart(this.s, this.homeX); this.prevMode = 'dormant'; this.place(); }
   cull(camX: number): void { const show = Math.abs(camX - this.s.x) < 70 && !(this.dead && this.deathT > HEART.deathTime); this.mesh.visible = this.corona.visible = show; }
   get dead(): boolean { return this.s.mode === 'dead'; }
+  /** The hitboxes live now and the floor they stand on: drawn as telegraphs (render/telegraph.ts) on every tier. */
+  zones(): Zone[] { return heartZones(this.s); }
+  get floor(): number { return this.arena.floor; }
   /** How out-shone it is (0..1); 1 once it is dead. */
   get fill(): number { return this.dead ? 1 : heartFill(this.s); }
   get glow(): number { return this.s.mode === 'dormant' ? 0.25 : this.dead ? 2 * Math.exp(-this.deathT * 0.3) : 0.4 + 1.4 * this.fill; }

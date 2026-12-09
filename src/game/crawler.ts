@@ -10,6 +10,7 @@ import { spawnParams, type Particles } from '../render/particles';
 import { surfaceAt } from '../world/level';
 import { fbm2, valueNoise2D } from '../rng';
 import type { Ground } from '../world/terrain';
+import { zone, type Zone } from './hazards';
 
 // Crawler: a low, six-legged creature of ash and char with ember seams. A Rapier kinematic ball on the play plane
 // carries it; a LimbRig plants its legs; springs give the body its lean, crouch and settle. Behaviour comes from
@@ -152,7 +153,7 @@ class Crawler {
     this.age = home * 1.7; // breathing phase differs per crawler
   }
 
-  step(dt: number, kcc: RAPIER.KinematicCharacterController, px: number, py: number, grounded: boolean, alive: boolean, hurt: (amount: number, fromX: number) => void, fx: Particles): void {
+  step(dt: number, kcc: RAPIER.KinematicCharacterController, px: number, py: number, grounded: boolean, alive: boolean, hurt: (amount: number, fromX: number) => void, fx: Particles, onShock?: (z: Zone, floor: number) => void): void {
     const s = this.s;
     this.rig.begin();
     this.prevRideY = this.rideY; this.prevFace = this.faceS.v;
@@ -163,6 +164,7 @@ class Crawler {
     if (entered === 'lunge') this.vy = this.kind === 'strider' ? STRIDER.leap : 4.6;
     if (s.shock) { // the pounce lands: the rod discharges into the ground
       this.shockT = 0; this.charge = 0;
+      onShock?.(zone(this.x, STRIDER.shock, 0.8, this.x), this.y - R); // its telegraph, drawn before the hit can land
       if (alive && shockHits(px - this.x, py - CHAR_FOOT - (this.y - R), grounded)) hurt(1, this.x);
       Object.assign(_p, { x: this.x, y: this.y - R + 0.05, z: 0, bx: STRIDER.shock, by: 0.05, bz: 0.4, vx: 0, vy: 1.8, vz: 0, velSpread: 2.2, temperature: -0.9, brightness: 30, life: 0.7, size: 0.014, resting: false, randomAge: false });
       fx.burst('mote', 140, _p);
@@ -288,6 +290,8 @@ class Crawler {
 /** All crawlers of the level: one body mesh each, every leg in one instanced draw. */
 export class Crawlers {
   readonly list: Crawler[] = [];
+  /** A strider's discharge (a one-tick hitbox): the game draws it as a telegraph flash. */
+  onShock?: (z: Zone, floor: number) => void;
   readonly legs: THREE.InstancedMesh;
   private readonly kcc: RAPIER.KinematicCharacterController;
   /** Strongest death glow this tick, for the shared effects light. */
@@ -326,7 +330,7 @@ export class Crawlers {
     this.glow = 0;
     for (const c of this.list) {
       if (!this.on(c)) continue;
-      c.step(dt, this.kcc, px, py, grounded, alive, hurt, this.fx);
+      c.step(dt, this.kcc, px, py, grounded, alive, hurt, this.fx, this.onShock);
       if (c.glow > this.glow) { this.glow = c.glow; this.glowX = c.x; this.glowY = c.y + 0.3; }
     }
   }

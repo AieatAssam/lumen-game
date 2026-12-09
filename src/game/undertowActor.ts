@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { hitUndertow, newUndertow, resetUndertow, stepUndertow, undertowCoreX, undertowHits, undertowOpen, UNDERTOW, type UndertowMode, type UndertowState } from './undertow';
+import { hitUndertow, newUndertow, resetUndertow, stepUndertow, undertowCoreX, undertowHits, undertowZones, undertowOpen, UNDERTOW, type UndertowMode, type UndertowState } from './undertow';
 import type { Arena } from './boss';
 import { bodyGeometry, type CrawlerHit } from './crawler';
 import { LimbRig, segmentGeometry, type LimbSpec } from '../render/limbRig';
 import { proceduralMaterial, type CharUniforms } from '../render/materials';
 import { Spring } from '../render/player';
 import { spawnParams, type Particles } from '../render/particles';
+import type { Zone } from './hazards';
 
 // The Undertow, drawn: a drowned bulk half sunk behind the plaza, six long arms off its back (one LimbRig, pinned tips:
 // two spear, one drags, three writhe), and two fence rigs of three arms each that erupt from the flood and walk
@@ -77,6 +78,9 @@ export class UndertowActor {
     for (const o of [this.mesh, this.core, this.limbs]) o.visible = show;
   }
   get dead(): boolean { return this.s.mode === 'dead'; }
+  /** The hitboxes live now and the floor they stand on: drawn as telegraphs (render/telegraph.ts) on every tier. */
+  zones(): Zone[] { return undertowZones(this.s); }
+  get floor(): number { return this.arena.floor; }
   get glow(): number { return this.dead ? Math.exp(-this.deathT * 0.9) * sstep(this.deathT, 0, 0.1) : 0; }
   get glowX(): number { return this.coreP.x; }
   get glowY(): number { return this.coreP.y; }

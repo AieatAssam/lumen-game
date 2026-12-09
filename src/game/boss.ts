@@ -4,6 +4,7 @@
 // away from a slam, jump its shockwaves and the sweep, stand in the gaps of the ember rain), and its core is only
 // open to strikes while it recovers from a slam or staggers. Erasable TypeScript only.
 import { mulberry32 } from '../rng.ts';
+import { hitZones, zone, type Zone } from './hazards.ts';
 
 export const BOSS = {
   hp: 18,
@@ -68,13 +69,15 @@ export function phaseFor(hp: number): number { return hp > (BOSS.hp * 2) / 3 ? 0
  * Player hitboxes live this tick, as pure functions of state: each calls hit(fromX) if the player at px with feet
  * at height h (above the floor) is inside it. The game and the check call this the same way.
  */
-export function bossHits(s: BossState, px: number, h: number, hit: (fromX: number) => void): void {
-  if (s.landed) return;
-  const fire = (fromX: number) => { s.landed = true; hit(fromX); };
-  if (s.mode === 'slam' && Math.abs(px - s.slamX) < BOSS.slamR && h < BOSS.slamH) return fire(s.slamX);
-  if (s.mode === 'sweep' && s.dir * (px - s.x) > -0.8 && s.dir * (px - s.x) < BOSS.sweepReach && h < BOSS.sweepH) return fire(s.x);
-  if (s.mode === 'rain' && s.t < BOSS.rainLive) for (const m of s.marks) if (Math.abs(px - m) < BOSS.rainR) return fire(m);
-  for (const w of s.waves) if (w.live && Math.abs(px - w.x) < BOSS.waveHalf && h < BOSS.waveH) { w.live = false; hit(w.x - w.dir); return; }
+export function bossHits(s: BossState, px: number, h: number, hit: (fromX: number) => void): void { hitZones(s, bossZones(s), px, h, hit); }
+/** The Warden's hitboxes live now. */
+export function bossZones(s: BossState): Zone[] {
+  const z: Zone[] = [];
+  if (s.mode === 'slam') z.push(zone(s.slamX, BOSS.slamR, BOSS.slamH, s.slamX));
+  if (s.mode === 'sweep') { const a = s.x - 0.8 * s.dir, b = s.x + BOSS.sweepReach * s.dir; z.push({ x0: Math.min(a, b), x1: Math.max(a, b), h: BOSS.sweepH, from: s.x }); }
+  if (s.mode === 'rain' && s.t < BOSS.rainLive) for (const m of s.marks) z.push(zone(m, BOSS.rainR, Infinity, m));
+  for (const w of s.waves) if (w.live) z.push(zone(w.x, BOSS.waveHalf, BOSS.waveH, w.x - w.dir, () => { w.live = false; }));
+  return z;
 }
 
 /** One tick. px: player x; alive: the player can be targeted. Moves the boss inside the arena. */
