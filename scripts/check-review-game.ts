@@ -126,3 +126,29 @@ console.log('check-review-game: Overcharge on the Heart, Prism on the dash');
   assert.ok(!burst && !(g as unknown as { held: { dash: boolean } }).held.dash, 'no burst and no buffered dash after a menu');
   console.log('check-review-game: a menu cancels a held Nova and buffered presses');
 }
+
+// Review 3, A7: a lethal enemy hit ends the tick: onTick does not run at the respawn point that tick.
+{
+  const g = make(); let ticks = 0; g.onTick = () => ticks++;
+  g.combat.hp = 1; g.combat.invuln = 0; g.shield = 0;
+  const real = g.enemies; let hit = false;
+  (g as unknown as { enemies: unknown }).enemies = { step: (_dt: number, _x: number, _y: number, _a: boolean, hurt: (n: number, x: number) => void) => { if (!hit) { hit = true; hurt(99, g.x - 1); } }, strike: () => {} };
+  const r0 = g.respawns; g.step({ move: 0, jump: false, attack: false } as never);
+  assert.ok(g.respawns > r0 && ticks === 0, `the dying tick ends without onTick: respawns ${g.respawns - r0}, ticks ${ticks}`);
+  (g as unknown as { enemies: unknown }).enemies = real;
+  console.log('check-review-game: a lethal hit ends the tick');
+}
+
+// Review 3, A8: a release and re-press between two samples (the level never reads false) is a second press.
+{
+  const g = make(); run(g, 30);
+  let jumps = 0; const vy0 = () => g.move.vy;
+  run(g, 1, { jump: true }); if (vy0() > 5) jumps++;
+  run(g, 50, { jump: true }); // held: lands again, still held
+  run(g, 1, { jump: true, again: { jump: true } }); if (g.move.vy > 5) jumps++;
+  assert.equal(jumps, 2, 'the re-press between ticks jumps again');
+  // A9: a jump buffered in the air does not survive a menu.
+  run(g, 50); run(g, 1, { jump: true }); run(g, 20); run(g, 1, { jump: true }); g.interrupt();
+  assert.equal(g.move.buffer, 0, 'a menu clears the controller jump buffer');
+  console.log('check-review-game: a re-press between ticks counts; a menu clears the jump buffer');
+}

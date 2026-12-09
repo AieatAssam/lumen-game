@@ -104,6 +104,7 @@ export class PromptHUD {
   private openingDone = false;
   private elapsed = 0;
   private readT = 0;
+  private readId = '';
 
   constructor(private ft: FireText, private readonly openingText = OPENING) {}
 
@@ -132,7 +133,9 @@ export class PromptHUD {
     // motes became affordable again).
     // Announcements (a power won, the upgrade hint) are read once shown for 6 s, used or not, so they never hold back
     // what comes after them (the exit, after the Warden's Dash).
-    if (want && READ_ONCE.has(want.id) && this.line && this.lineText === want.text(c.device)) { if ((this.readT += dt) > 6) { c.seen.add(want.done); this.readT = 0; } } else this.readT = 0;
+    // Time on screen adds up per announcement across interruptions (a menu, a fight hiding it), so it is not shown afresh.
+    if (want && READ_ONCE.has(want.id) && this.line && this.lineText === want.text(c.device)) { if ((this.readT += dt) > 6) { c.seen.add(want.done); this.readT = 0; } } else if (want && want.id !== this.readId) this.readT = 0;
+    if (want) this.readId = want.id;
     const text = want ? want.text(c.device) : '';
     if (this.line && text !== this.lineText) {
       this.lineAlpha = Math.max(0, this.lineAlpha - dt * 3);

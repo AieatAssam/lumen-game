@@ -31,6 +31,8 @@ export class TouchControls {
   move = 0;
   private readonly held = new Set<Btn>();
   private readonly tapped = new Set<Btn>();
+  /** The system took a held Nova's last finger: discard the charge (a release would burst it). */
+  onCancel?: () => void;
   private readonly releasers: (() => void)[] = [];
   private pausePressed = false;
   /** Kindle taps, latched apart from the per-tick taps (the shrine check reads it once a frame, after the ticks). */
@@ -76,7 +78,7 @@ export class TouchControls {
     const fingers = new Set<number>();
     const lift = (e: PointerEvent) => {
       if (!fingers.delete(e.pointerId)) return;
-      if (e.type === 'pointercancel' && b !== 'pause') { this.tapped.delete(b); if (b === 'interact') this.interactTap = false; }
+      if (e.type === 'pointercancel' && b !== 'pause') { this.tapped.delete(b); if (b === 'interact') this.interactTap = false; if (b === 'nova' && fingers.size === 0) this.onCancel?.(); }
       if (fingers.size) return;
       d.classList.remove('down'); if (b !== 'pause') this.held.delete(b);
     };
@@ -118,7 +120,7 @@ export class TouchControls {
     // Powers on an arc above and left of the main buttons, in the order they are won.
     const arc: [number, number][] = [[m + u * 1.45, m + u * 1.35], [m + u * 2.75, m + u * 1.05], [m + u * 1.05, m + u * 2.6], [m + u * 2.3, m + u * 2.35]];
     (['arc', 'well', 'time', 'nova'] as Btn[]).forEach((b, i) => place(b, u * 0.9, arc[i][0], arc[i][1]));
-    place('interact', u * 1.0, m + u * 2.85, m + u * 0.1);
+    place('interact', u * 1.0, m + u * 2.95, m); // clear of the Well's circle and Attack's
     place('pause', u * 0.72, null, null, m * 0.8, m * 0.8);
   }
 
@@ -141,6 +143,8 @@ export class TouchControls {
   isHeld(a: GameAction): boolean { return this.held.has(a as Btn) || this.tapped.has(a as Btn); }
   /** Ends a sample: taps are consumed. */
   sampled(): void { this.tapped.clear(); }
+  /** Tapped since the last sample. */
+  tappedNow(a: GameAction): boolean { return this.tapped.has(a as Btn); }
   /** The pause button was pressed since the last call. */
   takePause(): boolean { const p = this.pausePressed; this.pausePressed = false; return p; }
   /** Interact (the shrine) was tapped since the last call. */

@@ -138,7 +138,7 @@ export class Progression {
     if (j.upgrades && typeof j.upgrades === 'object') for (const [k, v] of Object.entries(j.upgrades)) if (UPGRADES.some((u) => u.id === k)) p.upgrades[k] = Math.floor(num(v, 0));
     p.powers = new Set(strs(j.powers)); p.relit = new Set(strs(j.relit)); p.taken = new Set(strs(j.taken)); p.done = j.done === true; p.ng = Math.min(MAX_NG, Math.floor(num(j.ng, 0)));
     // v1 kept no boss flag: a biome's boss is down when the power it yields is held (the core's Heart ends the run).
-    p.bossDown = j.v === 2 ? j.bossDown === true : p.biome !== 'core' && p.powers.has(BOSS_POWER[p.biome]);
+    p.bossDown = j.v === 2 ? j.bossDown === true : p.biome === 'core' ? p.done : p.powers.has(BOSS_POWER[p.biome]); // a finished v1 Core run: the Heart is down
     p.rev = Math.floor(num(j.rev, 0));
     return p;
   }

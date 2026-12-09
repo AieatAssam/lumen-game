@@ -59,6 +59,16 @@ try {
     await touches('touchEnd', []); await page.waitForTimeout(80);
     const released = !(await page.evaluate(() => { const t = window.__lumen.dbg.touch; t.sampled(); return t.isHeld('jump'); }));
     check(`${tag}: two fingers on a button, one lifts: still held; both lift: released`, stillHeld && released, `${stillHeld} ${released}`);
+    // Review 3, B6: no two touch circles overlap (all shown, as with every power won).
+    const overl = await page.evaluate(() => {
+      const els = [...document.querySelectorAll('.lt-btn')].filter((e) => e.getAttribute('aria-label') !== 'pause');
+      for (const e of els) e.classList.remove('hide');
+      const c = els.map((e) => { const r = e.getBoundingClientRect(); return [e.getAttribute('aria-label'), r.x + r.width / 2, r.y + r.height / 2, r.width / 2]; });
+      const bad = [];
+      for (let i = 0; i < c.length; i++) for (let j = i + 1; j < c.length; j++) if (Math.hypot(c[i][1] - c[j][1], c[i][2] - c[j][2]) < c[i][3] + c[j][3] - 0.5) bad.push(c[i][0] + '/' + c[j][0]);
+      return bad;
+    });
+    check(`${tag}: no two touch buttons overlap`, overl.length === 0, overl.join(' '));
     const s1 = await st();
     check(`${tag}: touch moved the figure`, s1.x > x0 + 2, `x ${x0} -> ${s1.x}`);
     await tapAt(...(await center('[aria-label="pause"]')));

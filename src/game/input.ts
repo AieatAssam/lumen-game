@@ -1,6 +1,8 @@
 // Keyboard and gamepad. Bindings live in one table: the controls screen reads it, so it cannot drift from the code.
 // Touch (src/ui/touch.ts) feeds the same sample and press queue.
-export interface RawInput { move: number; jump: boolean; attack: boolean; dash: boolean; arc?: boolean; well?: boolean; time?: boolean; nova?: boolean }
+export interface RawInput { move: number; jump: boolean; attack: boolean; dash: boolean; arc?: boolean; well?: boolean; time?: boolean; nova?: boolean;
+  /** Pressed afresh since the last sample (a release and re-press between two ticks is still a press). */
+  again?: { jump?: boolean; attack?: boolean; dash?: boolean; arc?: boolean; well?: boolean; time?: boolean } }
 
 export type GameAction = 'left' | 'right' | 'jump' | 'attack' | 'dash' | 'arc' | 'well' | 'time' | 'nova' | 'interact' | 'pause';
 export type MenuAction = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'back';
@@ -44,7 +46,7 @@ const PAD_NAMES: Record<number, string> = { 0: 'A', 1: 'B', 2: 'X', 3: 'Y', 4: '
 export function padName(i: number): string { return PAD_NAMES[i] ?? `button ${i}`; }
 
 /** What LiveInput needs from the touch controls (kept as an interface: this module stays DOM-free for the checks). */
-export interface TouchSource { move: number; isHeld(a: GameAction): boolean; sampled(): void; takePause(): boolean; clear(): void }
+export interface TouchSource { move: number; isHeld(a: GameAction): boolean; tappedNow?(a: GameAction): boolean; sampled(): void; takePause(): boolean; clear(): void }
 
 export class LiveInput {
   touch: TouchSource | null = null;
@@ -84,7 +86,8 @@ export class LiveInput {
       const ax = pad.axes[0] ?? 0;
       if (Math.abs(ax) > 0.25) move = Math.abs(ax) > Math.abs(move) ? Math.sign(ax) * Math.min(1, Math.abs(ax)) : move;
     }
-    const r = { move, jump: held('jump'), attack: held('attack'), dash: held('dash'), arc: held('arc'), well: held('well'), time: held('time'), nova: held('nova') };
+    const again = (a: GameAction) => BINDINGS[a].keys.some((k) => this.tapped.has(k)) || !!t?.tappedNow?.(a);
+    const r = { again: { jump: again('jump'), attack: again('attack'), dash: again('dash'), arc: again('arc'), well: again('well'), time: again('time') }, move, jump: held('jump'), attack: held('attack'), dash: held('dash'), arc: held('arc'), well: held('well'), time: held('time'), nova: held('nova') };
     this.tapped.clear(); t?.sampled();
     return r;
   }

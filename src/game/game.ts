@@ -164,7 +164,9 @@ export class Game {
     while (this.acc >= DT) {
       this.acc -= DT;
       const raw = sample(this.simTime); // per tick, so scripted demos are independent of frame timing
-      this.step({ move: raw.move, jumpPressed: raw.jump && !this.prevJump, jumpHeld: raw.jump, attack: raw.attack && !this.prevAttack, dash: raw.dash && !this.prevDash, arc: !!raw.arc && !this.prevArc, well: !!raw.well && !this.prevWell, time: !!raw.time && !this.prevTime, nova: !!raw.nova });
+      const ag = raw.again ?? {}; // a fresh key-down counts even if the level never dropped between samples
+      this.step({ move: raw.move, jumpPressed: raw.jump && (!this.prevJump || !!ag.jump), jumpHeld: raw.jump, attack: raw.attack && (!this.prevAttack || !!ag.attack), dash: raw.dash && (!this.prevDash || !!ag.dash), arc: !!raw.arc && (!this.prevArc || !!ag.arc), well: !!raw.well && (!this.prevWell || !!ag.well), time: !!raw.time && (!this.prevTime || !!ag.time), nova: !!raw.nova });
+      if (raw.again) raw.again = {}; // once per frame's sample, not per sub-step
       this.prevJump = raw.jump; this.prevAttack = raw.attack; this.prevDash = raw.dash; this.prevArc = !!raw.arc; this.prevWell = !!raw.well; this.prevTime = !!raw.time;
     }
     return this.acc / DT;
@@ -263,10 +265,14 @@ export class Game {
     const wdt = DT * this.worldScale;
     if (this.burn) this.stepBurn(wdt);
     if (this.well) this.stepWell(wdt);
+    // A lethal hit respawns at once: the tick ends there, so no later actor acts on (and onTick never runs at) the
+    // respawn point with this tick's stale state.
+    const lives = this.respawns;
     this.enemies?.step(wdt, this.x, this.y, this.combat.hp > 0, this.hurtFn, this.move.grounded);
-    this.flyers?.step(wdt, this.x, this.y, this.combat.hp > 0, this.hurtFn);
-    this.boss?.step(wdt, this.x, this.y - CHAR_FOOT, this.combat.hp > 0, this.hurtFn);
+    if (this.respawns === lives) this.flyers?.step(wdt, this.x, this.y, this.combat.hp > 0, this.hurtFn);
+    if (this.respawns === lives) this.boss?.step(wdt, this.x, this.y - CHAR_FOOT, this.combat.hp > 0, this.hurtFn);
     this.worldTime += wdt;
+    if (this.respawns !== lives) { this.tick++; return; }
     this.player.tick(DT, {
       x: this.x, y: this.y, vx: this.move.vx, vy: this.move.vy, grounded: this.move.grounded,
       wall: this.move.wall, wallSliding: this.move.wallSliding, jumped: ev.jump || ev.wallJump, landed: ev.land,
@@ -406,7 +412,10 @@ export class Game {
 
   /** Back to the checkpoint (or x) with full health and a short invulnerability window. Everything transient (a coiled
    * swing, a Nova charge, wall contact, buffered presses, hit-stop) ends here: nothing crosses the death. */
+  /** Respawns so far (a tick that caused one ends early). */
+  respawns = 0;
   respawn(at = this.checkpoint): void {
+    this.respawns++;
     const x = at, y = this.ground.height(x) + CHAR_FOOT;
     this.onTeleport?.(x);
     this.player.reset(x);
@@ -432,6 +441,7 @@ export class Game {
    * during hit-stop are dropped, so nothing fires on Resume that was not pressed after it. */
   interrupt(): void {
     const h = this.held; h.jumpPressed = h.attack = h.dash = h.arc = h.well = h.time = false;
+    this.move.buffer = 0; // the controller's own jump buffer too
     if (this.nova.t >= 0) { this.nova.t = -1; this.onNova?.('cancel', this.x, this.y); }
   }
   /** After a respawn (the boss goes back to sleep). */

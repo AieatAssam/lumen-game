@@ -402,6 +402,7 @@ const live = new LiveInput();
 const touch = new TouchControls();
 live.touch = touch;
 if (touch.active) live.device = 'touch'; // a phone: touch names and layout until a key or pad says otherwise
+touch.onCancel = () => game.interrupt();
 touch.onTouch = () => { live.device = 'touch'; if (music.state !== 'running') music.start(); };
 // After leaving a menu, input held from before is ignored until every control is released (no accidental jump).
 let gate = false;

@@ -124,3 +124,7 @@ import { applyUpgrades, shrineRows } from '../src/game/upgrades.ts';
   assert.equal(r.newGamePlus().rev, 41, 'New Game Plus keeps the revision, so it can be written over its own run');
   console.log('check-progression: v1 seed and boss flag, NG+ cap, revisions');
 }
+
+// Review 3, A2: a finished v1 Core save keeps the Heart down.
+{ const p = Progression.fromJSON({ v: 1, biome: 'core', powers: ['dash', 'arc', 'well', 'dilation', 'nova'], done: true } as never); assert.ok(p.bossDown, 'a done v1 Core run has the Heart down'); }
+console.log('check-progression: v1 Core done keeps the Heart down');
