@@ -47,7 +47,7 @@ export function createPeaksSky(seedOffset: { value: THREE.Vector3 }, time: { val
         // Storm cells on the horizon: towering domes of cloud whose tops spread into anvils.
         float cellN = fbm(vec3(az * 1.7, 0.0, 3.0) + uSeedOffset, 3);
         float top = 0.04 + 0.2 * smoothstep(-0.1, 0.7, cellN) + 0.03 * fbm(vec3(az * 9.0, 1.0, 5.0), 2);
-        float inCell = smoothstep(top + 0.01, top - 0.02, h) * smoothstep(-0.1, 0.0, h);
+        float inCell = (1.0 - smoothstep(top - 0.02, top + 0.01, h)) * smoothstep(-0.1, 0.0, h);
         float billow = fbm(vec3(az * 6.0, h * 14.0, 2.0 + uTime * 0.01) + uSeedOffset, 4);
         vec3 cellC = vec3(0.006, 0.007, 0.0095) * (0.7 + 0.6 * billow);
         cellC += vec3(0.02, 0.024, 0.032) * smoothstep(top - 0.05, top, h) * (0.5 + billow); // rims lit by the sky above

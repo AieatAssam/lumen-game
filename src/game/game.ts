@@ -35,6 +35,10 @@ export class Game {
   camX: number; camY: number; camVX = 0; camVY = 0;
   /** Half the height the camera sees at the play plane (set by the frame loop from the camera's field of view). */
   viewHalfH = 6;
+  /** How far the camera has drawn back (1: its own distance) to hold an airborne boss and the floor together. */
+  zoomK = 1;
+  /** The camera's own distance from the play plane. */
+  readonly baseZ: number;
   prevCamX: number; prevCamY: number;
   tick = 0;
   /** Last height the camera framed while the player was on a surface, so jumps do not bob the camera. */
@@ -141,6 +145,7 @@ export class Game {
   private restPassed = -Infinity;
   onTeleport?: (x: number) => void;
   constructor(private readonly ground: Ground, private readonly player: Player, private readonly camera: THREE.PerspectiveCamera, startX: number) {
+    this.baseZ = camera.position.z;
     this.phys = new Physics(startX, ground.height(startX));
     this.checkpoint = this.safeX = startX; this.safeY = ground.height(startX) + CHAR_FOOT;
     // Rest spots, and the boss arena's own checkpoint just inside its entrance.
@@ -484,15 +489,20 @@ export class Game {
     const top = this.boss && 'frameTop' in this.boss ? this.boss.frameTop : NaN;
     // Never so far that the feet (and the floor's warnings and cues there) leave the bottom of the screen: the lift
     // stops a metre inside the frame's lower edge, whatever the screen's shape (a landscape phone sees little height).
-    if (top === top) ty = Math.max(ty, Math.min(ty + 3.4, this.camFeetY + (top - this.camFeetY) * 0.5, this.camFeetY + this.viewHalfH - 1.0));
+    // When the screen is too short to hold both (a landscape phone), the camera draws back until it does (up to 1.8x).
+    const m0 = Math.min(0.9, this.viewHalfH * 0.3), low = Math.min(this.camFeetY, this.boss?.floor ?? Infinity);
+    const wantK = top === top ? THREE.MathUtils.clamp((top + 0.5 - low) / (2 * (this.viewHalfH - m0)), 1, 1.8) : 1;
+    this.zoomK += (wantK - this.zoomK) * Math.min(1, 4 * DT);
+    const halfH = this.viewHalfH * this.zoomK;
+    if (top === top) ty = Math.max(ty, Math.min(ty + 3.4 * this.zoomK, this.camFeetY + (top - this.camFeetY) * 0.5, this.camFeetY + halfH - 1.0));
     this.camVX += (k * (tx - this.camX) - c * this.camVX) * DT;
     this.camVY += (k * (ty - this.camY) - c * this.camVY) * DT;
     this.camX += this.camVX * DT;
     this.camY += this.camVY * DT;
     // A hard limit, every frame (slides, jumps, a turned phone): the feet, and in a boss fight the arena floor where
     // its warnings and cues are drawn, stay inside the frame's lower edge, whatever the spring or the framing wants.
-    const m = Math.min(0.9, this.viewHalfH * 0.3), inArena = !!this.boss && this.x > this.ground.level.arena.x0 - 4, floor = inArena ? Math.min(this.boss!.floor, this.y - CHAR_FOOT) : this.y - CHAR_FOOT;
-    const lim = floor + this.viewHalfH - m;
+    const m = m0, inArena = !!this.boss && this.x > this.ground.level.arena.x0 - 4, floor = inArena ? Math.min(this.boss!.floor, this.y - CHAR_FOOT) : this.y - CHAR_FOOT;
+    const lim = floor + halfH - m;
     if (this.camY > lim) { this.camY = lim; this.camVY = Math.min(0, this.camVY); }
   }
 
@@ -508,7 +518,7 @@ export class Game {
     this.shakeX = sh * 0.22 * (Math.sin(tt * 47.3) * 0.6 + Math.sin(tt * 83.1 + 1.7) * 0.4);
     this.shakeY = sh * 0.18 * (Math.sin(tt * 53.9 + 0.6) * 0.6 + Math.sin(tt * 91.7 + 2.9) * 0.4);
     this.shakeR = sh * 0.012 * Math.sin(tt * 39.1 + 4.1);
-    this.camera.position.set(cx + this.shakeX, cy + this.shakeY, this.camera.position.z);
+    this.camera.position.set(cx + this.shakeX, cy + this.shakeY, this.baseZ * this.zoomK);
     this.camera.lookAt(cx + this.shakeX * 0.6, cy + 0.2 + this.shakeY * 0.6, 0);
     this.camera.rotateZ(this.shakeR);
     this.enemies?.render(alpha);

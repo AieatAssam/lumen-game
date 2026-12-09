@@ -94,6 +94,12 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'prism', when: (c) => c.boon === 'prism', done: 'up-prism', text: () => 'Prism: every strike and dash splits into three, high, level and low' },
   { id: 'magnet', when: (c) => c.boon === 'magnet', done: 'up-magnet', text: () => 'Magnet: motes fly to you from afar' },
   { id: 'phoenix', when: (c) => c.boon === 'phoenix', done: 'up-phoenix', text: () => 'Phoenix: fall once, and you rise again where you stand' },
+  // A power won is announced first (read once, 6 s): it never waits behind a lesson, nor is lost to the exit.
+  { id: 'dash', when: (c) => c.dashUnlocked, done: 'dash', text: (d) => `Flare Dash is yours:   ${actionKeys('dash', d)}   streak through anything, untouchable` },
+  { id: 'arc', when: (c) => !!c.arcUnlocked, done: 'arc', text: (d) => `Arc is yours:   ${actionKeys('arc', d)}   lightning leaps from foe to foe` },
+  { id: 'dilation', when: (c) => !!c.dilationUnlocked, done: 'dilation', text: (d) => `Time Dilation is yours:   ${actionKeys('time', d)}   the storm slows; you do not` },
+  { id: 'well', when: (c) => !!c.wellUnlocked, done: 'well', text: (d) => `Gravity Well is yours:   ${actionKeys('well', d)}   pull them in, then Arc them all` },
+  { id: 'nova', when: (c) => !!c.novaUnlocked, done: 'nova', text: (d) => `Nova is yours:   hold ${actionKeys('nova', d)}   to gather the core's light, let go to burst` },
   { id: 'move', when: () => true, done: 'move', text: (d) => d === 'touch' ? 'Drag your left thumb to move' : `${actionKeys('left', d)}  ${actionKeys('right', d)}   move` },
   { id: 'jump', when: (c) => c.seen.has('move'), done: 'jump', text: (d) => d === 'touch' ? 'Tap Jump to jump' : `${actionKeys('jump', d)}   jump` },
   // One rule for what comes next: a foe within a few metres first (Strike, before the fight), then the nearest crossing
@@ -104,12 +110,6 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'walljump', when: (c) => nearWall(c) && c.seen.has('wallSlide') && !c.seen.has('wallJump'), done: 'wallJump', text: (d) => `${actionKeys('jump', d)} on the wall to kick off it, no direction needed` },
   { id: 'ledge', when: (c) => nearLedge(c) && c.seen.has('wallJump') && !c.seen.has('ledge'), done: 'ledge', text: () => 'Jump up onto the ledge' },
   { id: 'attack', when: (c) => c.seen.has('jump'), done: 'attack', text: (d) => d === 'touch' ? 'Tap Strike to strike outward with light' : `${actionKeys('attack', d)}   strike outward with light` },
-  // Flare Dash: taught the moment the boss's death unlocks it.
-  { id: 'dash', when: (c) => c.dashUnlocked, done: 'dash', text: (d) => `Flare Dash is yours:   ${actionKeys('dash', d)}   streak through anything, untouchable` },
-  { id: 'arc', when: (c) => !!c.arcUnlocked, done: 'arc', text: (d) => `Arc is yours:   ${actionKeys('arc', d)}   lightning leaps from foe to foe` },
-  { id: 'dilation', when: (c) => !!c.dilationUnlocked, done: 'dilation', text: (d) => `Time Dilation is yours:   ${actionKeys('time', d)}   the storm slows; you do not` },
-  { id: 'well', when: (c) => !!c.wellUnlocked, done: 'well', text: (d) => `Gravity Well is yours:   ${actionKeys('well', d)}   pull them in, then Arc them all` },
-  { id: 'nova', when: (c) => !!c.novaUnlocked, done: 'nova', text: (d) => `Nova is yours:   hold ${actionKeys('nova', d)}   to gather the core's light, let go to burst` },
   { id: 'gust', when: (c) => !!c.gustNear, done: 'gust', text: (d) => `The gale gusts off the peaks: jump in the lull, or ${actionKeys('dash', d)} straight through` },
   { id: 'light', when: (c) => c.gravNear === 'light', done: 'light', text: () => 'Where the motes rise the core pulls lightly: jump, and you will soar' },
   { id: 'heavy', when: (c) => c.gravNear === 'heavy', done: 'heavy', text: () => 'Where the cinders fall the core pulls hard: short hops only' },

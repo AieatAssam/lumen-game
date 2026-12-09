@@ -35,7 +35,11 @@ export interface Opening { mode: string; t: number; open?: { m: string; t: numbe
 export function capOpening(s: Opening, dmg: number, max: number): number {
   if (!s.open || s.open.m !== s.mode || s.t < s.open.t) s.open = { m: s.mode, t: s.t, d: 0 };
   s.open.t = s.t;
-  const d = Math.max(0, Math.min(dmg, max - s.open.d)); s.open.d += d; return d;
+  const d = Math.max(0, Math.min(dmg, max - s.open.d)); s.open.d += d;
+  // Spent: the opening ends now, as its own clock would end it (every open mode leaves on s.t past its length), so
+  // the boss never looks open, or is prompted as open, while it takes nothing.
+  if (s.open.d >= max - 1e-9) s.t = 1e3;
+  return d;
 }
 /** The share of a boss's whole that one opening can take. */
 export const OPENING_SHARE = 0.6;

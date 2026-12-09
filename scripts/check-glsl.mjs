@@ -16,6 +16,10 @@ for (const f of files) {
     for (; i < src.length && args.length < 3; i++) { const ch = src[i]; if (ch === '(') depth++; if (ch === ')') { if (!depth) break; depth--; } if (ch === ',' && !depth) { args.push(''); continue; } args[args.length - 1] += ch; }
     const [e0, e1] = args.map((x) => x.trim().replace(/\s+/g, ' '));
     if (e1 === undefined) continue;
+    // Same base, constant offsets: x + 0.01, x - 0.02 (or x, x - c; x + c, x).
+    const off = (e) => { const m = e.match(/^(.+?) ([-+]) ([0-9.]+)$/); return m ? [m[1], (m[2] === '-' ? -1 : 1) * Number(m[3])] : [e, 0]; };
+    const [b0, o0] = off(e0), [b1, o1] = off(e1);
+    if (b0 === b1 && o0 >= o1 && !/^-?[0-9.]+$/.test(b0)) { bad.push(`${f}: smoothstep(${e0}, ${e1}, ...)`); continue; }
     const scaled = e1.match(/^(.+) \* ([0-9.]+)$/), lowered = e1.match(/^(.+) - [0-9.]+$/), raised = e0.match(/^(.+) \+ [0-9.]+$/);
     const vec = [e0, e1].map((x) => x.match(/^vec\d\((-?[0-9.]+)\)$/)?.[1]);
     if ((scaled && scaled[1] === e0 && Number(scaled[2]) < 1) || (lowered && lowered[1] === e0) || (raised && raised[1] === e1) || (vec[0] !== undefined && vec[1] !== undefined && Number(vec[0]) >= Number(vec[1])))

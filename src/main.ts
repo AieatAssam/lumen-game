@@ -337,7 +337,7 @@ async function runBiome(): Promise<() => void> {
   }
   if ('onBolt' in boss) boss.onBolt = () => music.thunder(40, true, game.worldScale); // its own bolts, close overhead
   game.safeAt = safeStart;
-  game.onCheckpoint = (x) => { progression.checkpoint = x; save(); logEvent('checkpoint', { x }); };
+  game.onCheckpoint = (x) => { progression.checkpoint = x; save(); logEvent('checkpoint', { x, air: game.y - CHAR_FOOT - world.level.height(game.x) > 0.3 }); }; // air: the feet clear of the ground as it registered
   // Per simulation tick (not per frame, so a slow frame cannot carry the body past a mote or a landmark): motes drift
   // and are gathered; passing close (or dashing through) relights a landmark for good, and it drops its motes once.
   /** Drops motes; any the pool cannot hold are banked at once. */
@@ -602,7 +602,7 @@ async function runBiome(): Promise<() => void> {
   let interactKey = false, padY = false;
   on(window, 'keydown', (e) => { if (e.code === 'KeyE' && !e.repeat) interactKey = true; });
   applyBoons(); game.combat.hp = COMBAT.maxHealth; // made before the upgrades set the maximum: start full
-  if (saved && progression.bossDown) { restoreBossDown(); if (biome === 'core') bossDeadT = 0; else { bossDeadT = 12; shrinePlace(boss.s.x); } }
+  if (saved && progression.bossDown) { restoreBossDown(); if (biome === 'core') bossDeadT = 0; else { bossDeadT = 15; shrinePlace(boss.s.x); } } // past the power's announcement: it was made before the save
   // The city follows the forest: its lessons are already learned, only Arc is still to come.
   const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', 'tech:jump', 'tech:hold', 'tech:walljump', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' || biome === 'core' ? ['well'] : []), ...(biome === 'core' ? ['arc', 'dilation'] : [])] : []);
   if (screenParam) menu.show(screenParam as 'main');
@@ -721,7 +721,7 @@ async function runBiome(): Promise<() => void> {
     // rim of a jump or a dash channel is seen before it is needed.
     const minAspect = 1.2, r = Math.PI / 180;
     camera.fov = camera.aspect >= minAspect ? baseFov : 2 * Math.atan(Math.tan(baseFov * r / 2) * minAspect / camera.aspect) / r;
-    game.viewHalfH = Math.abs(camera.position.z) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)); // at once on a resize or turn, before the next step
+    game.viewHalfH = Math.abs(game.baseZ) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)); // at once on a resize or turn, before the next step
     touch.layout(window.innerWidth, window.innerHeight);
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -1004,7 +1004,7 @@ async function runBiome(): Promise<() => void> {
       camera.position.x += 1.2 * Math.sin(t * 0.03);
       camera.lookAt(camera.position.x, camera.position.y + 0.2, 0);
     }
-    game.viewHalfH = Math.abs(camera.position.z) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)); // what the screen's shape lets the camera see
+    game.viewHalfH = Math.abs(game.baseZ) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)); // what the screen's shape lets the camera see
     // The boss phase's required action: prompted when the phase first comes, and again if it goes unmet.
     const need = started && !leaving && boss.s.mode !== 'dead' ? bossNeed(biome, boss.s, game.novaLevel > 0) : null;
     // Only a success satisfies it: the boss hurt (strikes, Arc, Nova), the phase over with a dash used and no hit taken
@@ -1089,7 +1089,11 @@ async function runBiome(): Promise<() => void> {
     // The city's end leads down into the crystal caverns the same way.
     // The caverns' end climbs out into the storm peaks.
     // The peaks' end descends into the core.
-    if (biome !== 'core' && bossDeadT > 4 && running && game.x > arena.x1 - 4 && !leaving) {
+    // The power the boss leaves is announced before the way on takes the player: its line is read (shown 6 s) first, or
+    // 14 s pass (never held forever).
+    const UNLOCK: Record<string, string> = { forest: 'dash', city: 'arc', caverns: 'well', peaks: 'dilation' };
+    const announced = !UNLOCK[biome] || seen.has(UNLOCK[biome]) || bossDeadT > 14;
+    if (biome !== 'core' && bossDeadT > 4 && announced && running && game.x > arena.x1 - 4 && !leaving) {
       leaving = true; logEvent('transition', { from: biome }); if (biome === 'forest') progression.enterCity(); else if (biome === 'city') progression.enterCaverns(); else if (biome === 'caverns') progression.enterPeaks(); else progression.enterCore();
       const hand = save() ? '' : `#run=${encodeURIComponent(runJSON())}`; // storage refused: carry the run in the URL
       veil.style.transition = 'opacity 1.2s ease-in'; veil.style.opacity = '1';

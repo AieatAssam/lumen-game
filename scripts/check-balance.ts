@@ -90,3 +90,14 @@ import { tickDilation, newDilation } from '../src/game/combat.ts';
   assert.ok(per.every((x) => x > 0), `Time Dilation casts dealt ${per.join(', ')} to an open boss`);
   console.log(`check-balance: three Time Dilation casts in a row each strike the open Heart (${per.map((x) => x.toFixed(2)).join(', ')})`);
 }
+// Review 11: an opening whose share is spent ends at once: the next step leaves the open mode (never open and taking nothing).
+{
+  const bad: string[] = [];
+  for (const [biome, K] of Object.entries(B)) for (const mode of K.modes) {
+    const arena = new LevelData(1, biome as never).arena, s = K.mk(arena.x0 + 22, 1); s.mode = mode; s.t = 0; if (biome === 'core') s.y = HEART.low;
+    let id = 5e6; for (let k = 0; k < 400 && s.mode === mode; k++) { for (let y = 0.25; y <= 9; y += 0.25) K.hit(s, s.x - 1.5, s.x + 1.5, y, 50, id, true); id++; K.step(s, DT, arena.x0 + 2, true, arena); }
+    if (s.mode === mode && s.mode !== 'dead') bad.push(`${biome} ${mode}`);
+  }
+  assert.equal(bad.length, 0, `still open with its share spent: ${bad.join(', ')}`);
+  console.log('check-balance: every boss leaves an opening once its share is spent');
+}

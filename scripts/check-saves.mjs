@@ -120,8 +120,18 @@ await scenario('r10 major 3: a jump-dash through every positional trigger regist
     for (const [name, x] of [['checkpoint', T.rest], ['arena checkpoint', T.arena]]) {
       if (x === undefined) continue;
       await through(x);
-      const r = await pt(() => ({ cp: window.__lumen.pt.game.checkpoint, saved: window.__lumen.pt.progression.checkpoint, air: window.__lumen.pt.events.filter((e) => e.type === 'checkpoint').length }));
+      const r = await pt(() => ({ cp: window.__lumen.pt.game.checkpoint, saved: window.__lumen.pt.progression.checkpoint, air: window.__lumen.pt.events.filter((e) => e.type === 'checkpoint' && e.air).length }));
       check(`r10 major 3 ${biome}: a jump-dash through the ${name} at ${x.toFixed(1)} sets it, and the save`, r.cp > x - 6 && r.saved === r.cp, JSON.stringify(r));
+      if (name === 'arena checkpoint') { // r11 minor: registered in the air, and kept through a reload (Continue)
+        // Registered in the air: the body carried over the arena checkpoint well above the ground.
+        await page.goto(`${base}?menu=0&tier=low&biome=${biome}&dash=1&playtest&r=air${biome}`); await ready(); await page.waitForTimeout(600);
+        await pt((x) => { const p = window.__lumen.pt, g = p.game, y = p.level.height(x) + 3.5; g.phys.teleport(x, y); g.x = x; g.y = y; }, x);
+        await page.waitForTimeout(150);
+        r.air = await pt(() => window.__lumen.pt.events.filter((e) => e.type === 'checkpoint' && e.air).length);
+        await page.waitForTimeout(1200); await page.goto(`${base}?menu=0&tier=low&r=cont${biome}`); await ready(); await page.waitForTimeout(600); // Continue: the save, no biome named
+        const back = await pt(() => window.__lumen.pt.game.checkpoint);
+        check(`r11 minor ${biome}: the arena checkpoint registered airborne (${r.air} in the air) and survives a reload`, r.air > 0 && Math.abs(back - r.cp) < 0.01, JSON.stringify({ ...r, back }));
+      }
     }
     if (T.up !== undefined && T.up < T.arena) { await through(T.up); const held = await pt(() => window.__lumen.pt.game.ups.size); check(`r10 major 3 ${biome}: a jump-dash over the first pickup takes it`, held === 1, `held ${held}`); }
   }
@@ -227,6 +237,18 @@ await scenario('r11 major 5: Phoenix revives on the footing actually stood on (a
     }
   }
   check('r11 major 5: the sweep met a bridge in the caverns, a lift in the core, and lava', !!found['caverns bridge'] && !!found['core lift'] && Object.keys(found).some((k) => k.endsWith('lava')), JSON.stringify(Object.keys(found)));
+});
+
+await scenario('r11 minor: the power a boss leaves is announced before the exit takes the player (every biome)', {}, async ({ page, ready, pt }) => {
+  for (const [biome, id, word] of [['forest', 'dash', 'Flare Dash'], ['city', 'arc', 'Arc is yours'], ['caverns', 'well', 'Gravity Well'], ['peaks', 'dilation', 'Time Dilation']]) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&r=ann`); await page.evaluate(() => localStorage.clear()); await page.goto(`${base}?menu=0&tier=low&biome=${biome}&r=ann2`); await ready(); await page.waitForTimeout(800);
+    // The boss dies with the player standing past the exit line: the exit must wait for the announcement.
+    await pt(() => { const p = window.__lumen.pt; p.game.respawn(p.arena.x1 - 3); p.boss.s.hp = 0.01; p.boss.s.mode = p.boss.s.mode === 'dormant' ? 'stalk' : p.boss.s.mode; });
+    await pt(() => { const p = window.__lumen.pt, s = p.boss.s; s.hp = 0; s.mode = 'dead'; s.t = 0; });
+    let shown = false, left = false;
+    for (let i = 0; i < 100 && !left; i++) { await page.waitForTimeout(150); const r = await pt((w) => ({ t: window.__lumen.pt.promptText, l: window.__lumen.pt.leaving }), word); if (r.t.includes(word)) shown = true; if (r.l) left = true; }
+    check(`r11 minor ${biome}: "${word}" is on screen before the exit takes the player`, shown && left, JSON.stringify({ shown, left }));
+  }
 });
 
 await scenario('r7 major 2: power-ups and health through Quit and Continue', { stored: run({ upgrades: { energy: 3 }, rev: 2 }) }, async ({ page, ready, pt, storedRun }) => {

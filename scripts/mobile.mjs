@@ -140,6 +140,12 @@ for (const [tag, vp] of [['portrait', { width: 390, height: 844 }], ['landscape'
   await page.evaluate(() => { const p = window.__lumen.pt; p.game.respawn(p.arena.x1 - 3); p.game.phys.teleport(p.arena.x1 - 1.2, p.arena.floor + 5); p.game.x = p.arena.x1 - 1.2; p.game.y = p.arena.floor + 5; });
   await page.keyboard.down('ArrowRight'); const slide = await sample(1500); await page.keyboard.up('ArrowRight');
   check('r11 major 3: wall-sliding at the right wall under the soaring Tempest (844x390), every frame keeps the feet and floor on screen', slide.worst <= 0, JSON.stringify(slide));
+  // Review 11 minor: the soaring Tempest's heart stays in frame too, three metres off (the camera draws back for it).
+  await page.evaluate(() => { const p = window.__lumen.pt; p.game.respawn(p.arena.x1 - 9); }); await soar();
+  const heart = await page.evaluate(() => new Promise((res) => { const p = window.__lumen.pt; let n = 0, worst = Infinity, low = -Infinity;
+    const f = () => { const s = p.boss.s; s.mode = 'soar'; s.t = 0.01; if (n > 60) { worst = Math.min(worst, p.screenY(s.x, p.arena.floor + s.y)); low = Math.max(low, p.screenY(p.game.x, p.arena.floor)); }
+      if (++n < 150) requestAnimationFrame(f); else res({ heartTop: worst, floor: low, H: innerHeight }); }; requestAnimationFrame(f); }));
+  check('r11 minor: at 844x390 the soaring Tempest\'s heart and the floor cue are both in frame', heart.heartTop > 0 && heart.floor < heart.H, JSON.stringify(heart));
   await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(600);
   await page.evaluate(() => { const p = window.__lumen.pt; p.game.respawn(p.arena.x0 + 20); }); await soar(); await page.waitForTimeout(800);
   const pr = page.evaluate(() => new Promise((r) => setTimeout(r, 50))).then(() => sample(1200));
