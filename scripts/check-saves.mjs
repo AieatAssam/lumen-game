@@ -1,0 +1,121 @@
+// Save and handoff checks in headless Chromium (review 2: A2, A4, A5, A6, A19, B2, C1). Run after `npm run build`.
+// Each scenario gets a fresh browser context (its own storage). Exit 1 on a failed scenario or console errors.
+import { spawn } from 'node:child_process';
+import { chromium } from 'playwright';
+
+const PORT = Number(process.env.PORT ?? 4176), KEY = 'lumen.progress', base = `http://localhost:${PORT}/`;
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], { stdio: ['ignore', 'pipe', 'pipe'] });
+await new Promise((r) => server.stdout.on('data', (d) => { if (String(d).includes(String(PORT))) r(); }));
+const browser = await chromium.launch({ args: ['--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist'] });
+let failed = 0;
+const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${detail}`); if (!ok) failed++; };
+const run = (o) => JSON.stringify({ v: 2, seed: 1, bossDown: false, rev: 1, biome: 'forest', motes: 0, total: 0, upgrades: {}, powers: [], relit: [], taken: [], ...o });
+
+async function scenario(name, { blocked = false, stored } = {}, body) {
+  const ctx = await browser.newContext({ viewport: { width: 640, height: 360 } });
+  if (stored) await ctx.addInitScript(([k, v]) => { if (!sessionStorage.getItem('planted')) { localStorage.setItem(k, v); sessionStorage.setItem('planted', '1'); } }, [KEY, stored]);
+  if (blocked) await ctx.addInitScript(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'lumen.progress') throw new Error('QuotaExceededError'); return set.call(this, k, v); }; });
+  const page = await ctx.newPage(), errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(e.message));
+  const ready = () => page.waitForFunction(() => window.__lumen?.ready && window.__lumen.pt, null, { timeout: 120000 });
+  const pt = (f, a) => page.evaluate(f, a);
+  const storedRun = () => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? 'null'), KEY);
+  try { await body({ page, ready, pt, storedRun }); } catch (e) { check(`${name}: ran`, false, String(e).slice(0, 200)); }
+  check(`${name}: no console errors`, errors.length === 0, errors.slice(0, 2).join(' | '));
+  await ctx.close();
+}
+// Walk past the exit of a biome whose boss is down: the transition fires on the next frames.
+const leave = async (page) => {
+  await page.evaluate(() => { const p = window.__lumen.pt; p.game.respawn(p.arena.x1 - 3); });
+  await page.waitForNavigation({ timeout: 30000 });
+};
+
+await scenario('C1 stale tab', { stored: run({ rev: 3 }) }, async ({ page, ready, pt, storedRun }) => {
+  await page.goto(`${base}?menu=0&tier=low`); await ready();
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k)), biome: 'city', rev: 99, powers: ['dash'] })), KEY); // another tab played on
+  await pt(() => { window.__lumen.pt.progression.collect(5); window.__lumen.pt.save(); });
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+  const s = await storedRun();
+  check('C1: a stale tab never writes over a newer revision', s.biome === 'city' && s.rev === 99, `stored ${s.biome} rev ${s.rev}`);
+});
+
+await scenario('B2 fragment vs newer save', { stored: run({ biome: 'caverns', rev: 10, powers: ['dash', 'arc'] }) }, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low#run=${encodeURIComponent(run({ biome: 'city', rev: 5, powers: ['dash'] }))}`); await ready();
+  check('B2: an older fragment loses to the newer save', (await pt(() => window.__lumen.pt.biome)) === 'caverns');
+  await page.goto(`${base}?menu=0&tier=low&r=2#run=${encodeURIComponent(run({ biome: 'city', rev: 12, powers: ['dash'] }))}`); await ready();
+  check('B2: a newer fragment wins (storage refused that write)', (await pt(() => window.__lumen.pt.biome)) === 'city');
+});
+
+await scenario('A4 two handoffs with storage blocked', { blocked: true }, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low#run=${encodeURIComponent(run({ biome: 'forest', bossDown: true, rev: 2 }))}`); await ready();
+  await leave(page); await ready();
+  check('A4: first handoff reaches the city', (await pt(() => window.__lumen.pt.biome)) === 'city', page.url().slice(0, 80));
+  await pt(() => { const p = window.__lumen.pt; p.progression.bossDown = true; });
+  await page.evaluate(() => { const p = window.__lumen.pt; p.progression.powers.add('arc'); });
+  // The city's boss is dead in this run: reload through the same handoff path with bossDown set.
+  await page.goto(`${base}?tier=low&seed=1&menu=0#run=${encodeURIComponent(run({ biome: 'city', bossDown: true, rev: 9, powers: ['dash', 'arc'] }))}`); await ready();
+  await leave(page); await ready();
+  check('A4: second handoff reloads into the caverns (not stuck behind the veil)', (await pt(() => window.__lumen.pt.biome)) === 'caverns');
+  const t0 = await pt(() => window.__lumen.pt.game.simTime); await page.waitForTimeout(800);
+  check('A4: the caverns run', (await pt(() => window.__lumen.pt.game.simTime)) > t0);
+});
+
+await scenario('A4 transition freezes the world', { stored: run({ bossDown: true, rev: 2 }) }, async ({ page, ready }) => {
+  await page.goto(`${base}?menu=0&tier=low`); await ready();
+  const t = await page.evaluate(async () => {
+    const p = window.__lumen.pt; p.game.respawn(p.arena.x1 - 3);
+    await new Promise((r) => { const f = () => (p.leaving ? r() : requestAnimationFrame(f)); f(); });
+    const a = p.game.simTime; await new Promise((r) => setTimeout(r, 600)); return [a, p.game.simTime];
+  });
+  check('A4: simulation stops during the transition fade', t[0] === t[1], JSON.stringify(t));
+});
+
+await scenario('A6 out-of-level checkpoint', { stored: run({ checkpoint: 1e100, rev: 2 }) }, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(1500);
+  const s = await pt(() => ({ x: window.__lumen.pt.game.x, g: window.__lumen.pt.game.move.grounded, d: window.__lumen.pt.events.filter((e) => e.type === 'death').length }));
+  check('A6: a checkpoint of 1e100 starts on the ground at the level start', s.x < 1000 && s.g && s.d === 0, JSON.stringify(s));
+});
+
+await scenario('A2 periodic save and A19 drops in flight', { stored: run({ rev: 2 }) }, async ({ page, ready, pt, storedRun }) => {
+  await page.goto(`${base}?menu=0&tier=low`); await ready();
+  await pt(() => window.__lumen.pt.progression.collect(4));
+  await page.waitForFunction(() => window.__lumen.pt.game.simTime > 6, null, { timeout: 60000 });
+  await page.waitForTimeout(4500);
+  check('A2: motes earned are saved within seconds, with no hide or quit', (await storedRun()).total >= 4, `total ${(await storedRun()).total}`);
+  const before = await pt(() => window.__lumen.pt.progression.total);
+  await pt(() => { const p = window.__lumen.pt; p.drop(p.game.x + 6, p.game.y + 3, 3); p.save(); });
+  check('A19: drops still in flight are banked in the save', (await storedRun()).total === before + 3, `${before} -> ${(await storedRun()).total}`);
+});
+
+await scenario('A5 context loss with storage blocked', { blocked: true }, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low#run=${encodeURIComponent(run({ biome: 'city', rev: 4, powers: ['dash'], motes: 7, total: 7 }))}`); await ready();
+  await pt(() => window.__lumen.pt.progression.collect(5));
+  const ext = await page.evaluate(() => { const gl = document.querySelector('canvas').getContext('webgl2'); window.__lose = gl.getExtension('WEBGL_lose_context'); window.__lose.loseContext(); return true; });
+  await page.waitForTimeout(500);
+  check('A5: a DOM notice shows while the canvas is gone', await page.evaluate(() => [...document.querySelectorAll('div')].some((d) => d.textContent.includes('graphics device was reset') && getComputedStyle(d).display !== 'none')), String(ext));
+  await Promise.all([page.waitForNavigation({ timeout: 30000 }), page.evaluate(() => window.__lose.restoreContext())]);
+  await ready();
+  const s = await pt(() => ({ b: window.__lumen.pt.biome, m: window.__lumen.pt.progression.total }));
+  check('A5: restore with storage blocked keeps the run (handed over in the URL)', s.b === 'city' && s.m === 12, JSON.stringify(s));
+});
+
+await scenario('A15 controller-only sound hint', {}, async ({ page, ready }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'webdriver', { get: () => false }));
+  await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(600);
+  const note = () => page.evaluate(() => [...document.querySelectorAll('div')].some((d) => d.textContent.startsWith('Sound is off') && d.style.display === 'block'));
+  check('A15: with no key, click or tap, a note says how to turn sound on', await note());
+  await page.keyboard.press('KeyX'); await page.waitForTimeout(800);
+  check('A15: a key press starts sound and the note goes', !(await note()) && (await page.evaluate(() => window.__lumen.audio().state)) === 'running');
+});
+
+await scenario('A20 exit prompt after an unused power', { stored: run({ biome: 'caverns', bossDown: true, powers: ['dash', 'arc', 'well'], rev: 2 }) }, async ({ page, ready }) => {
+  await page.goto(`${base}?menu=0&tier=low&playtest&speed=4`); await ready();
+  await page.evaluate(() => { const p = window.__lumen.pt; p.game.respawn(p.arena.x0 + 6); });
+  await page.waitForFunction(() => window.__lumen.pt.game.simTime > 20, null, { timeout: 90000 });
+  const ids = await page.evaluate(() => window.__lumen.pt.events.filter((e) => e.type === 'prompt').map((e) => e.id));
+  check('A20: the Gravity Well announcement yields to the exit prompt though the Well was never used', ids.includes('well') && ids.includes('exit'), ids.join(','));
+});
+
+await browser.close(); server.kill();
+process.exit(failed ? 1 : 0);

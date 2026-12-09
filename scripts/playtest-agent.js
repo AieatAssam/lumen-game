@@ -112,7 +112,7 @@
     A.quiet = 8;
     if (++A.menuT % 8) return; // menu moves a few times a second
     for (const c of [...held]) if (![K.up, K.down, K.enter].includes(c)) key(c, false);
-    if (s === 'main') menuStep(pt, cfg.ngPlus && pt.menu.items.some((i) => i.text().startsWith('New Game Plus')) ? ['New Game Plus'] : cfg.continue ? ['Continue'] : ['New Game']);
+    if (s === 'main') menuStep(pt, pt.menu.items.some((i) => i.text().startsWith('New Game Plus')) ? ['New Game Plus'] : cfg.continue ? ['Continue'] : ['New Game']);
     else if (s === 'pause') { if (A.pauseT-- <= 0) menuStep(pt, ['Resume']); }
     else if (s === 'shrine') {
       const m = pt.menu, items = m.items.map((i) => i.text());

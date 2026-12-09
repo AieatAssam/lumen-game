@@ -15,8 +15,16 @@ const n = log.length; run(d, (s) => 26 * s * s, 60);
 assert.ok(log.length - n <= 4, `does not oscillate: ${log.length - n} changes in 60 s`);
 // Fast enough: stays at full size, never changes.
 const e = new DynamicResolution(() => assert.fail('changed size on a fast GPU')); run(e, () => 10, 60); assert.equal(e.scale, 1);
-// Hitches (a 300 ms load stall) are ignored.
-const h = new DynamicResolution(() => assert.fail('reacted to a hitch')); for (let i = 0; i < 5; i++) h.update(300); assert.equal(h.scale, 1);
+// Isolated hitches (a 300 ms load stall now and then) are ignored.
+const h = new DynamicResolution(() => assert.fail('reacted to a hitch')); for (let i = 0; i < 5; i++) { h.update(300); for (let k = 0; k < 30; k++) h.update(TARGET_MS); } assert.equal(h.scale, 1);
+// Review 2, B4: a sustained run of 251 ms frames is the frame rate, not a hitch: it steps down.
+const slow = new DynamicResolution(() => {}); for (let i = 0; i < 40; i++) slow.update(251); assert.ok(slow.scale < 1, `251 ms frames step down, scale ${slow.scale}`);
+// A phone (30 fps target) at a steady 38 ms (26 fps) is missing its target: it steps down.
+const ph = new DynamicResolution(() => {}, 1000 / 30); for (let i = 0; i < 1000; i++) ph.update(38); assert.ok(ph.scale < 1, `38 ms on a 30 fps target steps down, scale ${ph.scale}`);
+// And at a steady 33.3 ms it holds full size.
+const ok30 = new DynamicResolution(() => assert.fail('changed at 30 fps'), 1000 / 30); for (let i = 0; i < 1000; i++) ok30.update(1000 / 30);
+// The floor still missing for 8 s reports it (the tier steps down from the next load).
+let floored = 0; const fl = new DynamicResolution(() => {}); fl.onFloor = () => floored++; run(fl, () => 200, 40); assert.ok(floored >= 1 && fl.scale === 0.5, 'a hopeless floor reports');
 // Hopeless GPU: floors at the minimum.
 const f = new DynamicResolution(() => {}); run(f, (s) => 80 * s * s, 30); assert.equal(f.scale, 0.5);
 console.log('check-quality: ok');

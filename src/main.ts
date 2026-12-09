@@ -7,7 +7,7 @@ import { buildCore, coreFx, type Core } from './world/core';
 import { textBiome } from './ui/fireText';
 import { WaterPass, waterQuality } from './render/water';
 import { QUALITY, DynamicResolution, TARGET_MS, autoTier, setAutoTier, tierSetting, runtime } from './render/quality';
-import { LevelData, normalizeSeed, START_X, LEVEL_CHUNKS, type Biome } from './world/levelgen';
+import { LevelData, normalizeSeed, START_X, LEVEL_CHUNKS, LEVEL_X1, type Biome } from './world/levelgen';
 import { fatal, probeCaps } from './render/caps';
 import { TouchControls } from './ui/touch';
 import { logEvent, playtest } from './playtest';
@@ -80,12 +80,13 @@ const fxMode = q.get('fx');
 // drowned city with Flare Dash held (as if the forest had just been finished).
 // A run handed over in the URL hash (#run=) wins: a biome transition puts it there when storage refuses the write, so
 // the next biome still loads instead of the old save or a fresh forest.
+// Of the two, the higher revision wins: a stale fragment never undoes a newer save made after storage recovered.
+const parseRun = (j: string | null | undefined): Progression | null => { try { return j ? Progression.fromJSON(JSON.parse(j) as ProgressionJSON, urlSeed) : null; } catch { return null; } };
+const storedRun = (): Progression | null => { try { return parseRun(localStorage.getItem(SAVE_KEY)); } catch { return null; } };
 function loadSave(): Progression | null {
-  try {
-    const h = /#run=(.+)$/.exec(location.hash)?.[1];
-    const j = h ? decodeURIComponent(h) : localStorage.getItem(SAVE_KEY);
-    return j ? Progression.fromJSON(JSON.parse(j) as ProgressionJSON) : null;
-  } catch { return null; }
+  const h = /#run=(.+)$/.exec(location.hash)?.[1];
+  const a = h ? parseRun(decodeURIComponent(h)) : null, b = storedRun();
+  return a && (!b || a.rev > b.rev) ? a : b;
 }
 const saved = q.get('biome') ? null : loadSave();
 const progression = saved ?? new Progression(); // motes, upgrades and powers: see the motes section below
@@ -98,7 +99,18 @@ if (q.get('biome') === 'core') progression.enterCore();
 const biome: Biome = progression.biome;
 const music = new Music(biome);
 /** Writes the run; false when storage refuses (blocked, quota): play goes on unsaved. */
-const save = (): boolean => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(progression.toJSON())); logEvent('save', { biome: progression.biome, checkpoint: progression.checkpoint }); return true; } catch { logEvent('saveFailed'); return false; } };
+// Never over a newer revision (another tab played on, or this tab is stale): the newer run is kept, this write dropped.
+let pendingDrops = (): number => 0;
+/** The run as saved: drops still in flight are banked, as if arrived. */
+const runJSON = (): string => { const j = progression.toJSON(), n = pendingDrops(); j.motes += n; j.total += n; return JSON.stringify(j); };
+let staleRun = false, autoSaveT = 0, autoSig = '';
+const save = (): boolean => {
+  if (staleRun) return true;
+  const on = storedRun();
+  if (on && on.rev > progression.rev && on.seed === progression.seed) { staleRun = true; logEvent('staleSave', { mine: progression.rev, stored: on.rev }); return true; }
+  progression.rev++;
+  try { localStorage.setItem(SAVE_KEY, runJSON()); logEvent('save', { biome: progression.biome, checkpoint: progression.checkpoint, rev: progression.rev }); return true; } catch { logEvent('saveFailed'); return false; }
+};
 
 declare global { interface Window { __lumen: { seed: number; ready: boolean; benchMeshes?: () => { label: string; ms: number }[]; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
 // ?step=1: the simulation only advances to window.__lumen.target (set by capture scripts), so frame strips
@@ -120,8 +132,16 @@ runtime.caps = caps;
 // Context lost (GPU reset, a phone reclaiming memory): play stops behind the pause menu; restored, the run is saved
 // and the page rebuilds itself, back at the last checkpoint with everything earned.
 let contextLost = false;
-renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); contextLost = true; live.clear(); if (started && !menu.open && !leaving) menu.show('pause'); });
-renderer.domElement.addEventListener('webglcontextrestored', () => { if (started && !leaving) save(); location.reload(); });
+// The canvas cannot draw while the context is gone (the pause menu is drawn on it): a DOM notice stands in, and the
+// restore reloads with the run saved, or handed over in the URL when storage refuses.
+const lostNote = Object.assign(document.createElement('div'), { textContent: 'The graphics device was reset. Waiting for it to return…', style: 'position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#07080a;color:#f3c58a;font:20px Georgia,serif;text-align:center;padding:2em;z-index:10' });
+document.body.append(lostNote);
+renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); contextLost = true; live.clear(); lostNote.style.display = 'flex'; logEvent('contextLost'); if (started && !menu.open && !leaving) menu.show('pause'); });
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  const ok = !started || leaving || save();
+  const url = `${location.pathname}${location.search.replace(/([?&])rev=\d+&?/, '$1')}${location.search ? '&' : '?'}rev=${progression.rev}`;
+  if (ok) location.reload(); else location.href = `${url}#run=${encodeURIComponent(runJSON())}`;
+});
 renderer.setPixelRatio(1);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
@@ -164,7 +184,7 @@ if (off.has('shadowupdate')) { renderer.shadowMap.autoUpdate = false; renderer.s
 
 // Debug: ?zoom=<n> narrows the lens to inspect the figure up close (camera distance unchanged).
 const baseFov = camera.fov = 18 / Math.max(1, Number(q.get('zoom') ?? 1) || 1);
-const startX = demo && q.get('at') === null ? DEMOS[demo].startX : q.get('at') === null && saved?.checkpoint ? saved.checkpoint : safeStart(START_X + (Number(q.get('at')) || 0));
+const startX = demo && q.get('at') === null ? DEMOS[demo].startX : q.get('at') === null && saved?.checkpoint !== undefined ? safeStart(saved.checkpoint) : safeStart(START_X + (Number(q.get('at')) || 0));
 const game = new Game(world.ground, world.player, camera, startX);
 game.speed = speed;
 playtest.clock = () => game.simTime;
@@ -224,6 +244,7 @@ game.onCheckpoint = (x) => { progression.checkpoint = x; save(); logEvent('check
 // Per simulation tick (not per frame, so a slow frame cannot carry the body past a mote or a landmark): motes drift
 // and are gathered; passing close (or dashing through) relights a landmark for good, and it drops its motes once.
 /** Drops motes; any the pool cannot hold are banked at once. */
+pendingDrops = () => motes.pending();
 const drop = (x: number, y: number, n: number) => { const over = motes.spawnDrop(x, y, n); if (over) progression.collect(over); };
 const onMote = (id: string | null) => {
   progression.collect(1);
@@ -412,6 +433,7 @@ const ledgeBox = biome === 'forest' ? world.level.chunk(LevelData.indexAt(LEVEL.
 const ledgeTop = ledgeBox ? ledgeBox.cy + ledgeBox.hy : Infinity;
 /** Nearest ground at or after x that is not in a pit or inside a block. */
 function safeStart(x: number): number {
+  if (!(x >= START_X - 30 && x <= LEVEL_X1 - 4)) x = START_X; // a saved checkpoint outside the level (1e100): the start
   for (let t = x; t < x + 64; t += 0.25) {
     const c = world.level.chunk(LevelData.indexAt(t)), h = world.level.height(t);
     if (c.pits.some((p) => t > p.x0 - 1 && t < p.x1 + 1)) continue;
@@ -484,6 +506,11 @@ else menu.show('main');
 // Audio starts (or resumes, after a phone lock or an interruption) on any trusted gesture, every time it is needed.
 const gestureStart = () => { if (music.state !== 'running') music.start(); };
 for (const ev of ['pointerdown', 'keydown', 'touchend', 'click']) addEventListener(ev, gestureStart);
+// Browsers start sound only on a key, click or tap: a gamepad press is not one (HTML user activation), and every biome
+// is a new page. Until sound runs, a quiet corner note says how to get it, so a controller-only player is not left in
+// silence without knowing why.
+const soundNote = Object.assign(document.createElement('div'), { textContent: 'Sound is off: press any key, click or tap to turn it on', style: 'position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(10px,env(safe-area-inset-bottom));color:#f3c58a;opacity:0.75;font:italic 14px Georgia,serif;pointer-events:none;display:none;text-shadow:0 0 6px #000' });
+document.body.append(soundNote);
 music.setLuminance(luminance);
 
 
@@ -513,6 +540,13 @@ const blob = quality.moonShadow ? null : (() => {
 // Dynamic resolution: the render scale follows the frame rate (see DynamicResolution). Off for captures and benches
 // (?dyn=0, step, still); ?scale=<0.5..1> pins a scale.
 const dynres = new DynamicResolution((s) => { renderer.setPixelRatio(s); resize(); });
+// A later biome heavier than the one benchmarked: the lowest scale still misses, so the automatic tier steps down, from
+// the next page load (the next biome, or a reload); a tier chosen in settings or the URL is the player's to keep.
+dynres.onFloor = () => {
+  if (!tierFrom.startsWith('auto') || tier === 'low') return;
+  const down: Tier = tier === 'high' ? 'medium' : 'low';
+  if (autoTier() !== down) { setAutoTier(down); console.info(`Lumen: ${tier} cannot hold the target here; automatic tier ${down} from the next load`); logEvent('tierDown', { from: tier, to: down }); }
+};
 const dynOn = q.get('dyn') !== '0' && !stepMode && !still && q.get('scale') === null;
 if (q.get('scale') !== null) renderer.setPixelRatio(THREE.MathUtils.clamp(Number(q.get('scale')) || 1, 0.5, 1));
 // Load benchmark: with no tier chosen yet on this device, the first 90 frames after the shaders settle (behind the
@@ -639,7 +673,7 @@ const ptPx = new Uint8Array(4); let ptLum = -1;
 // Playtest API: what the in-page agent and the harness read (game state, level data, this biome's boss fighter).
 (window.__lumen as unknown as Record<string, unknown>).pt = {
   game, level: world.level, arena, biome, boss, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
-  events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
+  drop, save, events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
   get leaving() { return leaving; }, get bossDeadT() { return bossDeadT; }, get started() { return started; }, get lum() { return ptLum; },
   get veil() { return Number(veil.style.opacity || 0); }, get flood() { return Number(flood.style.opacity || 0); },
   mem: () => ({ ...renderer.info.memory, programs: renderer.info.programs?.length ?? 0, heap: (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0, draws: drawCalls }),
@@ -723,8 +757,15 @@ function frame(): void {
     if (menu.open) { if (p.menu) menu.handle(p.menu); }
     else if (started && p.pause && !leaving) menu.show('pause');
   }
-  const running = started && !menu.open;
+  const running = started && !menu.open && !leaving; // a transition owns the screen: the world holds still behind the veil
   const alpha = running ? game.advance(dt, sample) : 1;
+  if (frames % 15 === 0) { const off = music.state !== 'running' && !navigator.webdriver; /* not in automated captures */ if (soundNote.style.display !== (off ? 'block' : 'none')) soundNote.style.display = off ? 'block' : 'none'; }
+  // Saved every few seconds of play when something was earned (motes, relights, buys): a killed tab loses little.
+  if (running && game.simTime - autoSaveT > 4) {
+    autoSaveT = game.simTime;
+    const sig = `${progression.motes}/${progression.total}/${progression.relit.size}/${progression.taken.size}/${Object.values(progression.upgrades).join()}`;
+    if (sig !== autoSig) { autoSig = sig; save(); }
+  }
   if (running) {
     const ev = game.drainEvents();
     if (ev.attack) { const o = music.effectsBus(); if (o) sfxAttack(o); seen.add('attack'); }
@@ -836,9 +877,9 @@ function frame(): void {
   // The peaks' end descends into the core.
   if (biome !== 'core' && bossDeadT > 4 && running && game.x > arena.x1 - 4 && !leaving) {
     leaving = true; logEvent('transition', { from: biome }); if (biome === 'forest') progression.enterCity(); else if (biome === 'city') progression.enterCaverns(); else if (biome === 'caverns') progression.enterPeaks(); else progression.enterCore();
-    const hand = save() ? '' : `#run=${encodeURIComponent(JSON.stringify(progression.toJSON()))}`; // storage refused: carry the run in the URL
+    const hand = save() ? '' : `#run=${encodeURIComponent(runJSON())}`; // storage refused: carry the run in the URL
     veil.style.transition = 'opacity 1.2s ease-in'; veil.style.opacity = '1';
-    setTimeout(() => { location.href = `${location.pathname}?${carry}seed=${seed}&menu=0${hand}`; }, 1300);
+    setTimeout(() => { location.href = `${location.pathname}?${carry}seed=${seed}&menu=0${hand ? `&rev=${progression.rev}` : ''}${hand}`; }, 1300); // the query changes, so the page reloads (a fragment alone would not)
   }
   if (endLabel) {
     endAlpha = bossDeadT < (biome === 'core' ? HEART.deathTime + 17 : 11) ? Math.min(1, endAlpha + dt * 0.5) : Math.max(0, endAlpha - dt * 0.4);

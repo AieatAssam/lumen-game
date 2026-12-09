@@ -75,7 +75,7 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'nova', when: (c) => !!c.novaUnlocked, done: 'nova', text: (d) => `Nova is yours:   hold ${actionKeys('nova', d)}   to gather the core's light, let go to burst` },
   { id: 'overcharge', when: (c) => c.boon === 'overcharge', done: 'up-overcharge', text: () => 'Overcharge: your light burns twice as far and strikes twice as hard, to the end of the land' },
   { id: 'swarm', when: (c) => c.boon === 'swarm', done: 'up-swarm', text: () => 'Swarm: motes circle you and strike whatever comes near' },
-  { id: 'prism', when: (c) => c.boon === 'prism', done: 'up-prism', text: () => 'Prism: every swing splits into three, high, level and low' },
+  { id: 'prism', when: (c) => c.boon === 'prism', done: 'up-prism', text: () => 'Prism: every strike and dash splits into three, high, level and low' },
   { id: 'magnet', when: (c) => c.boon === 'magnet', done: 'up-magnet', text: () => 'Magnet: motes fly to you from afar' },
   { id: 'phoenix', when: (c) => c.boon === 'phoenix', done: 'up-phoenix', text: () => 'Phoenix: fall once, and you rise again where you stand' },
   { id: 'gust', when: (c) => !!c.gustNear, done: 'gust', text: (d) => `The gale gusts off the peaks: jump in the lull, or ${actionKeys('dash', d)} straight through` },
@@ -87,6 +87,8 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'upgrade', when: (c) => c.affordable && c.seen.has('shrine') && !c.seen.has('upgrade'), done: 'upgrade', text: () => 'Motes can buy light: spend them at a shrine' },
   { id: 'exit', when: (c) => !!c.exitOpen, done: 'exit', text: () => 'The way on is open: keep going east  →' },
 ];
+
+const READ_ONCE = new Set(['upgrade', 'dash', 'arc', 'dilation', 'well', 'nova']);
 
 /** First prompt whose trigger is relevant and not yet done. */
 export function firstActive(c: PromptCtx): PromptTrigger | undefined {
@@ -101,7 +103,7 @@ export class PromptHUD {
   private openingAlpha = 0;
   private openingDone = false;
   private elapsed = 0;
-  private upgradeT = 0;
+  private readT = 0;
 
   constructor(private ft: FireText, private readonly openingText = OPENING) {}
 
@@ -128,7 +130,9 @@ export class PromptHUD {
     const want = visible ? firstActive(c) : undefined;
     // A suggestion, not a lesson: once read (5 s on screen), it is done, bought or not (it used to return every time
     // motes became affordable again).
-    if (want?.id === 'upgrade' && this.line && this.lineText === want.text(c.device) && (this.upgradeT += dt) > 5) c.seen.add('upgrade');
+    // Announcements (a power won, the upgrade hint) are read once shown for 6 s, used or not, so they never hold back
+    // what comes after them (the exit, after the Warden's Dash).
+    if (want && READ_ONCE.has(want.id) && this.line && this.lineText === want.text(c.device)) { if ((this.readT += dt) > 6) { c.seen.add(want.done); this.readT = 0; } } else this.readT = 0;
     const text = want ? want.text(c.device) : '';
     if (this.line && text !== this.lineText) {
       this.lineAlpha = Math.max(0, this.lineAlpha - dt * 3);

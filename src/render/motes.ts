@@ -76,6 +76,9 @@ export class Motes {
     return banked;
   }
 
+  /** Earned drops still in flight (a save banks them: quitting before they arrive must not lose them). */
+  pending(): number { let n = 0; for (const s of this.slots) if (s.live && s.id === null) n++; return n; }
+
   /** Live motes as 'x,y' (debug probes). */
   debug(): string { return this.slots.filter((s) => s.live).map((s) => `${s.x.toFixed(1)},${s.y.toFixed(1)}`).join(' '); }
 

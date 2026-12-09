@@ -1,6 +1,6 @@
 // Assert-based check for progression state. Run via `npm run check`.
 import assert from 'node:assert/strict';
-import { LUM_MOTES, Progression, UPGRADES, luminanceFor } from '../src/game/progression.ts';
+import { LUM_MOTES, Progression, UPGRADES, luminanceFor, MAX_NG } from '../src/game/progression.ts';
 
 // Luminance curve: 0 at none, 1 at the full count, monotonic, slow at first.
 assert.equal(luminanceFor(0), 0);
@@ -106,4 +106,21 @@ import { applyUpgrades, shrineRows } from '../src/game/upgrades.ts';
   assert.ok(ng.powers.size === 0 && ng.relit.size === 0 && ng.checkpoint === undefined, 'powers, relit landmarks and checkpoint start over');
   assert.equal(rt(ng.newGamePlus()).density, 3, 'each round denser again');
   console.log(`check-progression: a run from a new game through forest, city, caverns, peaks and core to the ending and into New Game Plus (density ×${ng.density}, ${Object.keys(ng.upgrades).length} upgrades kept), saved and loaded at every step`);
+}
+
+{ // Review 2, A2/A6/A4: legacy saves keep their seed and dead boss; NG+ rounds are capped; revisions round-trip.
+  const v1 = { v: 1, biome: 'city', motes: 3, total: 9, upgrades: {}, powers: ['dash', 'arc'], relit: [], taken: [] } as unknown as ProgressionJSON;
+  const a = Progression.fromJSON(v1, 7);
+  assert.equal(a.seed, 7, 'a v1 save takes the URL seed (it kept none)');
+  assert.ok(a.bossDown, 'a v1 city save holding Arc: the Undertow is dead');
+  assert.ok(!Progression.fromJSON({ ...v1, powers: ['dash'] } as ProgressionJSON, 7).bossDown, 'without Arc it lives');
+  assert.equal(Progression.fromJSON({ ...v1, v: 2, seed: 3 } as ProgressionJSON, 7).seed, 3, 'a v2 seed wins over the URL');
+  assert.ok(!Progression.fromJSON({ ...v1, v: 2 } as ProgressionJSON).bossDown, 'v2: the stored flag, not the powers');
+  assert.equal(Progression.fromJSON({ ...v1, ng: 1e300 } as ProgressionJSON).ng, MAX_NG, 'a huge ng is capped');
+  let p = new Progression(); for (let i = 0; i < 20; i++) p = p.newGamePlus();
+  assert.equal(p.ng, MAX_NG, 'New Game Plus stops at the cap');
+  const r = new Progression(); r.rev = 41;
+  assert.equal(Progression.fromJSON(JSON.parse(JSON.stringify(r.toJSON()))).rev, 41, 'revision round-trips');
+  assert.equal(r.newGamePlus().rev, 41, 'New Game Plus keeps the revision, so it can be written over its own run');
+  console.log('check-progression: v1 seed and boss flag, NG+ cap, revisions');
 }

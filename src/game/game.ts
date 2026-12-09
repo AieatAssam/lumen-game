@@ -243,9 +243,12 @@ export class Game {
     if (this.move.grounded) this.safeX = this.x;
     if (this.move.grounded) for (const rx of this.rests) if (rx > this.checkpoint && Math.abs(this.x - rx) < 1.5) { this.checkpoint = rx; this.onCheckpoint?.(rx); }
     if (dashing && COMBAT.dashTime - this.combat.dashT >= COMBAT.dashWindup)
-    { this.enemies?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit, true);
-      this.flyers?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit);
-      this.boss?.strike(this.prevX, this.x, this.y + 0.2, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit); }
+      for (const dy of prismBeams(this.ups.has('prism'))) { // Prism splits the dash's streak too (one id: each foe once)
+        const y = this.y + 0.2 + dy;
+        this.enemies?.strike(this.prevX, this.x, y, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit, true);
+        this.flyers?.strike(this.prevX, this.x, y, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit);
+        this.boss?.strike(this.prevX, this.x, y, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit);
+      }
     this.arcCd = Math.max(0, this.arcCd - DT);
     if (input.arc && this.arcLevel > 0 && this.arcCd === 0 && this.combat.hp > 0) this.castArc();
     this.wellCd = Math.max(0, this.wellCd - DT); this.shieldT = Math.max(0, this.shieldT - DT);
@@ -283,8 +286,8 @@ export class Game {
     if (!echoesStrike(this.dilation.level)) return;
     const r = DILATION.echoReach, f = this.facing;
     for (const e of this.dilation.echoes) {
-      this.enemies?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage, f, e.id, this.onEnemyHit, true);
-      this.flyers?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage, f, e.id, this.onEnemyHit);
+      this.enemies?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage * this.dmgK, f, e.id, this.onEnemyHit, true);
+      this.flyers?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage * this.dmgK, f, e.id, this.onEnemyHit);
     }
   }
 
@@ -297,7 +300,7 @@ export class Game {
     this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
     const id = ++this.strikeId;
     for (const i of novaReach(T, this.x, this.y)) T[i].hit(NOVA.damage * this.dmgK, Math.sign(T[i].x - this.x) || this.facing, id);
-    if (this.boss && 'nova' in this.boss) this.boss.nova(this.x, this.y, NOVA.radius, NOVA.damage, id, this.onEnemyHit); // the core's heart, wherever it hangs
+    if (this.boss && 'nova' in this.boss) this.boss.nova(this.x, this.y, NOVA.radius, NOVA.damage * this.dmgK, id, this.onEnemyHit); // the core's heart, wherever it hangs
     if (this.novaLevel >= 3) this.burn = { x: this.x, y: this.y, t: 0, next: 0 };
     this.hitStop = Math.max(this.hitStop, 0.08); this.trauma = 1;
     this.onNova?.('burst', this.x, this.y);

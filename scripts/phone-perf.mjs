@@ -21,14 +21,21 @@ const go = async () => {
 await go();
 await page.waitForTimeout(12000); // the load benchmark runs over frames 40-130 and may reload onto its pick
 await page.waitForFunction(() => window.__lumen?.ready, null, { timeout: 600000 });
+const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+await page.keyboard.down('ArrowRight'); // play while measuring: run, and jump now and then
+const jumper = setInterval(() => page.keyboard.press('KeyZ').catch(() => {}), 1500);
 await page.waitForTimeout(3000);
 const r = await page.evaluate(() => new Promise((res) => {
   const t = []; let last = performance.now();
   const f = (n) => { t.push(n - last); last = n; if (t.length < 600) requestAnimationFrame(f); else { t.sort((a, b) => a - b); res(t); } };
   requestAnimationFrame(f);
 }));
+clearInterval(jumper); await page.keyboard.up('ArrowRight');
+const moved = await page.evaluate(() => window.__lumen.state().x);
 const tier = await page.evaluate(() => localStorage.getItem('lumen.tier.auto'));
 const scale = await page.evaluate(() => window.__lumen.dbg?.renderer.getPixelRatio());
 const pct = (p) => r[Math.floor(r.length * p)].toFixed(1);
 console.log(`${DEV} CPU x${CPU}: auto tier ${tier}, scale ${scale}, frame p50 ${pct(0.5)} p90 ${pct(0.9)} p99 ${pct(0.99)} ms, >34 ms ${r.filter((x) => x > 34).length}/600 ${log.join(' ')}`);
-await browser.close(); server.kill(); process.exit(0);
+const ok = coarse && moved > 5 && r[Math.floor(r.length * 0.5)] <= 34 && r.filter((x) => x > 34).length / r.length < 0.1;
+console.log(`${ok ? 'PASS' : 'FAIL'}: coarse pointer ${coarse} (phone target), moved to x ${moved.toFixed(1)}, p50 <= 34 ms and under 10% of frames slower`);
+await browser.close(); server.kill(); process.exit(ok ? 0 : 1);

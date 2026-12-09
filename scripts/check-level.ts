@@ -240,7 +240,9 @@ function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false, lift 
   // The goal is the exit itself (arena.x1 - 4, where the game leaves the biome), not the arena's entrance: the route
   // must run on through the boss's wake point and the arena floor (a wall inside the arena used to pass).
   const exitX = lv.arena.x1 - 4;
-  const goal = (n: number) => n < surfaces.length && surfaces[n].x0 <= exitX && surfaces[n].x1 >= exitX;
+  // The game leaves when the body's centre is past exitX (strictly): a wall face a hair beyond it stops the body short
+  // (Rapier keeps a skin), so the surface must carry the centre clearly past it.
+  const goal = (n: number) => n < surfaces.length && surfaces[n].x0 <= exitX + 0.05 && surfaces[n].x1 >= exitX + 0.05;
   const rev = new Map<number, number[]>();
   for (const n of reached) for (const m of edges[n]) { let l = rev.get(m); if (!l) rev.set(m, l = []); l.push(n); }
   const back = new Set<number>([...reached].filter(goal)), bq = [...back];
@@ -255,10 +257,18 @@ function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false, lift 
     if (process.env.DEBUG) { const dump = (m: number, dep: number): void => { if (dep > 12) return; console.log(" ".repeat(dep), m, m < surfaces.length ? surfaces[m] : wallInfo[m - surfaces.length], edges[m]); for (const e of edges[m] ?? []) if (e > m - 1 || dep < 2) dump(e, dep + 1); }; dump(n, 0); }
     return { ok: false, why: `trapped: ${where} (chunk ${LevelData.indexAt(x)}, ${lv.chunk(LevelData.indexAt(x)).section}) cannot reach the arena` };
   }
-  // Required pickups: the core's Nova orb (the final fight needs it) hangs over reached ground.
+  // Required pickups: the core's Nova orb (the final fight needs it) hangs 1.4 m over the terrain at its x, so that
+  // terrain must be reached ground the body stands on (not a pit under a bridge, the orb below the kill plane).
   if (lv.biome === 'core') {
     const nx = lv.restSpots().find((x) => x > lv.arena.x0 / 2) ?? lv.arena.x0 - 20;
-    if (![...reached].some((n) => n < surfaces.length && nx >= surfaces[n].x0 && nx <= surfaces[n].x1)) return { ok: false, why: `Nova orb at x ${nx.toFixed(2)} over ground the search never reached` };
+    const s = surfaceAt(nx, hAt(nx), -1);
+    if (s < 0 || !reached.has(s) || hAt(nx) < killAt(nx) + 0.5) return { ok: false, why: `Nova orb at x ${nx.toFixed(2)} not over reached standing ground` };
+  }
+  // Every respawn point (rest spots and the arena's, as the game uses them) is open terrain the search reached: the
+  // whole body fits there, no block over it, no pit under it.
+  for (const rx of [...lv.restSpots(), lv.arena.x0 + 2]) {
+    const s = surfaceAt(rx, hAt(rx), -1);
+    if (s < 0 || !reached.has(s) || overlap(rx - BW, rx + BW, hAt(rx) + 0.02, hAt(rx) + CLEAR) >= 0 || hAt(rx) < killAt(rx) + 0.5) return { ok: false, why: `respawn point x ${rx.toFixed(2)} is not open reached ground` };
   }
   // Every power-up hangs over ground the search reached, and from which the arena is still reached.
   for (const u of lv.powerUps()) if (![...reached].some((n) => n < surfaces.length && u.x >= surfaces[n].x0 && u.x <= surfaces[n].x1 && Math.abs(surfaces[n].y(u.x) - hAt(u.x)) < 0.3))
@@ -323,6 +333,25 @@ const mustFail: [string, (c: ChunkData) => void][] = [
   const r = verify(new Edited(1, (c) => { const h = lv0.height(wx); c.boxes.push({ cx: wx, cy: h + 4, hx: 0.6, hy: 9, kind: 'wall' }); }, 'forest', LevelData.indexAt(wx)));
   assert.ok(!r.ok, 'verifier passed a level with a wall across the arena');
   console.log(`check-level: rejects a wall across the arena: ${(r as { why: string }).why}`);
+}
+// Review 2, A11: a wall face 0.22 m past the exit (the body stops short of it); a block over the arena's respawn point;
+// the core's Nova orb over a pit spanned by a bridge (the orb hangs below the kill plane).
+{
+  const lv0 = new LevelData(1), ex = lv0.arena.x1 - 4, h = lv0.height(ex);
+  const r1 = verify(new Edited(1, (c) => { c.boxes.push({ cx: ex + 0.22 + 0.6, cy: h + 4, hx: 0.6, hy: 9, kind: 'wall' }); }, 'forest', LevelData.indexAt(ex)));
+  assert.ok(!r1.ok && /arena unreachable/.test(r1.why), 'verifier passed a wall face 0.22 m past the exit');
+  const rx = lv0.arena.x0 + 2, hr = lv0.height(rx);
+  const r2 = verify(new Edited(1, (c) => { c.boxes.push({ cx: rx, cy: hr + 1.2, hx: 0.5, hy: 0.4, kind: 'step' }); }, 'forest', LevelData.indexAt(rx)));
+  assert.ok(!r2.ok && /respawn point/.test(r2.why), 'verifier passed a block over the arena respawn');
+  const lc = new LevelData(1, 'core'), nx = lc.restSpots().find((x) => x > lc.arena.x0 / 2) ?? lc.arena.x0 - 20;
+  const r3 = verify(new Edited(1, (c) => {
+    const k0 = Math.round((nx - 1 - c.x0) / STEP), k1 = Math.round((nx + 1 - c.x0) / STEP), top = c.heights[k0];
+    for (let k = k0 + 1; k < k1; k++) c.heights[k] = top - 14;
+    c.pits.push({ x0: nx - 1, x1: nx + 1, floor: top - 14, ember: false });
+    c.boxes.push({ cx: nx, cy: top - 0.25, hx: 1.6, hy: 0.25, kind: 'bridge' });
+  }, 'core', LevelData.indexAt(nx)), true);
+  assert.ok(!r3.ok && /Nova orb/.test(r3.why), `verifier passed the Nova orb hanging over a bridged pit: ${!r3.ok && r3.why}`);
+  console.log(`check-level: rejects ${[r1, r2, r3].map((r) => (r as { why: string }).why).join('; ')}`);
 }
 for (const [what, edit] of mustFail) {
   const r = verify(new Edited(1, edit));

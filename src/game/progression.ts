@@ -59,7 +59,13 @@ export interface ProgressionJSON {
   done?: boolean;
   /** New Game Plus round (0: a first run): upgrades carried over, enemies denser. */
   ng?: number;
+  /** Write count of this run (v2): a save never replaces one with a higher revision (another tab, a newer handoff). */
+  rev?: number;
 }
+
+/** New Game Plus rounds are capped: each adds a full set of enemies. */
+export const MAX_NG = 8;
+const BOSS_POWER = { forest: 'dash', city: 'arc', caverns: 'well', peaks: 'dilation', core: 'nova' } as const;
 
 export class Progression {
   /** Motes to spend at a shrine. */
@@ -82,6 +88,8 @@ export class Progression {
   /** The ending has been reached (New Game Plus is offered), and which New Game Plus round this run is. */
   done = false;
   ng = 0;
+  /** Revision: raised by every write, compared before writing. */
+  rev = 0;
   /** Enemy density multiplier: each New Game Plus round adds one more of every enemy. */
   get density(): number { return 1 + this.ng; }
 
@@ -111,12 +119,12 @@ export class Progression {
   }
 
   toJSON(): ProgressionJSON {
-    return { v: 2, seed: this.seed, bossDown: this.bossDown, biome: this.biome, checkpoint: this.checkpoint, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken], done: this.done, ng: this.ng };
+    return { v: 2, seed: this.seed, bossDown: this.bossDown, rev: this.rev, biome: this.biome, checkpoint: this.checkpoint, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken], done: this.done, ng: this.ng };
   }
 
   /** A saved run, validated field by field: anything malformed falls back to its default rather than reaching the
    * generator or Rapier (a string checkpoint once gave NaN heights). Throws only on an unknown version. */
-  static fromJSON(j: ProgressionJSON): Progression {
+  static fromJSON(j: ProgressionJSON, v1Seed = 1): Progression {
     if (!j || (j.v !== 1 && j.v !== 2)) throw new Error(`progression save version ${j?.v}`);
     const num = (v: unknown, d: number, min = 0) => (typeof v === 'number' && Number.isFinite(v) && v >= min ? v : d);
     const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
@@ -124,11 +132,14 @@ export class Progression {
     p.motes = Math.floor(num(j.motes, 0)); p.total = Math.max(p.motes, Math.floor(num(j.total, 0)));
     p.biome = (['forest', 'city', 'caverns', 'peaks', 'core'] as const).find((b) => b === j.biome) ?? 'forest';
     p.checkpoint = typeof j.checkpoint === 'number' && Number.isFinite(j.checkpoint) ? j.checkpoint : undefined;
-    p.seed = Number.isInteger(j.seed) && j.seed! >= 1 && j.seed! <= 2147483647 ? j.seed! : 1;
-    p.bossDown = j.bossDown === true;
+    const okSeed = (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 2147483647;
+    p.seed = okSeed(j.seed) ? j.seed! : j.v === 1 && okSeed(v1Seed) ? v1Seed : 1; // v1 kept no seed: the URL's
     p.upgrades = {};
     if (j.upgrades && typeof j.upgrades === 'object') for (const [k, v] of Object.entries(j.upgrades)) if (UPGRADES.some((u) => u.id === k)) p.upgrades[k] = Math.floor(num(v, 0));
-    p.powers = new Set(strs(j.powers)); p.relit = new Set(strs(j.relit)); p.taken = new Set(strs(j.taken)); p.done = j.done === true; p.ng = Math.floor(num(j.ng, 0));
+    p.powers = new Set(strs(j.powers)); p.relit = new Set(strs(j.relit)); p.taken = new Set(strs(j.taken)); p.done = j.done === true; p.ng = Math.min(MAX_NG, Math.floor(num(j.ng, 0)));
+    // v1 kept no boss flag: a biome's boss is down when the power it yields is held (the core's Heart ends the run).
+    p.bossDown = j.v === 2 ? j.bossDown === true : p.biome !== 'core' && p.powers.has(BOSS_POWER[p.biome]);
+    p.rev = Math.floor(num(j.rev, 0));
     return p;
   }
 
@@ -142,7 +153,7 @@ export class Progression {
    * powers to be won again, the enemies denser. */
   newGamePlus(): Progression {
     const p = new Progression();
-    p.upgrades = { ...this.upgrades }; p.motes = this.motes; p.total = this.total; p.ng = this.ng + 1; p.seed = this.seed;
+    p.upgrades = { ...this.upgrades }; p.motes = this.motes; p.total = this.total; p.ng = Math.min(MAX_NG, this.ng + 1); p.seed = this.seed; p.rev = this.rev;
     return p;
   }
   /** Enters the core: the Tempest is dead, so all four earlier powers are held. */

@@ -83,3 +83,20 @@ const run = (g: Game, n: number, inp: Partial<RawInput> = {}) => { for (let i = 
   assert.equal(m.despawnFar(500, 60) + over, 40, 'drops left behind are banked, none lost');
 }
 console.log('check-review-game: 19 kills, Overcharge, drops banked; 7 respawn clears swing/Nova, Phoenix on pits; 8 presses survive hit-stop');
+
+// Review 2, A19: Overcharge doubles the Heart's direct Nova; Prism splits the dash into three heights.
+{
+  const g = make(); g.novaLevel = 1; g.ups.add('overcharge');
+  const dmg: number[] = [];
+  g.boss = new Proxy({ nova: (_x: number, _y: number, _r: number, d: number) => { dmg.push(d); }, strike: () => 0, s: { mode: 'fight', hp: 99, x: 0 } } as Record<string, unknown>, { get: (t, k: string) => k in t ? t[k] : () => 0 }) as never;
+  run(g, Math.ceil(novaCharge(1) * 60) + 5, { nova: true }); run(g, 3);
+  assert.ok(dmg.length === 1 && dmg[0] === NOVA.damage * 2, `Overcharge doubles the Heart's Nova: ${dmg}`);
+}
+{
+  const g = make(); g.dashUnlocked = true; g.ups.add('prism');
+  const ys = new Set<number>();
+  g.enemies = new Proxy({ strike: (_a: number, _b: number, y: number) => { ys.add(+y.toFixed(2)); return 0; }, list: [] } as Record<string, unknown>, { get: (t, k: string) => k in t ? t[k] : () => 0 }) as never;
+  run(g, 1, { dash: true }); run(g, 20);
+  assert.ok(ys.size >= 3, `Prism splits the dash into three heights: ${[...ys]}`);
+}
+console.log('check-review-game: Overcharge on the Heart, Prism on the dash');
