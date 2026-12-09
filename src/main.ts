@@ -88,9 +88,13 @@ function loadSave(): Progression | null {
   const a = h ? parseRun(decodeURIComponent(h)) : null, b = storedRun();
   return a && (!b || a.rev > b.rev) ? a : b;
 }
-const saved = q.get('biome') ? null : loadSave();
+// ?fresh=1: a New Game. The old run stays stored until this one's first save replaces it (a reload before then can still
+// Continue it); the flag leaves the URL at once so a later reload loads the new run.
+const fresh = q.get('fresh') === '1';
+if (fresh) { const u = new URL(location.href); u.searchParams.delete('fresh'); history.replaceState(null, '', u); }
+const saved = q.get('biome') || fresh ? null : loadSave();
 const progression = saved ?? new Progression(); // motes, upgrades and powers: see the motes section below
-if (!saved) progression.seed = urlSeed;
+if (!saved) { progression.seed = urlSeed; progression.rev = storedRun()?.rev ?? 0; } // revisions only rise, across runs too
 const seed = progression.seed;
 if (q.get('biome') === 'city') progression.enterCity();
 if (q.get('biome') === 'caverns') { progression.enterCity(); progression.enterCaverns(); }
@@ -108,9 +112,9 @@ let staleRun = false, autoSaveT = 0, autoSig = '';
 const save = (): boolean => {
   if (staleRun) return true;
   const on = storedRun();
-  if (on && on.rev > progression.rev && on.seed === progression.seed) { staleRun = true; logEvent('staleSave', { mine: progression.rev, stored: on.rev }); return true; }
+  if (on && on.rev > progression.rev) { staleRun = true; logEvent('staleSave', { mine: progression.rev, stored: on.rev }); return true; }
   progression.rev++;
-  try { localStorage.setItem(SAVE_KEY, runJSON()); logEvent('save', { biome: progression.biome, checkpoint: progression.checkpoint, rev: progression.rev }); return true; } catch { logEvent('saveFailed'); return false; }
+  try { localStorage.setItem(SAVE_KEY, runJSON()); logEvent('save', { biome: progression.biome, checkpoint: progression.checkpoint, rev: progression.rev }); return true; } catch { progression.rev--; logEvent('saveFailed'); return false; }
 };
 
 declare global { interface Window { __lumen: { seed: number; ready: boolean; benchMeshes?: () => { label: string; ms: number }[]; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
@@ -468,7 +472,7 @@ const menu = new Menu(ft, ui, music, {
   },
   newGame: () => {
     // A loaded run is replaced: clear it and load a fresh forest.
-    if (saved || biome !== 'forest' || seed !== urlSeed) { try { localStorage.removeItem(SAVE_KEY); } catch { /* blocked */ } location.href = `${location.pathname}?${carry}seed=${urlSeed}&menu=0`; return; }
+    if (saved || biome !== 'forest' || seed !== urlSeed) { location.href = `${location.pathname}?${carry}seed=${urlSeed}&menu=0&fresh=1`; return; }
     started = true; menu.close(); gate = true; save();
   },
   continueGame: () => { started = true; menu.close(); gate = true; },
@@ -628,6 +632,7 @@ const hitP = spawnParams();
 // Progression and motes: level motes are placed by the generator (deterministic per seed) and spawn when near;
 // collected ids are kept, so they stay gone. Enemies drop two motes on death.
 const motes = new Motes(fx, scene);
+if (fresh && q.get('menu') === '0') save(); // the new run has begun: now it replaces the old one
 const relightFx = new RelightFx(fx, scene, (x) => world.ground.height(x), ({ forest: new THREE.Color(0.3, 0.48, 0.15), city: new THREE.Color(0.28, 0.42, 0.2), caverns: new THREE.Color(0.2, 0.42, 0.5), peaks: new THREE.Color(0.36, 0.44, 0.24), core: new THREE.Color(0.7, 0.36, 0.12) } as const)[biome]); // plants regrow: moss, weeds, glow-fronds, alpine grass, ember flowers
 const levelMotes: { id: string; x: number; y: number }[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) for (const x of world.level.chunk(i).motes) levelMotes.push({ id: `${biome === 'forest' ? '' : biome + ':'}m${x.toFixed(2)}`, x, y: world.level.height(x) + 1.1 });

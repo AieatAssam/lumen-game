@@ -40,6 +40,28 @@ await scenario('C1 stale tab', { stored: run({ rev: 3 }) }, async ({ page, ready
   check('C1: a stale tab never writes over a newer revision', s.biome === 'city' && s.rev === 99, `stored ${s.biome} rev ${s.rev}`);
 });
 
+await scenario('C1 menu keeps the campaign', { stored: run({ biome: 'peaks', rev: 7, powers: ['dash', 'arc', 'well'] }) }, async ({ page, ready, storedRun }) => {
+  await page.goto(`${base}?tier=low`); await ready(); await page.waitForTimeout(800);
+  await page.keyboard.press('Enter'); await page.waitForTimeout(800); // one careless Enter: Continue
+  check('C1: with a save, Enter on the menu continues it', (await page.evaluate(() => window.__lumen.screen())) === null && (await storedRun()).biome === 'peaks');
+  await page.goto(`${base}?tier=low&r=1`); await ready(); await page.waitForTimeout(800);
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+  await page.keyboard.press('Enter'); await page.waitForTimeout(800); // the confirm screen defaults to Back
+  check('C1: New Game asks first; Enter on the question keeps the run', (await page.evaluate(() => window.__lumen.screen())) === 'main' && (await storedRun()).biome === 'peaks');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+  await page.waitForURL(/seed=/); await ready(); await page.waitForTimeout(500);
+  const s = await storedRun();
+  check('C1: confirmed, the new run replaces the old one with a higher revision', s.biome === 'forest' && s.rev > 7 && !page.url().includes('fresh'), `${s.biome} rev ${s.rev} `);
+});
+
+await scenario('C1 old tab vs a newer run of another seed', { stored: run({ rev: 3 }) }, async ({ page, ready, pt, storedRun }) => {
+  await page.goto(`${base}?menu=0&tier=low`); await ready();
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k)), seed: 9, rev: 4 })), KEY);
+  await pt(() => window.__lumen.pt.save());
+  check('C1: a stale tab does not overwrite a newer run with another seed', (await storedRun()).seed === 9);
+});
+
 await scenario('B2 fragment vs newer save', { stored: run({ biome: 'caverns', rev: 10, powers: ['dash', 'arc'] }) }, async ({ page, ready, pt }) => {
   await page.goto(`${base}?menu=0&tier=low#run=${encodeURIComponent(run({ biome: 'city', rev: 5, powers: ['dash'] }))}`); await ready();
   check('B2: an older fragment loses to the newer save', (await pt(() => window.__lumen.pt.biome)) === 'caverns');

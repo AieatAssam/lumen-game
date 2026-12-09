@@ -8,7 +8,7 @@ import type { ShrineRow } from '../game/upgrades';
 // Menus over the live scene. Layout is fire text in WebGL; transparent <button>s sit on the same rectangles,
 // so mouse and touch work and screen readers see real controls. Keyboard and gamepad go through handle().
 
-export type Screen = 'main' | 'pause' | 'controls' | 'settings' | 'shrine';
+export type Screen = 'main' | 'pause' | 'controls' | 'settings' | 'shrine' | 'confirm';
 interface Item { text: () => string; act: () => void; enabled?: () => boolean; adjust?: (d: number) => void }
 /** Shrine hooks: the upgrade rows, the mote count, and a purchase (the menu rebuilds after it). */
 export interface ShrineHooks { rows(): ShrineRow[]; motes(): number; buy(id: string): void }
@@ -78,8 +78,14 @@ export class Menu {
     const back: Item = { text: () => 'Back', act: () => this.back() };
     switch (screen) {
       case 'main': return [
-        { text: () => 'New Game', act: () => this.hooks.newGame() },
-        { text: () => 'Continue', enabled: () => this.hooks.canContinue(), act: () => this.hooks.continueGame() },
+        // With a run saved, Continue comes first (the default), and New Game asks before it replaces that run.
+        ...(this.hooks.canContinue() ? [
+          { text: () => 'Continue', act: () => this.hooks.continueGame() },
+          { text: () => 'New Game', act: () => this.go('confirm') },
+        ] : [
+          { text: () => 'New Game', act: () => this.hooks.newGame() },
+          { text: () => 'Continue', enabled: () => false, act: () => {} },
+        ]),
         ...(this.hooks.canNewGamePlus?.() ? [{ text: () => 'New Game Plus', act: () => this.hooks.newGamePlus?.() }] : []),
         { text: () => 'Controls', act: () => this.go('controls') },
         { text: () => 'Settings', act: () => this.go('settings') },
@@ -91,6 +97,7 @@ export class Menu {
         { text: () => 'Quit to menu', act: () => this.hooks.quit() },
       ];
       case 'controls': return [back];
+      case 'confirm': return [back, { text: () => 'Begin anew, the saved run is lost', act: () => this.hooks.newGame() }];
       case 'shrine': {
         const sh = this.hooks.shrine!;
         return [
@@ -184,7 +191,7 @@ export class Menu {
       const px = Math.min(168, Math.max(46, w * 0.16), h * 0.2);
       this.addLabel('LUMEN', px, w / 2, h * 0.3, s, 1);
     } else {
-      const title = { pause: 'PAUSED', controls: 'CONTROLS', settings: 'SETTINGS', shrine: 'SHRINE' }[this.screen!] ?? '';
+      const title = { pause: 'PAUSED', controls: 'CONTROLS', settings: 'SETTINGS', shrine: 'SHRINE', confirm: 'START OVER?' }[this.screen!] ?? '';
       this.addLabel(title, Math.min(72, Math.max(24, small * 0.07), h * 0.09), cx, phoneShrine ? h * 0.08 : h * 0.14, s, 1);
     }
     this.ft.setDim(this.screen === 'main' && w > h ? 0.5 : 0.72, cx / w, 0.45);
