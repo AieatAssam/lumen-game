@@ -142,7 +142,7 @@ export class Game {
   onTeleport?: (x: number) => void;
   constructor(private readonly ground: Ground, private readonly player: Player, private readonly camera: THREE.PerspectiveCamera, startX: number) {
     this.phys = new Physics(startX, ground.height(startX));
-    this.checkpoint = this.safeX = startX;
+    this.checkpoint = this.safeX = startX; this.safeY = ground.height(startX) + CHAR_FOOT;
     // Rest spots, and the boss arena's own checkpoint just inside its entrance.
     this.rests = [...ground.level.restSpots(), ground.level.arena.x0 + 2].sort((a, b) => a - b);
     ground.lifts = this.lifts;
@@ -227,7 +227,7 @@ export class Game {
       this.struck = true;
       const f = this.facing, sx = this.x + f * 0.2, ex = this.x + f * COMBAT.attackRange;
       for (const dy of prismBeams(this.ups.has('prism'))) { // Prism: two more beams, above and below (one strike id: each foe once)
-        const y = this.y + 0.2 + dy;
+        const y = this.y + 0.2 + dy; // needs.ts SWING_Y: the same height above the feet
         const n = (this.enemies?.strike(sx, ex, y, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0)
           + (this.flyers?.strike(sx, ex, y, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0)
           + (this.boss?.strike(sx, ex, y, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0);
@@ -250,7 +250,9 @@ export class Game {
     this.x = r.x; this.y = r.y;
     // Falling into a pit kills; reaching a rest spot on foot makes it the checkpoint.
     if (this.y - CHAR_FOOT < this.ground.killY(this.x)) { this.die(); this.tick++; return; }
-    if (this.move.grounded) this.safeX = this.x;
+    // The last footing, as a full position on the surface actually stood on (a bridge, a platform: not the pit bed
+    // below it). A lift's deck is not kept: it moves on, over the lava.
+    if (this.move.grounded && !this.lifts.some((L) => Math.abs(L.l.cx - this.x) < L.l.hx + 0.3 && Math.abs(this.y - CHAR_FOOT - L.top) < 0.3)) { this.safeX = this.x; this.safeY = this.y; }
     // Crossed, on the ground or not (a jump-dash spends a whole checkpoint window in the air): the checkpoint holds,
     // and where it puts the figure back is resolved to safe ground.
     for (const rx of this.rests) if (rx > this.restPassed && rx > this.checkpoint && this.x >= rx - 1.5) { this.restPassed = rx; this.checkpoint = this.safeAt?.(rx) ?? rx; this.onCheckpoint?.(this.checkpoint); }
@@ -427,25 +429,25 @@ export class Game {
     logEvent('death', { x: +this.x.toFixed(1), y: +this.y.toFixed(1), hp: this.combat.hp, boss: this.boss?.s.mode });
     this.impact(this.x, this.y, 0.6, 'hurt'); this.onHurt?.();
     if (!phoenixSaves(this.ups)) { this.respawn(); return; }
-    this.respawn(this.ground.height(this.safeX) > this.ground.killY(this.safeX) + 0.3 ? this.safeX : this.checkpoint); // never onto a lift's lava
+    this.respawn(this.safeX, this.safeY);
     this.hitStop = 0.08; this.trauma = 1;
     this.onPhoenix?.(this.x, this.y);
   }
   /** Last x the figure stood on solid ground (Phoenix's revive point after a pit). */
-  safeX = 0;
+  safeX = 0; safeY = 0;
 
   /** Back to the checkpoint (or x) with full health and a short invulnerability window. Everything transient (a coiled
    * swing, a Nova charge, wall contact, buffered presses, hit-stop) ends here: nothing crosses the death. */
   /** Respawns so far (a tick that caused one ends early). */
   respawns = 0;
-  respawn(at = this.checkpoint): void {
+  respawn(at = this.checkpoint, onY?: number): void {
     this.respawns++;
-    const x = at, y = this.ground.height(x) + CHAR_FOOT;
+    const x = at, y = onY ?? this.ground.height(x) + CHAR_FOOT;
     this.onTeleport?.(x);
     this.player.reset(x);
     this.phys.teleport(x, y);
-    this.x = this.prevX = x; this.y = this.prevY = y;
-    this.camX = this.prevCamX = x; this.camY = this.prevCamY = this.ground.height(x) + 1.7;
+    this.x = this.prevX = x; this.y = this.prevY = y; this.safeX = x; this.safeY = y;
+    this.camX = this.prevCamX = x; this.camY = this.prevCamY = y - CHAR_FOOT + 1.7;
     this.move.vx = 0; this.move.vy = 0; this.knock = 0;
     resetCombat(this.combat);
     this.combat.invuln = COMBAT.invulnTime;
@@ -487,6 +489,11 @@ export class Game {
     this.camVY += (k * (ty - this.camY) - c * this.camVY) * DT;
     this.camX += this.camVX * DT;
     this.camY += this.camVY * DT;
+    // A hard limit, every frame (slides, jumps, a turned phone): the feet, and in a boss fight the arena floor where
+    // its warnings and cues are drawn, stay inside the frame's lower edge, whatever the spring or the framing wants.
+    const m = Math.min(0.9, this.viewHalfH * 0.3), inArena = !!this.boss && this.x > this.ground.level.arena.x0 - 4, floor = inArena ? Math.min(this.boss!.floor, this.y - CHAR_FOOT) : this.y - CHAR_FOOT;
+    const lim = floor + this.viewHalfH - m;
+    if (this.camY > lim) { this.camY = lim; this.camVY = Math.min(0, this.camVY); }
   }
 
   /** Writes the interpolated player and camera state. Call once per display frame. */

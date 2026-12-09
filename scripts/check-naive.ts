@@ -73,3 +73,14 @@ console.log('check-naive: a 5 m Well 4 m off-centre brings the Tempest and the H
 // Review 9: the Tempest's 'strike' line only when a ground swing would land (the game's hit test), not at 2.72 m.
 { const s = newTempest(100, 1); s.mode = 'stagger'; s.y = 2.72; const hi = bossNeed('peaks', s, true)?.id; s.y = 1.6; const lo = bossNeed('peaks', s, true)?.id;
   assert.ok(hi !== 'tempest-low' && lo === 'tempest-low', `heart 2.72 m: ${hi}; 1.6 m: ${lo}`); console.log(`check-naive: Tempest heart 2.72 m says ${hi}, 1.6 m says ${lo}`); }
+// Review 10: at every heart height, 'strike' is said exactly when a grounded swing, at the game's real height above the
+// floor (the body centre CHAR_FOOT over the feet, + 0.2: 0.82 m), lands; the review's 2.38 m heart is not one.
+{ const { CHAR_FOOT } = await import('../src/game/controller.ts'); let wrong = '';
+  for (const mode of ['grounded', 'downed', 'stagger'] as const) for (let y = 0.4; y <= 4; y += 0.02) {
+    const s = newTempest(100, 1); s.mode = mode; s.t = 0.01; s.y = y; const says = bossNeed('peaks', s, true)?.id === 'tempest-low';
+    const lands = hitTempest({ ...s }, s.x - COMBAT.attackRange, s.x + COMBAT.attackRange, CHAR_FOOT + 0.2, 1, 7) > 0;
+    if (says !== lands) wrong ||= `${mode} at ${y.toFixed(2)} m: says strike ${says}, a swing lands ${lands}`;
+  }
+  const s = newTempest(100, 1); s.mode = 'stagger'; s.t = 0.01; s.y = 2.38;
+  assert.ok(!wrong && bossNeed('peaks', s, true)?.id !== 'tempest-low', wrong || 'the 2.38 m heart says strike');
+  console.log('check-naive: the Tempest says strike exactly where a real-height grounded swing lands (0.4-4 m, three modes)'); }

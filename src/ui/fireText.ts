@@ -122,6 +122,8 @@ export class FireLabel {
   readonly under: THREE.Mesh;
   readonly width: number;
   readonly height: number;
+  /** The text's size, CSS px. */
+  px = 0;
   private readonly mat: THREE.ShaderMaterial;
   private readonly umat: THREE.ShaderMaterial;
   private readonly textures: THREE.Texture[];
@@ -133,17 +135,18 @@ export class FireLabel {
     const probe = document.createElement('canvas').getContext('2d')!;
     probe.font = font;
     const pad = cssPx * ss * 0.6;
-    const tw = Math.ceil(probe.measureText(text).width + pad * 2);
-    const th = Math.ceil(cssPx * ss * 1.5 + pad * 2);
+    // Lines (a wrapped prompt): each centred, one line height apart.
+    const lines = text.split('\n'), lw = lines.map((t) => probe.measureText(t).width), lineH = cssPx * ss * 1.3, maxW = Math.max(...lw);
+    const tw = Math.ceil(maxW + pad * 2);
+    const th = Math.ceil(cssPx * ss * 1.5 + lineH * (lines.length - 1) + pad * 2);
     const base = pad + cssPx * ss * 1.1;
     const sharp = document.createElement('canvas'), soft = document.createElement('canvas');
     sharp.width = soft.width = tw; sharp.height = soft.height = th;
     const s = sharp.getContext('2d')!, f = soft.getContext('2d')!;
     s.font = f.font = font;
     s.fillStyle = '#fff'; s.textBaseline = f.textBaseline = 'alphabetic';
-    s.fillText(text, pad, base);
     f.shadowColor = '#fff'; f.shadowBlur = cssPx * ss * 0.9; f.fillStyle = '#fff';
-    f.fillText(text, pad, base); f.fillText(text, pad, base);
+    lines.forEach((t, k) => { const x = pad + (maxW - lw[k]) / 2, y = base + k * lineH; s.fillText(t, x, y); f.fillText(t, x, y); f.fillText(t, x, y); });
 
     const tex = (c: HTMLCanvasElement) => {
       const t = new THREE.CanvasTexture(c);
@@ -152,7 +155,7 @@ export class FireLabel {
     };
     const sharpTex = tex(sharp), softTex = tex(soft);
     this.textures = [sharpTex, softTex];
-    this.width = tw / ss; this.height = th / ss;
+    this.width = tw / ss; this.height = th / ss; this.px = cssPx;
     const big = THREE.MathUtils.clamp((cssPx - 18) / 50, 0, 1);
 
     this.mat = new THREE.ShaderMaterial({

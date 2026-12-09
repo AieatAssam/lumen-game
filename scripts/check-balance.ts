@@ -74,3 +74,19 @@ import { newCombatState as newCombat, tickCombat, tryAttack } from '../src/game/
   for (let r = 1; r <= 3; r++) assert.ok(per[r] > per[r - 1], `Quick Recovery ${r} strikes no faster than ${r - 1}: ${per.join(', ')} strikes in 10 s`);
   console.log(`check-balance: Quick Recovery 0-III strike ${per.join(', ')} times in 10 s`);
 }
+// Review 11: three casts of Time Dilation in a row each strike an open boss (the beat restarts with every cast).
+import { tickDilation, newDilation } from '../src/game/combat.ts';
+{
+  const d = newDilation(); d.level = 3; let id = 0; const nextId = () => ++id;
+  const s = newHeart(100, 1); s.mode = 'open'; s.t = 0; s.y = HEART.low;
+  const per: number[] = [];
+  for (let cast = 0; cast < 3; cast++) {
+    let dealt = 0; s.open = undefined;
+    tickDilation(d, 1 / 60, true, true, s.x, s.y, nextId);
+    for (let k = 0; k < 60 * 12 && (k < 2 || d.t >= 0); k++) { tickDilation(d, 1 / 60, false, true, s.x, s.y, nextId); if (d.t >= 0) dealt += hitHeart(s, s.x - 1, s.x + 1, s.y, 0.01, d.bossId ?? -1); }
+    for (let k = 0; k < 60 * 11; k++) tickDilation(d, 1 / 60, false, true, s.x, s.y, nextId); // the cooldown passes
+    per.push(dealt);
+  }
+  assert.ok(per.every((x) => x > 0), `Time Dilation casts dealt ${per.join(', ')} to an open boss`);
+  console.log(`check-balance: three Time Dilation casts in a row each strike the open Heart (${per.map((x) => x.toFixed(2)).join(', ')})`);
+}

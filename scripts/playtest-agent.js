@@ -38,10 +38,12 @@
     const pt = window.__lumen?.pt; if (!pt) return;
     const g = pt.game, lv = pt.level, x = g.x, mv = g.move;
     A.ticks++;
-    if (A.ticks > 30 && sessionStorage.getItem('pt.quit')) { // continued: back in play (counted only through the main menu)
-      if (sessionStorage.getItem('pt.quitMenu')) sessionStorage.setItem('pt.quitsDone', String(Number(sessionStorage.getItem('pt.quitsDone') || 0) + 1));
+    // A quit asked for stays asked until the main menu is reached (play ticks before the pause menu shows never erase
+    // it); back in play after the menu, it counts. A pause that did not take is pressed again.
+    if (A.ticks > 30 && sessionStorage.getItem('pt.quitMenu')) {
+      sessionStorage.setItem('pt.quitsDone', String(Number(sessionStorage.getItem('pt.quitsDone') || 0) + 1));
       sessionStorage.removeItem('pt.quit'); sessionStorage.removeItem('pt.quitMenu');
-    }
+    } else if (A.ticks > 120 && sessionStorage.getItem('pt.quit') && !sessionStorage.getItem('pt.quitMenu')) { A.ticks = 0; tap(K.pause); }
     if (A.quiet > 0) { A.quiet--; for (const c of [...held]) key(c, false); return; } // let go after a menu: the resume gate waits for it
     // Stall bookkeeping: progress is the furthest x.
     const deaths = pt.events.filter((e) => e.type === 'respawn').length;
@@ -56,7 +58,7 @@
     const arena = pt.arena, inArena = x > arena.x0 - 1 && pt.boss.s.mode !== 'dead' && !pt.progression.bossDown;
     const o = { left: false, right: false, jump: false, attack: false, dash: false, arc: false, well: false, time: false, nova: false };
     // QUITS=1: every ~75 s of play outside a fight, Quit to menu and Continue (the save must carry everything).
-    if (cfg.quits && !inArena && mv.grounded && g.simTime > (A.nextQuit ??= g.simTime + 75)) { A.nextQuit = g.simTime + 75; sessionStorage.setItem('pt.quit', '1'); tap(K.pause); out(o); return; }
+    if (cfg.quits && !inArena && mv.grounded && g.simTime > (A.nextQuit ??= g.simTime + 75)) { A.nextQuit = g.simTime + 75; sessionStorage.setItem('pt.quit', '1'); sessionStorage.setItem('pt.quitsAsked', String(Number(sessionStorage.getItem('pt.quitsAsked') || 0) + 1)); A.ticks = 0; tap(K.pause); out(o); return; }
     if (inArena && style === 'naive') { naiveFight(pt, g, o); out(o); return; }
     if (inArena) {
       Object.assign(o, fromRaw(pt.bossInput(t)));

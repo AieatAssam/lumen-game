@@ -127,11 +127,32 @@ await scenario('r10 major 3: a jump-dash through every positional trigger regist
   }
 });
 
-await scenario('r10 major 4: the first gap a jump cannot cross is taught before it', {}, async ({ page, ready, pt }) => {
-  await page.goto(`${base}?menu=0&tier=low&biome=caverns&seed=1&dash=1&r=teach`); await ready(); await page.waitForTimeout(800);
-  const g = await pt(() => { const p = window.__lumen.pt, g = p.level.dashGaps()[0]; p.game.respawn(g[0] - 10); return g; });
-  let txt = ''; for (let i = 0; i < 30 && !/Too far/.test(txt); i++) { await page.waitForTimeout(200); txt = await pt(() => window.__lumen.pt.promptText); }
-  check(`r10 major 4: before the gap at ${g[0]}-${g[1]} the prompt says jump, then dash in the air`, /Too far to jump/.test(txt), txt);
+await scenario('r10/r11 major: lessons follow the route: the right technique before each crossing, Strike before the first foes', {}, async ({ page, ready, pt }) => {
+  const at = async (biome, x, want, not) => {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=1&r=teach${x}`); await ready(); await page.waitForTimeout(800);
+    await pt((x) => window.__lumen.pt.game.respawn(x), x);
+    let txt = '', hit = false; for (let i = 0; i < 25; i++) { await page.waitForTimeout(200); txt = await pt(() => window.__lumen.pt.promptText); if (want.test(txt)) { hit = true; break; } }
+    return { txt, ok: hit && !(not && not.test(txt)) };
+  };
+  await page.goto(`${base}?menu=0&tier=low&biome=caverns&seed=1&r=teach64`); await ready(); await page.waitForTimeout(800);
+  await pt(() => window.__lumen.pt.game.respawn(64)); let seen72 = [];
+  for (let i = 0; i < 20; i++) { await page.waitForTimeout(200); seen72.push(await pt(() => window.__lumen.pt.promptText)); }
+  check('r11: before the caverns crystal bridge at 72, no jump-dash lesson (4 s)', !seen72.some((t) => /Too far/.test(t)), [...new Set(seen72)].join(' | '));
+  const b = await at('caverns', 646, /Too far to jump/); check('r11: before the caverns chasm at 654, the jump-dash lesson', b.ok, b.txt);
+  const c = await at('core', 64, /rafts/, /Too far/); check('r11: before the core channel at 73-81, the lift lesson, never jump-dash', c.ok, c.txt);
+  // The forest's first foes, jump held throughout from the start: Strike is on screen before the first one is met.
+  await page.goto(`${base}?menu=0&tier=low&biome=forest&seed=1&r=strike`); await ready(); await page.waitForTimeout(800);
+  const first = await pt(() => Math.min(...window.__lumen.pt.crawlerXs()));
+  await page.keyboard.down('ArrowRight'); await page.keyboard.down('Space');
+  let said = false, hurt = false;
+  for (let i = 0; i < 200 && !hurt; i++) {
+    await page.waitForTimeout(50);
+    const r = await pt((fx) => { const p = window.__lumen.pt; return { t: p.promptText, x: p.game.x, hp: p.game.combat.hp, max: p.game.maxHp ?? 99 }; }, first);
+    if (/strike/i.test(r.t)) said = true;
+    if (r.x > first - 1.5 || r.hp < 5) hurt = true;
+  }
+  await page.keyboard.up('Space'); await page.keyboard.up('ArrowRight');
+  check(`r11: holding jump into the forest's first foes (x ${first.toFixed(1)}), Strike is taught before they are met`, said, `strike shown: ${said}`);
 });
 
 await scenario('r10 minor: a Well detonation and the burning field reach an open boss inside them, in every biome', {}, async ({ page, ready, pt }) => {
@@ -154,6 +175,58 @@ await scenario('r10 minor: a Well detonation and the burning field reach an open
     }
     check(`r10 minor ${biome}: the Well's detonation and the burning field hurt the open boss inside them`, out.well > 0 && out.burn > 0, JSON.stringify(out));
   }
+});
+
+await scenario('r10 minor: the tick a phase ends still counts for it (an Arc that fizzles as it ends; a Nova that lands as the Heart flares)', {}, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low&biome=caverns&arc=1&r=tick`); await ready(); await page.waitForTimeout(800);
+  await pt(() => { const p = window.__lumen.pt, s = p.boss.s; p.game.respawn(p.arena.x0 + 14); s.x = p.arena.x0 + 22; s.mode = 'sing'; s.t = 0.01; s.phase = 2; });
+  let id = ''; for (let i = 0; i < 20 && id !== 'geode-high'; i++) { await page.waitForTimeout(100); id = await pt(() => { window.__lumen.pt.boss.s.t = 0.01; return window.__lumen.pt.need?.id; }); }
+  await pt(() => { const p = window.__lumen.pt; p.game.arcCd = 3; p.boss.s.mode = 'idle'; p.boss.s.t = 0; }); // cast, and the phase ends, in one tick
+  await page.waitForTimeout(300);
+  const geode = await pt(() => window.__lumen.pt.needMissed());
+  await page.goto(`${base}?menu=0&tier=low&biome=core&nova=1&well=1&r=tick2`); await ready(); await page.waitForTimeout(800);
+  await pt(() => { const p = window.__lumen.pt, s = p.boss.s; p.game.respawn(p.arena.x0 + 14); s.x = p.arena.x0 + 20; s.mode = 'drift'; s.t = 0.01; });
+  let hid = ''; for (let i = 0; i < 20 && !hid.startsWith('heart-'); i++) { await page.waitForTimeout(100); hid = await pt(() => { window.__lumen.pt.boss.s.t = 0.01; return window.__lumen.pt.need?.id ?? ''; }); }
+  await pt(() => { window.__lumen.pt.game.nova.t = 0; window.__lumen.pt.boss.s.t = 0.01; }); await page.waitForTimeout(60);
+  await pt(() => { const p = window.__lumen.pt; p.game.nova.t = -1; p.boss.s.hp -= 3; p.boss.s.mode = 'flareTele'; p.boss.s.t = 0; }); // the Nova lands as drift ends in a flare
+  await page.waitForTimeout(300);
+  const heart = await pt(() => window.__lumen.pt.needMissed());
+  check('r10 minor: an Arc cast on the tick the Geode leaves its high opening is recorded as a miss with Arc', id === 'geode-high' && geode.some(([k, a]) => k === 'geode-high' && a === 'arc'), JSON.stringify({ id, geode }));
+  check('r10 minor: a Nova that hurt the Heart as its drift ended in a flare is a success, not a miss', hid.startsWith('heart-') && !heart.some(([k]) => k === hid), JSON.stringify({ hid, heart }));
+});
+
+await scenario('r11 major 5: Phoenix revives on the footing actually stood on (a bridge, beside a lift, at a lava lip), in every biome', {}, async ({ page, ready, pt }) => {
+  const found = {};
+  for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core']) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&r=phx`); await ready(); await page.waitForTimeout(800);
+    const spots = await pt(() => {
+      const p = window.__lumen.pt, o = {}; const C = [...Array(44).keys()].map((i) => p.level.chunk(i));
+      const b = C.flatMap((c) => c.boxes).find((b) => b.kind === 'bridge'); if (b) o.bridge = { x: b.cx, y: b.cy + b.hy };
+      const L = p.game.lifts[0]; if (L) o.lift = { x: L.l.cx, y: L.top, hx: L.l.hx };
+      const lava = C.flatMap((c) => c.pits).find((q) => q.water !== undefined && q.x0 > 60 && !p.game.lifts.some((L) => L.l.cx > q.x0 && L.l.cx < q.x1)); if (lava) o.lava = { x: lava.x0, y: p.level.height(lava.x0 - 1) };
+      return o;
+    });
+    for (const [kind, sp] of Object.entries(spots)) {
+      found[`${biome} ${kind}`] = true;
+      // Walk onto the footing (a bank first, for the lift), so the footing is recorded by standing, not by a respawn.
+      await pt(([sp, kind]) => { const g = window.__lumen.pt.game; g.ups.add('phoenix');
+        if (kind === 'lift') g.respawn(sp.x - sp.hx - 4); else if (kind === 'lava') g.respawn(sp.x - 4); else g.respawn(sp.x - 1.5, sp.y + 0.67); }, [sp, kind]);
+      await page.keyboard.down('ArrowRight');
+      const edge = kind === 'lift' ? sp.x - sp.hx - 1.5 : kind === 'lava' ? sp.x - 1.2 : sp.x;
+      await page.waitForFunction((e) => window.__lumen.pt.game.x > e, edge, { timeout: 4000 }).catch(() => {}); // as far as it walks
+      await page.keyboard.up('ArrowRight'); await page.waitForTimeout(300);
+      const at = await pt(() => ({ x: window.__lumen.pt.game.x, y: window.__lumen.pt.game.y }));
+      if (kind === 'lift') { await pt((sp) => { const g = window.__lumen.pt.game; g.phys.teleport(sp.x, sp.y + 0.7); g.x = sp.x; g.y = sp.y + 0.7; }, sp); await page.waitForTimeout(500); }
+      const n0 = await pt(() => window.__lumen.pt.game.respawns);
+      // The fall: dropped into what lies below, and the kill path takes it from there.
+      await pt(() => { const p = window.__lumen.pt, g = p.game; const y = p.level.killY(g.x) - 1; g.phys.teleport(g.x, y); g.y = y; }); // the game moves from its own x, y
+      await page.waitForFunction((n0) => window.__lumen.pt.game.respawns > n0, n0, { timeout: 8000 }).catch(() => {});
+      const rev = await pt(() => ({ x: +window.__lumen.pt.game.x.toFixed(2), y: +window.__lumen.pt.game.y.toFixed(2), n: window.__lumen.pt.game.respawns }));
+      const ok = rev.n > n0 && (kind === 'lift' ? Math.abs(rev.x - sp.x) > sp.hx && Math.abs(rev.x - sp.x) < 20 : Math.abs(rev.x - at.x) < 3 && Math.abs(rev.y - at.y) < 0.6);
+      check(`r11 major 5 ${biome}: Phoenix after a fall ${kind === 'lift' ? 'from a lift revives on the bank beside it' : kind === 'bridge' ? 'off a bridge revives on the bridge' : 'into lava revives at its lip'}`, ok, JSON.stringify({ sp, at, rev, n0 }));
+    }
+  }
+  check('r11 major 5: the sweep met a bridge in the caverns, a lift in the core, and lava', !!found['caverns bridge'] && !!found['core lift'] && Object.keys(found).some((k) => k.endsWith('lava')), JSON.stringify(Object.keys(found)));
 });
 
 await scenario('r7 major 2: power-ups and health through Quit and Continue', { stored: run({ upgrades: { energy: 3 }, rev: 2 }) }, async ({ page, ready, pt, storedRun }) => {

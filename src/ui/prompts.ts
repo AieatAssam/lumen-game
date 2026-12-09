@@ -3,6 +3,7 @@ import { FireText, FireLabel, styleForLuminance, safeInsets, safeX } from './fir
 import { actionKeys } from './menu';
 import type { Device } from '../game/input';
 import { LEVEL } from '../world/terrain';
+import type { Tech } from '../world/route';
 
 // Contextual prompts: one line at a time, shown when first relevant, faded once the player does the thing.
 // To teach a new power, add a trigger here: `when` says when it is relevant, `done` latches it off, `text` is the line.
@@ -37,10 +38,11 @@ export interface PromptCtx {
   gustNear?: boolean;
   /** The core: a gravity zone ahead, light or heavy (motes rise in a light one, cinders fall in a heavy one). */
   gravNear?: 'light' | 'heavy' | null;
-  /** The core: a lift is close. */
-  liftNear?: boolean;
-  /** A gap ahead that a jump alone falls short of. */
-  dashGapNear?: boolean;
+  /** The nearest crossing ahead on the level's route (world/route.ts) whose technique the player has not yet made
+   * such a crossing with: taught on approach. */
+  ahead?: Tech | null;
+  /** Metres to the nearest live foe ahead, if close. */
+  threat?: number;
   /** A boss phase's required action, worded with its keys (game/needs.ts): outranks every other line. */
   need?: string | null;
 }
@@ -54,13 +56,35 @@ export interface PromptTrigger {
 const nearWall = (c: PromptCtx) => Math.abs(c.x - LEVEL.wallX) < 9;
 const nearLedge = (c: PromptCtx) => c.x > LEVEL.ledgeX0 - 10 && c.x < LEVEL.ledgeX1 + 2;
 
-/** A label no wider than the screen: long lines shrink to fit a phone rather than run off its edges. */
+/** The smallest prompt text, in CSS px: below it a line wraps instead of shrinking. */
+export const MIN_PX = 13;
+/** A label no wider than w: a long line shrinks a little, then wraps at its gaps (the key groups first, then words),
+ * never below MIN_PX and never off the screen. */
 export function fitLabel(text: string, px: number, style: ConstructorParameters<typeof FireLabel>[2], w: number): FireLabel {
+  const room = w * 0.94;
   const l = new FireLabel(text, px, style);
-  if (l.width <= w * 0.94) return l;
-  const k = (w * 0.94) / l.width; l.dispose();
-  return new FireLabel(text, Math.max(10, Math.floor(px * k)), style);
+  if (l.width <= room) return l;
+  const k = room / l.width; l.dispose();
+  const p = Math.max(MIN_PX, Math.floor(px * k));
+  const one = new FireLabel(text, p, style); if (one.width <= room || p > MIN_PX) return one; one.dispose();
+  // Wrap: greedily, measuring each candidate line.
+  const words = text.split(/(?<=\S)(?=\s{3})|\s(?!\s)/).map((x) => x.trim()).filter(Boolean), out: string[] = [];
+  for (const wd of words) {
+    const cur = out.length ? `${out[out.length - 1]}  ${wd}` : wd, t = new FireLabel(cur, p, style), fits = t.width <= room; t.dispose();
+    if (out.length && fits) out[out.length - 1] = cur; else out.push(wd);
+  }
+  return new FireLabel(out.join('\n'), p, style);
 }
+
+/** The line for each way of crossing (the route's techniques). */
+export const CROSS: Record<Tech, (d: Device) => string> = {
+  walk: () => '',
+  jump: (d) => d === 'touch' ? 'Tap Jump to jump' : `${actionKeys('jump', d)}   jump`,
+  hold: (d) => `Hold ${actionKeys('jump', d)} for a higher jump`,
+  walljump: (d) => `Jump at the wall, then ${actionKeys('jump', d)} again on it to kick higher`,
+  lift: () => 'The basalt rafts rise and sink: ride them over the molten channel',
+  jumpdash: (d) => `Too far to jump:   ${actionKeys('jump', d)}   then   ${actionKeys('dash', d)}   in the air to cross`,
+};
 
 export const PROMPTS: PromptTrigger[] = [
   { id: 'need', when: (c) => !!c.need, done: 'need-never', text: (_d, c) => c.need! },
@@ -72,8 +96,10 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'phoenix', when: (c) => c.boon === 'phoenix', done: 'up-phoenix', text: () => 'Phoenix: fall once, and you rise again where you stand' },
   { id: 'move', when: () => true, done: 'move', text: (d) => d === 'touch' ? 'Drag your left thumb to move' : `${actionKeys('left', d)}  ${actionKeys('right', d)}   move` },
   { id: 'jump', when: (c) => c.seen.has('move'), done: 'jump', text: (d) => d === 'touch' ? 'Tap Jump to jump' : `${actionKeys('jump', d)}   jump` },
-  // Yields to the wall lessons and retires once they are learned: a player who always holds jump has no short hop to log.
-  { id: 'hold', when: (c) => c.seen.has('jump') && !c.seen.has('wallSlide') && !nearWall(c), done: 'shortHop', text: (d) => `Hold ${actionKeys('jump', d)} for a higher jump` },
+  // One rule for what comes next: a foe within a few metres first (Strike, before the fight), then the nearest crossing
+  // ahead whose technique has not yet been used to make such a crossing (the route's own classification of it).
+  { id: 'strikeNow', when: (c) => (c.threat ?? Infinity) < 7 && !c.seen.has('attack'), done: 'attack', text: (d) => d === 'touch' ? 'Tap Strike to strike outward with light' : `${actionKeys('attack', d)}   strike outward with light` },
+  { id: 'cross', when: (c) => !!c.ahead && (c.ahead !== 'jumpdash' || c.dashUnlocked), done: 'cross-never', text: (d, c) => CROSS[c.ahead!](d) },
   { id: 'slide', when: (c) => nearWall(c) && !c.seen.has('wallSlide'), done: 'wallSlide', text: () => 'Fall against the wall to slide down it' },
   { id: 'walljump', when: (c) => nearWall(c) && c.seen.has('wallSlide') && !c.seen.has('wallJump'), done: 'wallJump', text: (d) => `${actionKeys('jump', d)} on the wall to kick off it, no direction needed` },
   { id: 'ledge', when: (c) => nearLedge(c) && c.seen.has('wallJump') && !c.seen.has('ledge'), done: 'ledge', text: () => 'Jump up onto the ledge' },
@@ -87,8 +113,6 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'gust', when: (c) => !!c.gustNear, done: 'gust', text: (d) => `The gale gusts off the peaks: jump in the lull, or ${actionKeys('dash', d)} straight through` },
   { id: 'light', when: (c) => c.gravNear === 'light', done: 'light', text: () => 'Where the motes rise the core pulls lightly: jump, and you will soar' },
   { id: 'heavy', when: (c) => c.gravNear === 'heavy', done: 'heavy', text: () => 'Where the cinders fall the core pulls hard: short hops only' },
-  { id: 'dashGap', when: (c) => !!c.dashGapNear && c.dashUnlocked, done: 'dashGap', text: (d) => `Too far to jump:   ${actionKeys('jump', d)}   then   ${actionKeys('dash', d)}   in the air to cross` },
-  { id: 'lift', when: (c) => !!c.liftNear, done: 'lift', text: () => 'The basalt rafts rise and sink: ride them over the molten channel' },
   // With the boss down, the exit clue outranks the shrine lessons (they come back in the next biome).
   { id: 'mote', when: (c) => c.nearMote && !c.seen.has('mote') && !c.exitOpen, done: 'mote', text: () => 'Gather the light: walk into the motes' },
   { id: 'shrine', when: (c) => c.nearShrine && c.seen.has('mote') && !c.seen.has('shrine') && !c.exitOpen, done: 'shrine', text: (d) => d === 'touch' ? 'Tap Kindle to kindle the shrine' : `${actionKeys('interact', d)}   kindle the shrine` },
@@ -106,6 +130,8 @@ export function firstActive(c: PromptCtx): PromptTrigger | undefined {
 export class PromptHUD {
   private line?: FireLabel;
   private lineText = '';
+  /** Checks only: a line shown in place of the lessons. */
+  forced = '';
   private lineX = 0; private lineY = 0; private layW = 0; private layH = 0; private relaid = false;
   /** Screen rectangles to keep the line clear of (the touch buttons shown). */
   avoid: () => DOMRect[] = () => [];
@@ -113,6 +139,7 @@ export class PromptHUD {
   get rect(): { x: number; y: number; w: number; h: number } | null { return this.line ? { x: this.lineX - this.line.width / 2, y: this.lineY - this.line.height / 2, w: this.line.width, h: this.line.height } : null; }
   /** The line on screen (checks). */
   get text(): string { return this.line ? this.lineText : ''; }
+  get px(): number { return this.line?.px ?? 0; }
   private lineAlpha = 0;
   private opening?: FireLabel;
   private openingAlpha = 0;
@@ -152,7 +179,7 @@ export class PromptHUD {
     // Time on screen adds up per announcement across interruptions (a menu, a fight hiding it), so it is not shown afresh.
     if (want && READ_ONCE.has(want.id) && this.line && this.lineText === want.text(c.device, c)) { if ((this.readT += dt) > 6) { c.seen.add(want.done); this.readT = 0; } } else if (want && want.id !== this.readId) this.readT = 0;
     if (want) this.readId = want.id;
-    const text = want ? want.text(c.device, c) : '';
+    const text = this.forced || (want ? want.text(c.device, c) : '');
     // A resize or a phone turned: the line is laid out again for the new screen at once (not left where it was).
     if (this.line && (w !== this.layW || h !== this.layH)) { this.ft.remove(this.line); this.line = undefined; this.lineText = ''; this.relaid = true; }
     if (this.line && text !== this.lineText) {
@@ -162,21 +189,22 @@ export class PromptHUD {
       if (!this.line) {
         const si = safeInsets(), px = Math.min(30, Math.max(17, small * 0.034));
         if (c.device === 'touch') { // on a phone: the first band, from the middle up, with a wide gap between the touch buttons
-          const rs = this.avoid(), probe = fitLabel(text, px, style, w), lh = probe.height + 4; probe.dispose(); // the real line height
-          let best: [number, number, number] | undefined;
+          // Each band from the middle up: the label fitted (and wrapped) to the band's clear width, then tested again with
+          // its real height; the first that holds it whole, else the widest.
+          const rs = this.avoid(); let best: { l: FireLabel; x: number; y: number; room: number } | undefined;
+          const clear = (yy: number, lh: number) => { const hit = rs.filter((r) => r.bottom > yy - lh / 2 && r.top < yy + lh / 2);
+            return [Math.max(si.l, ...hit.filter((r) => r.left + r.width / 2 < w / 2).map((r) => r.right)) + 8, Math.min(w - si.r, ...hit.filter((r) => r.left + r.width / 2 >= w / 2).map((r) => r.left)) - 8]; };
           for (const y of h > w ? [0.66, 0.5, 0.4, 0.3, 0.2] : [0.5, 0.38, 0.27, 0.16]) {
-            const yy = h * y, hit = rs.filter((r) => r.bottom > yy - lh / 2 && r.top < yy + lh / 2);
-            const left = Math.max(si.l, ...hit.filter((r) => r.left + r.width / 2 < w / 2).map((r) => r.right)) + 8;
-            const right = Math.min(w - si.r, ...hit.filter((r) => r.left + r.width / 2 >= w / 2).map((r) => r.left)) - 8;
-            if (!best || right - left > best[1] - best[0]) best = [left, right, yy];
-            if (right - left >= w * 0.45) break;
+            const yy = h * y; let [l0, r0] = clear(yy, 30); const lab = fitLabel(text, px, style, (r0 - l0) / 0.94);
+            [l0, r0] = clear(yy, lab.height + 4); const room = r0 - l0 - lab.width;
+            if (room >= 0 && yy - lab.height / 2 >= si.t && yy + lab.height / 2 <= h - si.b) { best?.l.dispose(); best = { l: lab, x: (l0 + r0) / 2, y: yy, room }; break; }
+            if (!best || room > best.room) { best?.l.dispose(); best = { l: lab, x: (l0 + r0) / 2, y: yy, room }; } else lab.dispose();
           }
-          // The widest clear band (the line shrinks to its gap: a long lesson on a crowded landscape phone gets smaller, never covered).
-          this.line = fitLabel(text, px, style, (best![1] - best![0]) / 0.94); this.lineX = (best![0] + best![1]) / 2; this.lineY = best![2];
+          this.line = best!.l; this.lineX = best!.x; this.lineY = best!.y;
         }
         if (!this.line) { this.line = fitLabel(text, px, style, w - si.l - si.r); this.lineX = safeX(w / 2, this.line.width, w); this.lineY = c.device === 'touch' ? h * (h > w ? 0.66 : 0.5) : h - Math.max(70, h * 0.13); }
         // The same lesson back after something hid it (a menu, the shrine) is marked: a return, not a second show.
-        logEvent('prompt', { id: want!.id, ...(want!.id === this.lastShown ? { back: true } : {}) }); this.lastShown = want!.id;
+        const pid = want?.id ?? 'forced'; logEvent('prompt', { id: pid, ...(pid === this.lastShown ? { back: true } : {}) }); this.lastShown = pid;
         this.lineText = text; this.layW = w; this.layH = h;
         this.lineAlpha = this.relaid ? 1 : 0; this.relaid = false;
       }

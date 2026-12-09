@@ -7,6 +7,8 @@ import { buildCore, coreFx, type Core } from './world/core';
 import { textBiome } from './ui/fireText';
 import { WaterPass, waterQuality, setWaterSSR, waterMatCount } from './render/water';
 import { QUALITY, DynamicResolution, TARGET_MS, autoTier, setAutoTier, tierSetting, runtime, TIERS } from './render/quality';
+import { route, aheadTech, type Crossing } from './world/route';
+import { ENVELOPE } from './world/envelope';
 import { LevelData, normalizeSeed, START_X, LEVEL_CHUNKS, LEVEL_X1, type Biome } from './world/levelgen';
 import { fatal, probeCaps } from './render/caps';
 import { TouchControls } from './ui/touch';
@@ -22,7 +24,7 @@ import { CHAR_FOOT, initRapier } from './game/physics';
 import { LEVEL } from './world/terrain';
 import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
 import { Menu, actionKeys } from './ui/menu';
-import { fitLabel, PromptHUD } from './ui/prompts';
+import { fitLabel, PromptHUD, PROMPTS } from './ui/prompts';
 import { Music } from './audio/music';
 import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt, sfxWellBoom, sfxWellCast, sfxDilate, sfxNova, sfxNovaCharge, sfxFlare, sfxCinders, sfxPour } from './audio/sfx';
 import { WellFx } from './render/well';
@@ -292,7 +294,10 @@ async function runBiome(): Promise<() => void> {
   // Crawlers: every crawler of the level (they wake only inside the streamed window); demos place their own.
   const levelCrawlers: number[] = [];
   for (let i = 0; i < LEVEL_CHUNKS; i++) levelCrawlers.push(...world.level.chunk(i).crawlers);
-  const dashGaps = world.level.dashGaps(); // taught before the first: jump, then dash in the air
+  // The level's route and how each crossing on it is made (the verifier's own search: world/route.ts). A technique is
+  // learned when the player makes such a crossing that way; until then, the next crossing needing it is taught.
+  const crossings = demo ? [] : route(world.level);
+  let crossAt: Crossing | null = null, crossUsed = false, crossTakeoff = 0;
   // New Game Plus: denser packs, one more crawler (and flyer) beside every one for each round.
   const dense = (xs: number[], dx: number) => { const n = xs.length; for (let r = 1; r < progression.density; r++) for (let i = 0; i < n; i++) xs.push(xs[i] + dx * r); return xs; };
   dense(levelCrawlers, 1.3);
@@ -599,7 +604,7 @@ async function runBiome(): Promise<() => void> {
   applyBoons(); game.combat.hp = COMBAT.maxHealth; // made before the upgrades set the maximum: start full
   if (saved && progression.bossDown) { restoreBossDown(); if (biome === 'core') bossDeadT = 0; else { bossDeadT = 12; shrinePlace(boss.s.x); } }
   // The city follows the forest: its lessons are already learned, only Arc is still to come.
-  const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' || biome === 'core' ? ['well'] : []), ...(biome === 'core' ? ['arc', 'dilation'] : [])] : []);
+  const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', 'tech:jump', 'tech:hold', 'tech:walljump', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' || biome === 'core' ? ['well'] : []), ...(biome === 'core' ? ['arc', 'dilation'] : [])] : []);
   if (screenParam) menu.show(screenParam as 'main');
   else if (started) menu.close();
   else menu.show('main');
@@ -716,6 +721,7 @@ async function runBiome(): Promise<() => void> {
     // rim of a jump or a dash channel is seen before it is needed.
     const minAspect = 1.2, r = Math.PI / 180;
     camera.fov = camera.aspect >= minAspect ? baseFov : 2 * Math.atan(Math.tan(baseFov * r / 2) * minAspect / camera.aspect) / r;
+    game.viewHalfH = Math.abs(camera.position.z) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)); // at once on a resize or turn, before the next step
     touch.layout(window.innerWidth, window.innerHeight);
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -818,7 +824,20 @@ async function runBiome(): Promise<() => void> {
   (window.__lumen as unknown as Record<string, unknown>).pt = {
     game, level: world.level, arena, biome, boss, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
     drop, save, load: playtest.load, events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
-    get leaving() { return leaving; }, get promptText() { return promptHUD.text; }, get promptRect() { return promptHUD.rect; }, get tierDue() { return tierDue; }, screenY: (x: number, y: number) => { const v = new THREE.Vector3(x, y, 0).project(camera); return (1 - v.y) / 2 * window.innerHeight; }, get lightDistance() { return world.player.light.distance; }, get need() { return ptNeed; }, get prompt() { return needShown?.id ?? null; }, get bossDeadT() { return bossDeadT; }, get started() { return started; }, get lum() { return ptLum; },
+    get leaving() { return leaving; }, get promptText() { return promptHUD.text; }, get promptRect() { return promptHUD.rect; }, get promptPx() { return promptHUD.px; }, get tierDue() { return tierDue; }, needMissed: () => [...needTimer.missed], crawlerXs: () => crawlers.list.filter((k) => k.s.mode !== 'dead').map((k) => k.x),
+    forcePrompt: (t: string) => { promptHUD.forced = t; },
+    /** Every line the prompts can show on a phone in this biome: the lessons, each boss need and each miss line. */
+    promptStrings: () => {
+      const out = new Set<string>(), dev = 'touch' as const, keys = (t: string, a: GameAction, b?: GameAction) => t.replace('{key}', actionKeys(a, dev)).replace('{key2}', b ? actionKeys(b, dev) : '');
+      const ctx = { device: dev, seen: new Set<string>(), need: 'N' } as unknown as Parameters<(typeof PROMPTS)[number]['text']>[1];
+      for (const p of PROMPTS) if (p.id !== 'need') { try { out.add(p.text(dev, ctx)); } catch { /* a lesson needing more context */ } }
+      const MODES = 'bolt boltTele charge chargeTele dive diveTele drift fall fallTele fence fenceTele flare flareTele gale galeTele grounded hover open rain rainTele recover roar sing singTele slam slamTele spear spearTele stagger stalk stuck stunned surface sweep sweepTele soar downed'.split(' ');
+      for (const mode of MODES) for (const y of [0.5, 1, 1.6, 2.4, 3, 5, 9]) for (const phase of [0, 1, 2]) for (const nova of [false, true]) {
+        const n = bossNeed(biome, { ...boss.s, mode, y, phase } as typeof boss.s, nova); if (!n) continue;
+        out.add(keys(n.say, n.act, n.also)); for (const [a, m] of Object.entries(MISS)) if (m) out.add(keys(m, a as GameAction));
+      }
+      return [...out];
+    }, screenY: (x: number, y: number) => { const v = new THREE.Vector3(x, y, 0).project(camera); return (1 - v.y) / 2 * window.innerHeight; }, get lightDistance() { return world.player.light.distance; }, get need() { return ptNeed; }, get prompt() { return needShown?.id ?? null; }, get bossDeadT() { return bossDeadT; }, get started() { return started; }, get lum() { return ptLum; },
     get veil() { return Number(veil.style.opacity || 0); }, get flood() { return Number(flood.style.opacity || 0); },
     mem: () => ({ ...renderer.info.memory, programs: renderer.info.programs?.length ?? 0, heap: (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0, draws: drawCalls }),
   };
@@ -954,7 +973,17 @@ async function runBiome(): Promise<() => void> {
       if (ev.wallSlide) seen.add('wallSlide');
       if (ev.shortHop) seen.add('shortHop');
       if (game.gravityK < 1 && !game.grounded && game.move.vy < 0) seen.add('light'); // soared in a light zone
-      if (game.grounded && dashGaps.some(([a, b]) => game.x > b && game.x < b + 3)) seen.add('dashGap'); // crossed one
+      // The crossing under way: entered at its start, made when the body is past its end; the technique counts only
+      // if it was used on the way (an air dash, a lift ridden, a wall kicked off, a held jump's height).
+      const cNow = crossings.find((k) => game.x >= k.x0 - 1 && game.x <= k.x1 + 1);
+      if (cNow && cNow !== crossAt) { crossAt = cNow; crossUsed = false; crossTakeoff = game.y; }
+      if (crossAt) {
+        const t = crossAt.tech;
+        if ((t === 'jumpdash' && game.dashing && !game.grounded) || (t === 'lift' && game.grounded && game.lifts.some((L) => Math.abs(L.l.cx - game.x) < L.l.hx + 0.2 && Math.abs(game.y - CHAR_FOOT - L.top) < 0.2))
+          || (t === 'walljump' && ev.wallJump) || (t === 'hold' && game.y - crossTakeoff > ENVELOPE.tapApex + 0.25) || (t === 'jump' && !game.grounded)) crossUsed = true;
+        if (game.x > crossAt.x1 + 0.5 && game.grounded) { if (crossUsed) seen.add(`tech:${t}`); crossAt = null; }
+        else if (game.x < crossAt.x0 - 2) crossAt = null;
+      }
       if (game.gravityK > 1 && ev.jump) seen.add('heavy');
       if (game.grounded && game.lifts.some((L) => Math.abs(L.l.cx - game.x) < L.l.hx && Math.abs(game.y - 0.62 - L.top) < 0.15)) seen.add('lift');
       if (Math.abs(game.move.vx) > 1) seen.add('move');
@@ -980,16 +1009,18 @@ async function runBiome(): Promise<() => void> {
     const need = started && !leaving && boss.s.mode !== 'dead' ? bossNeed(biome, boss.s, game.novaLevel > 0) : null;
     // Only a success satisfies it: the boss hurt (strikes, Arc, Nova), the phase over with a dash used and no hit taken
     // (fences, charges, dives), the boss dragged down (the Well). The action used for nothing is a miss: reminded soon.
-    if (running && need) {
-      const acts = [need.act, need.also];
+    // On the tick a phase ends, what was used and dealt still counts for the phase that ended (read before the new one).
+    if (running && (need || needPrev)) {
+      const acts = [need?.act, need?.also, ...(needPrev && needPrev.id !== need?.id ? [needPrev.act, needPrev.also] : [])];
       const used = acts.find((a) => (a === 'dash' && game.combat.dashT > 0) || (a === 'well' && !!game.well) || (a === 'arc' && game.arcCd > needArcCd) || (a === 'nova' && game.nova.t >= 0)); // Arc: its cooldown restarting (the bolts are gone by now)
       if (used) { needUsed = true; needUsedAct = used; }
       if (game.combat.hp < needPHp) needHurt = true;
-      if (boss.s.hp < needHp) { needTimer.succeed(need.id); needWon = true; }
-      if (needWellWas && !game.well && boss.s.mode !== 'downed' && boss.s.mode !== 'open' && acts.includes('well')) needTimer.miss(need.id, 'well'); // the Well closed on nothing
+      if (boss.s.hp < needHp) { needWon = true; if (need && needPrev?.id === need.id) needTimer.succeed(need.id); }
+      if (need && needWellWas && !game.well && boss.s.mode !== 'downed' && boss.s.mode !== 'open' && acts.includes('well')) needTimer.miss(need.id, 'well'); // the Well closed on nothing
     }
     if (needPrev && needPrev.id !== need?.id) {
-      const ok = needPrev.act === 'dash' ? needUsed && !needHurt : needPrev.act === 'well' || needPrev.also === 'well' ? boss.s.mode === 'downed' || boss.s.mode === 'open' : needWon;
+      // Any success counts: the boss hurt (a Nova at the Heart ending in a flare too), a clean dash, or dragged down.
+      const ok = needWon || (needPrev.act === 'dash' && needUsed && !needHurt) || ((needPrev.act === 'well' || needPrev.also === 'well') && (boss.s.mode === 'downed' || boss.s.mode === 'open'));
       if (ok) needTimer.succeed(needPrev.id); else if (needUsed) needTimer.miss(needPrev.id, needUsedAct);
       needUsed = needHurt = needWon = false;
     }
@@ -1011,8 +1042,8 @@ async function runBiome(): Promise<() => void> {
       dilationUnlocked: game.dilateLevel > 0 && biome === 'peaks' && bossDeadT > 4,
       gustNear: biome === 'peaks' && 'gust' in forestFx && (forestFx as { gust: number }).gust > 0,
       gravNear: biome === 'core' ? (forestFx as ReturnType<typeof coreFx>).grav : null,
-      liftNear: game.lifts.some((L) => Math.abs(L.l.cx - game.x) < 7),
-      dashGapNear: dashGaps.some(([a]) => game.x > a - 14 && game.x < a),
+      ahead: aheadTech(crossings, game.x, (t) => seen.has(`tech:${t}`)),
+      threat: crawlers.list.reduce((m, k) => k.s.mode !== 'dead' && k.x > game.x - 1 ? Math.min(m, k.x - game.x) : m, Infinity),
       need: needShown ? (needTimer.missed.has(needShown.id) && MISS[needTimer.missed.get(needShown.id)!] ? MISS[needTimer.missed.get(needShown.id)!]! : needShown.say).replace('{key}', actionKeys(needTimer.missed.get(needShown.id) ?? needShown.act, live.device)).replace('{key2}', needShown.also ? actionKeys(needShown.also, live.device) : '') : null,
     }, luminance, window.innerWidth, window.innerHeight, startX, running);
     moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);

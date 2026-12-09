@@ -1,21 +1,30 @@
-// Review 10: every technique a level requires is taught before the first place it is needed, in every biome and seed
-// sampled. Required techniques are read from the geometry; each must have its prompt trigger before (or at) it.
+// Reviews 10 and 11: lessons come from the level's route (src/world/route.ts, the verifier's own search), each crossing
+// tagged with the simplest technique that makes it. Walking the route in every biome and many seeds: before every
+// crossing whose technique the run has not yet used, the prompt names that technique; no prompt names a technique on
+// a crossing that needs another one. And the review's instances, positive and negative.
 import assert from 'node:assert/strict';
 import { LevelData, START_X } from '../src/world/levelgen.ts';
-import { ENVELOPE } from '../src/world/envelope.ts';
-import { readFileSync } from 'node:fs';
+import { route, aheadTech, type Tech } from '../src/world/route.ts';
 
-const src = readFileSync(new URL('../src/ui/prompts.ts', import.meta.url), 'utf8'), ids = new Set([...src.matchAll(/\{ id: '(\w+)'/g)].map((m) => m[1]));
-for (const id of ['dashGap', 'lift', 'light', 'heavy', 'gust', 'walljump']) assert.ok(ids.has(id), `no lesson '${id}'`);
-let n = 0;
-for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core'] as const) for (const seed of [1, 2, 3, 7, 42, 1234, 99991]) {
-  const L = new LevelData(seed, biome), gaps = L.dashGaps();
-  // The trigger window (14 m before a gap's lip, as main.ts asks) covers the first gap, and starts on the level.
-  let first: number | undefined;
-  for (let i = 0; i < 44; i++) for (const p of L.chunk(i).pits) if (!p.shallow && p.x1 - p.x0 > ENVELOPE.flatReach) { first = Math.min(first ?? Infinity, p.x0); }
-  assert.equal(gaps.length ? Math.min(...gaps.map((g) => g[0])) : undefined, first, `${biome} ${seed}: the first dash gap is not among the taught ones`);
-  if (first !== undefined) { assert.ok(first - 14 > START_X, `${biome} ${seed}: the first dash gap at ${first} leaves no room to teach it`); n++; }
+const SEEDS = Number(process.env.TEACH_SEEDS ?? 8);
+let taught = 0;
+for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core'] as const) for (let seed = 1; seed <= SEEDS; seed++) {
+  const lv = new LevelData(seed, biome), cs = route(lv);
+  assert.ok(cs.length > 0 || biome === 'peaks', `${biome} ${seed}: no route`);
+  const learned = new Set<Tech>(biome === 'forest' ? [] : ['jump', 'hold', 'walljump']); // the forest teaches these
+  for (let x = START_X; x < lv.arena.x1 - 4; x += 0.5) {
+    const t = aheadTech(cs, x, (k) => learned.has(k)), next = cs.find((k) => k.x1 > x && k.tech !== 'walk' && !learned.has(k.tech));
+    // Every prompt names the technique of the crossing in front of it (never another crossing's).
+    if (t) { const front = cs.find((k) => k.x1 > x && k.tech === t)!; assert.equal(cs.find((k) => k.x1 > x && k.x0 - x < 14 && !learned.has(k.tech) && k.tech !== 'walk'), front, `${biome} ${seed} x ${x}: the prompt names ${t}, not the crossing in front`); }
+    // Before every unlearned crossing (from 6 m out to its start), its own technique is taught.
+    if (next && next.x0 - x <= 6 && next.x0 >= x) { assert.equal(t, next.tech, `${biome} ${seed}: ${next.tech} at ${next.x0.toFixed(1)}-${next.x1.toFixed(1)} untaught at x ${x} (says ${t})`); }
+    for (const k of cs) if (x > k.x1 && x - 0.5 <= k.x1) { if (!learned.has(k.tech)) taught++; learned.add(k.tech); } // crossed it that way
+  }
 }
-// The review's instance: Caverns seed 1, x 654-658, needs jump then air-dash.
-assert.ok(new LevelData(1, 'caverns').dashGaps().some(([a, b]) => a <= 655 && b >= 657), 'caverns 1: the gap at 654-658 is not taught');
-console.log(`check-teach: in 5 biomes x 7 seeds, the first gap a jump cannot cross is taught before it (${n} levels have one)`);
+// The review's instances.
+const c1 = route(new LevelData(1, 'caverns'));
+assert.ok(!c1.some((k) => k.tech === 'jumpdash' && k.x0 < 100), `caverns 1: the crystal bridge near x 72 needs no jump-dash: ${JSON.stringify(c1.filter((k) => k.x0 < 100))}`);
+assert.ok(c1.some((k) => k.tech === 'jumpdash' && k.x0 <= 655 && k.x1 >= 657), 'caverns 1: the chasm at 654-658 is a jump-dash');
+const k1 = route(new LevelData(1, 'core')).find((k) => k.x0 < 82 && k.x1 > 70);
+assert.equal(k1?.tech, 'lift', `core 1: the 8.25 m channel near x 73-81 is crossed on the lifts, said ${k1?.tech}`);
+console.log(`check-teach: 5 biomes x ${SEEDS} seeds walked along the route: ${taught} first crossings of a technique, each taught before it; caverns 72 bridge no jump-dash, 654 jump-dash; core 73 lift`);

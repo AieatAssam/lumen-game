@@ -292,7 +292,7 @@ export const newDilation = (): DilationState => ({ level: 0, cd: 0, t: -1, dur: 
 export function tickDilation(s: DilationState, dt: number, press: boolean, alive: boolean, x: number, y: number, nextId: () => number): 'start' | 'end' | null {
   let ev: 'start' | 'end' | null = null;
   s.cd = Math.max(0, s.cd - dt);
-  if (press && s.level > 0 && s.cd === 0 && s.t < 0 && alive) { s.t = 0; s.dur = dilationTime(s.level); s.cd = DILATION.cooldown; s.acc = 0; ev = 'start'; }
+  if (press && s.level > 0 && s.cd === 0 && s.t < 0 && alive) { s.t = 0; s.dur = dilationTime(s.level); s.cd = DILATION.cooldown; s.acc = 0; s.bossAt = undefined; ev = 'start'; } // each cast strikes a boss afresh
   if (s.t >= 0 && (s.t += dt) >= s.dur) { s.t = -1; ev = 'end'; }
   s.scale = s.t >= 0 ? dilationScale(s.t, s.dur) : 1;
   // On a boss the afterimages strike as one, once per DILATION.bossEvery: a crowd of them is not a crowd of swings.

@@ -122,5 +122,65 @@ for (const [tag, vp] of [['portrait', { width: 390, height: 844 }], ['landscape'
   }
   await ctx.close();
 }
+// Review 11: sampled every frame, not settled: a wall-slide at the arena's right wall while the Tempest soars, and a
+// turn from portrait to landscape mid-soar: the feet and the floor stay inside the screen on every frame.
+{
+  const ctx = await browser.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  await page.goto(`http://localhost:${PORT}/?menu=0&tier=low&biome=peaks&well=2&r=frames`);
+  await page.waitForFunction(() => window.__lumen?.ready && window.__lumen.pt, null, { timeout: 120000 }); await page.waitForTimeout(800);
+  const soar = () => page.evaluate(() => { const p = window.__lumen.pt, s = p.boss.s; s.mode = 'soar'; s.phase = 2; s.y = 9; s.t = 0.01; s.x = p.arena.x1 - 6; });
+  const sample = (ms) => page.evaluate((ms) => new Promise((res) => {
+    const p = window.__lumen.pt, out = []; const t0 = performance.now();
+    const f = () => { const s = p.boss.s; s.mode = 'soar'; s.t = 0.01; const H = innerHeight; out.push(Math.max(p.screenY(p.game.x, p.game.y - 0.62), p.screenY(p.game.x, p.arena.floor)) - H);
+      if (performance.now() - t0 < ms) requestAnimationFrame(f); else res({ frames: out.length, worst: Math.max(...out) }); };
+    requestAnimationFrame(f);
+  }), ms);
+  await page.setViewportSize({ width: 844, height: 390 }); await page.waitForTimeout(600); await soar();
+  await page.evaluate(() => { const p = window.__lumen.pt; p.game.respawn(p.arena.x1 - 3); p.game.phys.teleport(p.arena.x1 - 1.2, p.arena.floor + 5); p.game.x = p.arena.x1 - 1.2; p.game.y = p.arena.floor + 5; });
+  await page.keyboard.down('ArrowRight'); const slide = await sample(1500); await page.keyboard.up('ArrowRight');
+  check('r11 major 3: wall-sliding at the right wall under the soaring Tempest (844x390), every frame keeps the feet and floor on screen', slide.worst <= 0, JSON.stringify(slide));
+  await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(600);
+  await page.evaluate(() => { const p = window.__lumen.pt; p.game.respawn(p.arena.x0 + 20); }); await soar(); await page.waitForTimeout(800);
+  const pr = page.evaluate(() => new Promise((r) => setTimeout(r, 50))).then(() => sample(1200));
+  await page.setViewportSize({ width: 844, height: 390 }); const turn = await pr;
+  check('r11 major 3: turned portrait to landscape mid-soar, every frame keeps the feet and floor on screen', turn.worst <= 0, JSON.stringify(turn));
+  // Before the arena (the boss exists, asleep): on the highest ground of the approach, the feet stay in frame too.
+  const hi = await page.evaluate(() => { const p = window.__lumen.pt; let x = p.arena.x0 - 60, best = x; for (let k = x; k < p.arena.x0 - 6; k += 0.5) if (p.level.height(k) > p.level.height(best)) best = k; p.game.respawn(best); return { x: best, h: p.level.height(best), floor: p.arena.floor }; });
+  await page.waitForTimeout(800);
+  const feet = await page.evaluate(() => new Promise((res) => { const p = window.__lumen.pt, o = []; let n = 0;
+    const f = () => { const y = p.screenY(p.game.x, p.game.y - 0.62); o.push(y); if (++n < 60) requestAnimationFrame(f); else res({ min: Math.min(...o), max: Math.max(...o), H: innerHeight }); }; requestAnimationFrame(f); }));
+  check('r11 major 3: on the high ground before the arena, the feet stay inside the frame', feet.min > 0 && feet.max < feet.H, JSON.stringify({ hi, feet }));
+  await ctx.close();
+}
+// Review 11: every lesson, boss line and miss line, in every biome, at 320x568, 390x844, 844x390 and 568x320: wholly on
+// screen, under no touch button, and at least 12 px.
+for (const vp of [{ width: 320, height: 568 }, { width: 390, height: 844 }, { width: 844, height: 390 }, { width: 568, height: 320 }]) {
+  const ctx = await browser.newContext({ ...devices['iPhone 13'], viewport: vp, deviceScaleFactor: 2 });
+  const page = await ctx.newPage(); const bad = []; let n = 0;
+  for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core']) {
+    await page.goto(`http://localhost:${PORT}/?menu=0&tier=low&biome=${biome}&nova=1&well=2&arc=1&r=fit`);
+    await page.waitForFunction(() => window.__lumen?.ready && window.__lumen.pt, null, { timeout: 120000 }); await page.waitForTimeout(600);
+    await page.evaluate(() => document.querySelectorAll('.lt-btn').forEach((e) => { if (e.getAttribute('aria-label') !== 'interact') e.classList.remove('hide'); }));
+    const strs = await page.evaluate(() => window.__lumen.pt.promptStrings());
+    for (const s of strs) {
+      n++;
+      await page.evaluate((s) => window.__lumen.pt.forcePrompt(s), s);
+      let r = null; for (let i = 0; i < 40 && !r; i++) { await page.waitForTimeout(50); r = await page.evaluate((s) => window.__lumen.pt.promptText === s && window.__lumen.pt.promptRect, s); }
+      if (!r) { bad.push(`${biome}: never shown: ${s}`); continue; }
+      const why = await page.evaluate((r) => {
+        const W = innerWidth, H = innerHeight, o = [];
+        if (r.x < 0 || r.y < 0 || r.x + r.w > W || r.y + r.h > H) o.push(`off screen ${JSON.stringify(r)}`);
+        for (const e of document.querySelectorAll('.lt-btn')) { const b = e.getBoundingClientRect(); if (e.classList.contains('hide') || !b.width) continue; if (b.left < r.x + r.w && b.right > r.x && b.top < r.y + r.h && b.bottom > r.y) o.push(`under ${e.getAttribute('aria-label')}`); }
+        if (window.__lumen.pt.promptPx < 12) o.push(`${window.__lumen.pt.promptPx} px`);
+        return o;
+      }, r);
+      if (why.length) bad.push(`${biome}: "${s}": ${why.join('; ')}`);
+      await page.evaluate(() => window.__lumen.pt.forcePrompt('')); await page.waitForTimeout(30);
+    }
+  }
+  check(`r11 major 2 ${vp.width}x${vp.height}: all ${n} prompt lines fit on screen, clear of the buttons, at 12 px or more`, bad.length === 0, bad.slice(0, 4).join(' | '));
+  await ctx.close();
+}
 await browser.close(); server.kill();
 process.exit(failed ? 1 : 0);
