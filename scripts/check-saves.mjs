@@ -31,6 +31,28 @@ const leave = async (page) => {
   await page.waitForNavigation({ timeout: 30000 });
 };
 
+await scenario('r7 major 2: power-ups and health through Quit and Continue', { stored: run({ upgrades: { energy: 3 }, rev: 2 }) }, async ({ page, ready, pt, storedRun }) => {
+  await page.goto(`${base}?tier=low`); await ready(); await page.waitForTimeout(800);
+  await page.keyboard.press('Enter'); await page.waitForFunction(() => window.__lumen.screen() === null); await page.waitForTimeout(500);
+  const first = await pt(() => { const L = window.__lumen, g = L.pt.game; return { hp: g.combat.hp }; });
+  // Walk onto the first two pickups, then reach a checkpoint (it saves), then Quit to menu and Continue.
+  const ups = await pt(() => window.__lumen.pt.level.powerUps().slice(0, 2));
+  for (const u of ups) { await pt((x) => window.__lumen.pt.game.respawn(x), u.x); await page.waitForTimeout(400); }
+  const held = await pt(() => [...window.__lumen.pt.game.ups].sort());
+  await pt((x) => window.__lumen.pt.game.onCheckpoint(x), ups[1].x + 2);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+  for (let i = 0; i < 8 && !(await page.evaluate(() => { const m = window.__lumen.pt.menu; return m.items[m.sel]?.text().startsWith('Quit'); })); i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(100); }
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.__lumen?.ready && window.__lumen.screen() === 'main', null, { timeout: 120000 }); await page.waitForTimeout(500);
+  await page.keyboard.press('Enter'); // Continue
+  await page.waitForFunction(() => window.__lumen?.ready && window.__lumen.screen() === null, null, { timeout: 120000 }); await page.waitForTimeout(500);
+  const after = await pt((xs) => { const p = window.__lumen.pt; return { ups: [...p.game.ups].sort(), hp: p.game.combat.hp, x: p.game.x, still: p.pickups ? null : 0 }; }, ups.map((u) => u.x));
+  check('r7 major 2: power-ups held at a checkpoint are held after Quit and Continue', held.length === 2 && JSON.stringify(after.ups) === JSON.stringify(held), JSON.stringify({ held, after: after.ups }));
+  check('r7 major 2: an Energy III run starts and continues at its full 8 health', first.hp === 8 && after.hp === 8, JSON.stringify({ first: first.hp, after: after.hp }));
+  const s = await storedRun();
+  check('r7 major 2: the save keeps the held kinds and the pickups taken', JSON.stringify([...s.ups].sort()) === JSON.stringify(held) && s.upsTaken.length === 2, JSON.stringify({ ups: s.ups, taken: s.upsTaken }));
+});
+
 await scenario('C1 stale tab', { stored: run({ rev: 3 }) }, async ({ page, ready, pt, storedRun }) => {
   await page.goto(`${base}?menu=0&tier=low`); await ready();
   await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k)), biome: 'city', rev: 99, powers: ['dash'] })), KEY); // another tab played on

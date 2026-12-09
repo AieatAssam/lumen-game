@@ -55,6 +55,9 @@ export interface ProgressionJSON {
   powers: string[];
   relit: string[];
   taken: string[];
+  /** Power-ups held in this biome, and the kinds picked up in it (Phoenix used: picked up, no longer held). */
+  ups?: string[];
+  upsTaken?: string[];
   /** The core's heart has been out-shone at least once (New Game Plus is offered). */
   done?: boolean;
   /** New Game Plus round (0: a first run): upgrades carried over, enemies denser. */
@@ -84,6 +87,9 @@ export class Progression {
   relit = new Set<string>();
   /** Level motes already collected (ids), so they never come back. */
   taken = new Set<string>();
+  /** Power-ups held until the biome ends, and the kinds picked up here (their pickups do not come back). */
+  ups = new Set<string>();
+  upsTaken = new Set<string>();
 
   /** The ending has been reached (New Game Plus is offered), and which New Game Plus round this run is. */
   done = false;
@@ -119,7 +125,7 @@ export class Progression {
   }
 
   toJSON(): ProgressionJSON {
-    return { v: 2, seed: this.seed, bossDown: this.bossDown, rev: this.rev, biome: this.biome, checkpoint: this.checkpoint, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken], done: this.done, ng: this.ng };
+    return { v: 2, seed: this.seed, bossDown: this.bossDown, rev: this.rev, biome: this.biome, checkpoint: this.checkpoint, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken], ups: [...this.ups], upsTaken: [...this.upsTaken], done: this.done, ng: this.ng };
   }
 
   /** A saved run, validated field by field: anything malformed falls back to its default rather than reaching the
@@ -136,7 +142,7 @@ export class Progression {
     p.seed = okSeed(j.seed) ? j.seed! : j.v === 1 && okSeed(v1Seed) ? v1Seed : 1; // v1 kept no seed: the URL's
     p.upgrades = {};
     if (j.upgrades && typeof j.upgrades === 'object') for (const [k, v] of Object.entries(j.upgrades)) if (UPGRADES.some((u) => u.id === k)) p.upgrades[k] = Math.floor(num(v, 0));
-    p.powers = new Set(strs(j.powers)); p.relit = new Set(strs(j.relit)); p.taken = new Set(strs(j.taken)); p.done = j.done === true; p.ng = Math.min(MAX_NG, Math.floor(num(j.ng, 0)));
+    p.powers = new Set(strs(j.powers)); p.relit = new Set(strs(j.relit)); p.taken = new Set(strs(j.taken)); p.ups = new Set(strs(j.ups)); p.upsTaken = new Set(strs(j.upsTaken)); p.done = j.done === true; p.ng = Math.min(MAX_NG, Math.floor(num(j.ng, 0)));
     // v1 kept no boss flag: a biome's boss is down when the power it yields is held (the core's Heart ends the run).
     p.bossDown = j.v === 2 ? j.bossDown === true : p.biome === 'core' ? p.done : p.powers.has(BOSS_POWER[p.biome]); // a finished v1 Core run: the Heart is down
     p.rev = Math.floor(num(j.rev, 0));
@@ -144,9 +150,9 @@ export class Progression {
   }
 
   /** Enters the next biome: the forest's boss is dead, so its power is held. */
-  enterCity(): void { this.biome = 'city'; this.checkpoint = undefined; this.bossDown = false; this.powers.add('dash'); }
+  enterCity(): void { this.ups.clear(); this.upsTaken.clear(); this.biome = 'city'; this.checkpoint = undefined; this.bossDown = false; this.powers.add('dash'); }
   /** Enters the crystal caverns: the Undertow is dead, so Flare Dash and Arc are held. */
-  enterCaverns(): void { this.biome = 'caverns'; this.checkpoint = undefined; this.bossDown = false; this.powers.add('dash'); this.powers.add('arc'); }
+  enterCaverns(): void { this.ups.clear(); this.upsTaken.clear(); this.biome = 'caverns'; this.checkpoint = undefined; this.bossDown = false; this.powers.add('dash'); this.powers.add('arc'); }
   /** Enters the storm peaks: the Geode is dead, so Flare Dash, Arc and Gravity Well are held. */
   enterPeaks(): void { this.enterCaverns(); this.biome = 'peaks'; this.powers.add('well'); }
   /** New Game Plus from a finished run: back to the ash forest with every upgrade bought (and the motes banked), the

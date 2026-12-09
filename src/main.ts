@@ -179,8 +179,10 @@ async function runBiome(): Promise<() => void> {
   const runJSON = (): string => { const j = progression.toJSON(), n = pendingDrops(); j.motes += n; j.total += n; return JSON.stringify(j); };
   let menuWasOpen = false;
   let staleRun = false, autoSaveT = 0, autoSig = '';
+  let syncRun = (): void => {}; // the live game's state the run keeps (set once the game exists)
   const save = (): boolean => {
     if (staleRun) return true;
+    syncRun();
     const on = storedRun();
     if (on && on.rev > progression.rev) { staleRun = true; logEvent('staleSave', { mine: progression.rev, stored: on.rev }); return true; }
     progression.rev++;
@@ -350,11 +352,15 @@ async function runBiome(): Promise<() => void> {
     m.position.set(u.x, world.level.height(u.x) + 1.2, 0); scene.add(m);
     return { ...u, m };
   });
+  // Power-ups last until the biome ends: held ones come back on Continue, and a taken pickup (Phoenix used too) stays taken.
+  for (const k of progression.ups) game.ups.add(k as PowerUp);
+  for (const u of pickups) if (progression.upsTaken.has(String(u.x))) u.m.visible = false;
+  syncRun = () => { progression.ups = new Set(game.ups); };
   if (q.get('up')) for (const k of q.get('up')!.split(',')) game.ups.add(k as PowerUp); // ?up=swarm,prism: held from the start
   let boon: PowerUp | null = null, boonT = 0;
   const applyBoons = () => { world.player.radiusK = applyUpgrades(progression, game.ups.has('overcharge')); };
   const takeUp = (u: typeof pickups[number]) => {
-    u.m.visible = false; game.ups.add(u.kind); boon = u.kind; boonT = 0; applyBoons();
+    u.m.visible = false; game.ups.add(u.kind); progression.upsTaken.add(String(u.x)); // by place: a kind can lie twice boon = u.kind; boonT = 0; applyBoons();
     fx.shockwave(u.x, u.m.position.y - 1.2, 0, 0.6); world.player.flashAt(u.x, u.m.position.y, 60);
     const o = music.effectsBus(); if (o) sfxWellCast(o, 0.4);
   };
@@ -567,7 +573,7 @@ async function runBiome(): Promise<() => void> {
   }
   let interactKey = false, padY = false;
   on(window, 'keydown', (e) => { if (e.code === 'KeyE' && !e.repeat) interactKey = true; });
-  applyBoons();
+  applyBoons(); game.combat.hp = COMBAT.maxHealth; // made before the upgrades set the maximum: start full
   if (saved && progression.bossDown) { restoreBossDown(); if (biome === 'core') bossDeadT = 0; else { bossDeadT = 12; shrinePlace(boss.s.x); } }
   // The city follows the forest: its lessons are already learned, only Arc is still to come.
   const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' || biome === 'core' ? ['well'] : []), ...(biome === 'core' ? ['arc', 'dilation'] : [])] : []);
