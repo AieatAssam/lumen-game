@@ -74,6 +74,16 @@ await scenario('C2 no reload under the player', {}, async ({ page, ready }) => {
   check('C2: a tier picked after New Game steps down in place, no reload', navs === 0 && st.screen === null && JSON.stringify(st.tier).includes('low'), `navs ${navs} ${JSON.stringify(st)}`);
 });
 
+await scenario('B4 tier step in place', {}, async ({ page, ready }) => {
+  await page.goto(`${base}?menu=0&tier=high`); await ready(); await page.waitForTimeout(1500);
+  const before = await page.evaluate(() => { const d = window.__lumen.dbg; return { fog: d.volumetric.bufferSize, draw: d.fx.drawCount, px: d.renderer.getPixelRatio() }; });
+  await page.evaluate(() => window.__lumen.dbg.stepTier('low'));
+  await page.keyboard.down('ArrowRight'); await page.waitForTimeout(1500); await page.keyboard.up('ArrowRight'); // moving: motion blur would switch itself back on
+  const after = await page.evaluate(() => { const d = window.__lumen.dbg, p = d.post.passes; return { mb: p.motion.enabled, ssao: p.ssao.enabled, dof: p.dof.enabled, moon: d.world.moon.castShadow, player: d.world.player.light.castShadow, fog: d.volumetric.bufferSize, draw: d.fx.drawCount, px: d.renderer.getPixelRatio() }; });
+  check('B4: after a step to Low in place, the render state is Low (passes, shadows, fog buffer, particle draws), scale kept',
+    !after.mb && !after.ssao && !after.dof && !after.moon && !after.player && after.fog[0] < before.fog[0] && after.draw < before.draw && after.px === before.px, JSON.stringify({ before, after }));
+});
+
 await scenario('B2 fragment vs newer save', { stored: run({ biome: 'caverns', rev: 10, powers: ['dash', 'arc'] }) }, async ({ page, ready, pt }) => {
   await page.goto(`${base}?menu=0&tier=low#run=${encodeURIComponent(run({ biome: 'city', rev: 5, powers: ['dash'] }))}`); await ready();
   check('B2: an older fragment loses to the newer save', (await pt(() => window.__lumen.pt.biome)) === 'caverns');
@@ -120,6 +130,11 @@ await scenario('A2 periodic save and A19 drops in flight', { stored: run({ rev: 
   const before = await pt(() => window.__lumen.pt.progression.total);
   await pt(() => { const p = window.__lumen.pt; p.drop(p.game.x + 6, p.game.y + 3, 3); p.save(); });
   check('A19: drops still in flight are banked in the save', (await storedRun()).total === before + 3, `${before} -> ${(await storedRun()).total}`);
+  // B-new 4: a far kill's drop (still flying, nothing else earned) changes the autosave signature: saved with no call.
+  const t2 = await storedRun();
+  await pt(() => { const p = window.__lumen.pt; p.drop(p.game.x + 40, p.game.y + 3, 2); });
+  await page.waitForTimeout(5000);
+  check('B-new 4: a drop in flight alone triggers the autosave', (await storedRun()).rev > t2.rev, `rev ${t2.rev} -> ${(await storedRun()).rev}`);
 });
 
 await scenario('A5 context loss with storage blocked', { blocked: true }, async ({ page, ready, pt }) => {
@@ -134,6 +149,17 @@ await scenario('A5 context loss with storage blocked', { blocked: true }, async 
   check('A5: restore with storage blocked keeps the run (handed over in the URL)', s.b === 'city' && s.m === 12, JSON.stringify(s));
 });
 
+await scenario('B-new 5 restore during a handoff', { blocked: true }, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low#run=${encodeURIComponent(run({ biome: 'city', bossDown: true, rev: 4, powers: ['dash'] }))}`); await ready();
+  await page.evaluate(() => { const gl = document.querySelector('canvas').getContext('webgl2'); window.__lose = gl.getExtension('WEBGL_lose_context'); });
+  await page.evaluate(() => { const p = window.__lumen.pt; p.game.respawn(p.arena.x1 - 3); });
+  await page.waitForFunction(() => window.__lumen.pt.leaving, null, { timeout: 20000 });
+  await page.evaluate(() => window.__lose.loseContext()); await page.waitForTimeout(200);
+  await Promise.all([page.waitForNavigation({ timeout: 30000 }), page.evaluate(() => window.__lose.restoreContext())]);
+  await ready();
+  check('B-new 5: a restore during the handoff goes on to the next biome with the run', (await pt(() => window.__lumen.pt.biome)) === 'caverns');
+});
+
 await scenario('A15 controller-only sound hint', {}, async ({ page, ready }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'webdriver', { get: () => false }));
   // The browser's autoplay rule, as a real one applies it: resume() without user activation leaves the context
@@ -145,6 +171,7 @@ await scenario('A15 controller-only sound hint', {}, async ({ page, ready }) => 
     AudioContext.prototype.resume = function () { window.__resumes++; return act ? res.call(this) : Promise.resolve(); };
     const pad = { id: 'fake', index: 0, connected: true, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) };
     window.__pad = pad; navigator.getGamepads = () => [pad];
+    window.__starts = 0; for (const P of [OscillatorNode, AudioBufferSourceNode]) { const st = P.prototype.start; P.prototype.start = function (...a) { window.__starts++; return st.apply(this, a); }; }
   });
   await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(600);
   const note = () => page.evaluate(() => [...document.querySelectorAll('div')].some((d) => d.textContent.startsWith('Press any key or tap once for sound') && d.style.display === 'block'));
@@ -152,6 +179,12 @@ await scenario('A15 controller-only sound hint', {}, async ({ page, ready }) => 
   await page.evaluate(() => { window.__pad.buttons[0].pressed = true; }); await page.waitForTimeout(200);
   await page.evaluate(() => { window.__pad.buttons[0].pressed = false; }); await page.waitForTimeout(200);
   check('A15: sound is tried at load and on a pad button edge', r0 >= 1 && (await page.evaluate(() => window.__resumes)) > r0, `${r0}`);
+  // Round 4: pad X (Attack, not a menu button) also tries; five swings while suspended schedule no sound at all.
+  const r1 = await page.evaluate(() => window.__resumes), s0 = await page.evaluate(() => window.__starts);
+  for (let i = 0; i < 5; i++) { await page.evaluate(() => { window.__pad.buttons[2].pressed = true; }); await page.waitForTimeout(120); await page.evaluate(() => { window.__pad.buttons[2].pressed = false; }); await page.waitForTimeout(250); }
+  const [r2, s1] = await page.evaluate(() => [window.__resumes, window.__starts]);
+  check('A15: every pad button edge tries sound (X: 5 swings, 5 tries)', r2 - r1 >= 5, `${r2 - r1}`);
+  check('B1: no one-shot is scheduled while sound is suspended (no backlog on resume)', s1 === s0, `${s1 - s0} sources started`);
   check('A15: with no key, click or tap, a note says how to turn sound on', await note(), await page.evaluate(() => window.__lumen.audio().state));
   await page.keyboard.press('KeyX'); await page.waitForTimeout(800);
   check('A15: a key press starts sound and the note goes', !(await note()) && (await page.evaluate(() => window.__lumen.audio().state)) === 'running');
@@ -181,6 +214,17 @@ await scenario('A20 plants regrow on relight', {}, async ({ page, ready }) => {
   await page.goto(`${base}?menu=0&tier=low&at=-6&relit=all&r=1`); await ready(); await page.waitForTimeout(800);
   const n1 = await page.evaluate(() => window.__lumen.dbg.relightFx.tufts.count);
   check('A20: plants stand around a relit landmark, none around a dead one', n0 === 0 && n1 >= 15, `${n0} -> ${n1}`);
+  // B-new 7: in the Core, no tuft stands down a pit (under its lava): each sits on ground above the pit's kill plane.
+  let bad = 0, all = 0;
+  for (const at of [60, 240, 420, 600, 780, 960]) {
+    await page.goto(`${base}?menu=0&tier=low&biome=core&at=${at}&relit=all&r=${at}`); await ready(); await page.waitForTimeout(800);
+    const [b, n] = await page.evaluate(() => {
+      const t = window.__lumen.dbg.relightFx.tufts, g = window.__lumen.pt.game.ground, m = new window.__lumen.dbg.THREE.Matrix4(), p = new window.__lumen.dbg.THREE.Vector3();
+      let b = 0; for (let i = 0; i < t.count; i++) { t.getMatrixAt(i, m); p.setFromMatrixPosition(m); if (p.y < g.killY(p.x) + 0.25) b++; } return [b, t.count];
+    });
+    bad += b; all += n;
+  }
+  check('B-new 7: no Core plant stands under the lava', bad === 0 && all > 0, `${bad} of ${all}`);
 });
 
 await scenario('B5 half-float-only GPU', {}, async ({ page, ready }) => {

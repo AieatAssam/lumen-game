@@ -33,8 +33,16 @@ export const waterUniforms = {
  * swell: Gerstner amplitude scale (streets small, the open drowned districts larger). */
 /** Quality: screen-space reflection on the water (high tier); off, the surface reflects only the environment. Set before the first water material compiles. */
 export const waterQuality = { ssr: true };
+const waterMats: THREE.MeshStandardMaterial[] = [];
+/** A tier step in place: SSR on or off on every water material made (each recompiles once). */
+export function setWaterSSR(on: boolean): void {
+  waterQuality.ssr = on;
+  for (const m of waterMats) { const d = { ...m.defines }; if (on) delete d.NO_SSR; else d.NO_SSR = ''; m.defines = d; m.needsUpdate = true; }
+}
 export function waterMaterial(swell: number): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 0.06, metalness: 0 });
+  waterMats.push(m);
+  m.customProgramCacheKey = () => (m.defines && 'NO_SSR' in m.defines ? 'water-nossr' : 'water-ssr') + swell;
   if (!waterQuality.ssr) m.defines = { ...m.defines, NO_SSR: '' };
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, waterUniforms, { uTime: worldUniforms.uTime, uSwell: { value: swell }, uSodium: worldUniforms.uSodium });

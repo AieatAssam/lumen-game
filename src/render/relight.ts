@@ -100,10 +100,11 @@ export class RelightFx {
       for (let k = 0; k < TUFTS; k++) {
         h = Math.imul(h ^ (h >>> 15), 2246822507); const r1 = (h >>> 8) / 16777216; h = Math.imul(h ^ (h >>> 13), 3266489909); const r2 = (h >>> 8) / 16777216;
         const x = e.l.x + (r1 - 0.5) * 7, z = -1.4 + r2 * 3.4, g = THREE.MathUtils.smoothstep(a, 0.6 + r1 * 1.8, 2.4 + r1 * 2.5);
-        if (g <= 0.01) continue;
+        const y = this.heightAt(x);
+        if (g <= 0.01 || !Number.isFinite(y)) continue; // NaN: no visible ground there (a pit, lava, water)
         const k2 = g * (0.95 + 0.7 * r2);
         this.q.setFromAxisAngle(Y_AXIS, r1 * 40); this.sc.set(k2, k2 * (0.8 + 0.5 * r1), k2);
-        this.m.compose(this.v.set(x, this.heightAt(x) - 0.02, z), this.q, this.sc);
+        this.m.compose(this.v.set(x, y - 0.02, z), this.q, this.sc);
         this.tufts.setMatrixAt(n++, this.m);
       }
       if (i < FLAMES && (e.l.kind === 'streetLamp' || e.l.kind === 'crystal')) { this.flames[i].active = this.cores[i].active = false; continue; }

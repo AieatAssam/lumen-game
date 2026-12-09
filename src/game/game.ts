@@ -388,6 +388,7 @@ export class Game {
     this.hurtT = 0.35;
     this.onHurt?.();
     if (this.combat.hp <= 0) {
+      logEvent('death', { x: +this.x.toFixed(1), y: +this.y.toFixed(1), hp: 0, boss: this.boss?.s.mode, by: 'hit' }); // a lethal hit is a death too
       if (!phoenixSaves(this.ups)) { this.respawn(); return; }
       this.combat.hp = COMBAT.maxHealth; this.combat.invuln = COMBAT.invulnTime; // Phoenix: back on the spot, burning
       const T: ArcTarget[] = [], id = ++this.strikeId;

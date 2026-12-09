@@ -38,3 +38,13 @@ console.log('check-quality: ok');
   for (let k = 0; k < 6; k++) { for (let i = 0; i < 80; i++) c.update(50); for (let i = 0; i < 90; i++) c.update(30); }
   assert.equal(n, 0, 'separate 4 s heavy spells never ratchet the tier'); }
 console.log('check-quality: B4 window rule (35-36 ms, 251/251/33, floor report, no ratchet)');
+
+// Review 4, B4: a repeating 33.3, 33.3, 33.3, 50 ms pattern (26.7 fps) steps down; B-new 3: 3.5 s at 20 fps then 1.5 s
+// at 30 fps, eight times, never reports the floor (each slow spell is separate).
+{ const a = new DynamicResolution(() => {}, 1000 / 30); for (let i = 0; i < 1200; i++) a.update([100 / 3, 100 / 3, 100 / 3, 50][i % 4]); assert.ok(a.scale < 1, `33/33/33/50 steps down: ${a.scale}`); }
+{ let n = 0; const c = new DynamicResolution(() => {}, 1000 / 30); c.min = 1; c.onFloor = () => n++;
+  for (let k = 0; k < 8; k++) { for (let i = 0; i < 70; i++) c.update(50); for (let i = 0; i < 45; i++) c.update(1000 / 30); }
+  assert.equal(n, 0, `separate 3.5 s slow spells never step the tier: ${n}`); }
+// An isolated hitch in steady 30 fps does not.
+{ const h = new DynamicResolution(() => assert.fail('a lone hitch at 30 fps'), 1000 / 30); for (let i = 0; i < 600; i++) h.update(i % 100 === 50 ? 250 : 1000 / 30); }
+console.log('check-quality: round 4 (26.7 fps pattern, separate spells, lone hitch at 30 fps)');

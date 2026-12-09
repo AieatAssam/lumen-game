@@ -11,6 +11,19 @@ const STYLE_ID: Record<FireStyle, number> = { ember: 0, flame: 1, radiance: 2, l
 /** Default style for a luminance value: faint ember, living flame, white-gold radiance. */
 /** The storm peaks (and later the late game) set 'lightning': every label takes the electric treatment. */
 export const textBiome: { style: FireStyle | null } = { style: null };
+/** The screen's safe-area insets in px (a notch, rounded corners, the home bar): text keeps inside them. */
+let probe: HTMLDivElement | null = null;
+export function safeInsets(): { l: number; r: number; t: number; b: number } {
+  if (typeof document === 'undefined') return { l: 0, r: 0, t: 0, b: 0 };
+  if (!probe) { probe = document.createElement('div'); probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'; document.body.append(probe); }
+  const cs = getComputedStyle(probe), n = (v: string) => parseFloat(v) || 0;
+  return { l: n(cs.paddingLeft), r: n(cs.paddingRight), t: n(cs.paddingTop), b: n(cs.paddingBottom) };
+}
+/** A centre x for a label of width lw that keeps it inside the safe area of a screen w wide. */
+export function safeX(x: number, lw: number, w: number): number {
+  const i = safeInsets(); return Math.min(Math.max(x, i.l + lw / 2 + 4), w - i.r - lw / 2 - 4);
+}
+
 export function styleForLuminance(l: number): FireStyle {
   // ?textstyle=ember|flame|radiance|lightning forces one style (for captures of all four).
   const forced = new URLSearchParams(location.search).get('textstyle') as FireStyle | null;

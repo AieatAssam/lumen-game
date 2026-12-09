@@ -13,13 +13,16 @@ const STYLES = (process.env.STYLES ?? (quick ? 'careful' : 'careful,rusher,colle
 const SEEDS = (process.env.SEEDS ?? (quick ? '1' : '1,7')).split(',').map(Number);
 const UNTIL = process.env.UNTIL ?? (quick ? 'forest' : 'ngplus');
 const CONC = Number(process.env.CONC ?? 2), LIMIT_S = Number(process.env.LIMIT ?? (quick ? 600 : 3600)); // wall seconds a run
-const AGENT = readFileSync(new URL('./playtest-agent.js', import.meta.url), 'utf8');
+const AGENT = readFileSync(new URL('./route-bot.js', import.meta.url), 'utf8') + '\n' + readFileSync(new URL('./playtest-agent.js', import.meta.url), 'utf8'); // the shared route rules, then the agent
 mkdirSync(OUT, { recursive: true });
 
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
-await new Promise((r) => server.stdout.on('data', (d) => { if (String(d).includes(String(PORT))) r(); }));
+// Its own process group: npx's vite child dies with it on any exit (a timeout's SIGTERM included), never left holding the port.
+const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+const stop = () => { try { process.kill(-server.pid, 'SIGTERM'); } catch { /* gone */ } };
+process.on('exit', stop); for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { stop(); process.exit(1); });
+await new Promise((r, j) => { server.stdout.on('data', (d) => { if (String(d).includes(String(PORT))) r(); }); server.stderr.on('data', (d) => { if (/in use|error/i.test(String(d))) j(new Error(`preview: ${d}`)); }); });
 const browser = await chromium.launch({ args: ['--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist', '--enable-precise-memory-info'] });
-const REPEATABLE = new Set(['gust', 'light', 'heavy', 'exit', 'hold', 'wall', 'shrine', 'nova']);
+const REPEATABLE = new Set(['gust', 'light', 'heavy', 'lift', 'exit', 'hold', 'wall', 'shrine', 'nova']);
 
 async function run(style, seed) {
   const name = `${style}-s${seed}`, t0 = Date.now();
@@ -34,7 +37,7 @@ async function run(style, seed) {
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(e.message));
   const fail = (m) => { if (!fails.includes(m)) fails.push(m); };
-  await page.goto(`http://localhost:${PORT}/?playtest&speed=${SPEED}&tier=low&seed=${seed}`);
+  await page.goto(`http://localhost:${PORT}/?playtest&speed=${SPEED}&tier=low&seed=${seed}${process.env.START ? `&biome=${process.env.START}&menu=0` : ''}`); // START: begin in that biome (fresh, its powers held)
   let done = false, ngStarted = false, lastBiome = '';
   while (!done && Date.now() - t0 < LIMIT_S * 1000) {
     await page.waitForTimeout(1500);
@@ -54,7 +57,10 @@ async function run(style, seed) {
     if (s.lum >= 0 && s.lum < 0.004 && s.veil < 0.05 && s.flood < 0.05 && !s.leaving && !s.screen) fail(`${s.biome}: black frame at x ${s.x.toFixed(1)}`);
     if (s.agent && s.agent.stallT > 45) { fail(`${s.biome}: stuck at x ${s.x.toFixed(1)}, y ${s.y.toFixed(1)} (best ${s.agent.bestX.toFixed(1)})`); await page.screenshot({ path: `${OUT}/${name}-stuck-${s.biome}.png` }); break; }
     const rs = s.events.filter((e) => e.type === 'respawn');
-    if (rs.length > 20) { fail(`${s.biome}: death loop, ${rs.length} deaths; deaths at ${JSON.stringify(s.events.filter((e) => e.type === 'death').slice(-4).map(({ x, y, hp, boss }) => [x, y, hp, boss]))}`); await page.screenshot({ path: `${OUT}/${name}-loop-${s.biome}.png` }); break; }
+    // A death loop is dying again and again in one place (10 within 4 m); scattered deaths are a clumsy player, capped at 40.
+    const ds = s.events.filter((e) => e.type === 'death');
+    const stuck = ds.some((d) => ds.filter((e) => Math.abs(e.x - d.x) < 4).length >= 10);
+    if (stuck || rs.length > 40) { fail(`${s.biome}: death loop, ${rs.length} deaths; deaths at ${JSON.stringify(s.events.filter((e) => e.type === 'death').slice(-4).map(({ x, y, hp, boss }) => [x, y, hp, boss]))}`); await page.screenshot({ path: `${OUT}/${name}-loop-${s.biome}.png` }); break; }
     if (s.biome !== lastBiome) { lastBiome = s.biome; console.log(`  ${name}: ${s.biome}${s.ng ? ' (NG+)' : ''} at ${((Date.now() - t0) / 1000).toFixed(0)} s`); }
     if (UNTIL === s.biome && s.events.some((e) => e.type === 'transition')) done = true;
     if (s.events.some((e) => e.type === 'ending')) { if (UNTIL === 'core') done = true; else ngStarted = true; }
@@ -66,7 +72,7 @@ async function run(style, seed) {
     const ev = l.events, seen = new Map();
     // A prompt may come back only after yielding to another (a lesson outranks it); else it fired twice.
     let prev = null;
-    for (const e of ev.filter((e) => e.type === 'prompt')) { if (e.id === prev || !seen.has(e.id)) seen.set(e.id, (seen.get(e.id) ?? 0) + 1); prev = e.id; }
+    for (const e of ev.filter((e) => e.type === 'prompt' && !e.back)) { if (e.id === prev || !seen.has(e.id)) seen.set(e.id, (seen.get(e.id) ?? 0) + 1); prev = e.id; }
     for (const [id, n] of seen) if (n > 1 && !REPEATABLE.has(id)) fail(`${l.biome}: prompt '${id}' shown ${n} times`);
     for (const e of ev.filter((e) => e.type === 'respawn')) if (e.hp <= 0 || !Number.isFinite(e.x)) fail(`${l.biome}: respawn at ${e.x} with hp ${e.hp}`);
     if (ev.some((e) => e.type === 'transition') && !ev.some((e) => e.type === 'bossDeath') && !l.url.includes('#run')) {

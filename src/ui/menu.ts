@@ -1,5 +1,5 @@
 import { logEvent } from '../playtest';
-import { FireText, FireLabel, styleForLuminance, type FireStyle } from './fireText';
+import { FireText, FireLabel, styleForLuminance, safeInsets, safeX, type FireStyle } from './fireText';
 import { autoTier, runtime, setTierSetting, tierSetting } from '../render/quality';
 import { BINDINGS, keyName, padName, type GameAction, type MenuAction, type Device } from '../game/input';
 import type { Music } from '../audio/music';
@@ -171,7 +171,8 @@ export class Menu {
   /** Like addLabel, but anchored at its left edge (for table columns). */
   private addLeft(text: string, px: number, x: number, y: number, style: FireStyle, alpha: number): FireLabel {
     let l = new FireLabel(text, px, style);
-    if (x + l.width > this.w * 0.97) { const k = (this.w * 0.97 - x) / l.width; l.dispose(); l = new FireLabel(text, Math.max(9, Math.floor(px * k)), style); }
+    const si = safeInsets(); x = Math.max(x, si.l + 6); const right = this.w - si.r - this.w * 0.03;
+    if (x + l.width > right) { const k = (right - x) / l.width; l.dispose(); l = new FireLabel(text, Math.max(9, Math.floor(px * k)), style); }
     l.alpha = alpha;
     this.ft.add(l, x + l.width / 2, y);
     this.labels.push(l);
@@ -249,9 +250,10 @@ export class Menu {
 
   private addLabel(text: string, px: number, x: number, y: number, style: FireStyle, alpha: number): FireLabel {
     let l = new FireLabel(text, px, style);
-    if (l.width > this.w * 0.94) { const k = (this.w * 0.94) / l.width; l.dispose?.(); l = new FireLabel(text, Math.max(10, Math.floor(px * k)), style); } // fit a phone's width
+    const si = safeInsets(), avail = (this.w - si.l - si.r) * 0.94; // inside the notch and the rounded corners
+    if (l.width > avail) { const k = avail / l.width; l.dispose?.(); l = new FireLabel(text, Math.max(10, Math.floor(px * k)), style); } // fit a phone's width
     l.alpha = alpha;
-    this.ft.add(l, x, y);
+    this.ft.add(l, safeX(x, l.width, this.w), y);
     this.labels.push(l);
     return l;
   }

@@ -5,7 +5,7 @@ import { buildCaverns, cavernFx, type Caverns } from './world/caverns';
 import { buildPeaks, peaksFx, type Peaks } from './world/peaks';
 import { buildCore, coreFx, type Core } from './world/core';
 import { textBiome } from './ui/fireText';
-import { WaterPass, waterQuality } from './render/water';
+import { WaterPass, waterQuality, setWaterSSR } from './render/water';
 import { QUALITY, DynamicResolution, TARGET_MS, autoTier, setAutoTier, tierSetting, runtime, TIERS } from './render/quality';
 import { LevelData, normalizeSeed, START_X, LEVEL_CHUNKS, LEVEL_X1, type Biome } from './world/levelgen';
 import { fatal, probeCaps } from './render/caps';
@@ -71,7 +71,7 @@ const screenParam = q.get('screen');
 const urlTier = q.get('tier') !== null && q.get('tier')! in TIER_CAPACITY ? q.get('tier') as Tier : null;
 const setTier = tierSetting();
 const tier: Tier = urlTier ?? (setTier !== 'auto' ? setTier : autoTier() ?? 'high');
-const quality = QUALITY[tier];
+const quality = { ...QUALITY[tier] }; // the live tier's settings: one object, read each frame, changed in place by stepTier
 runtime.tier = tier;
 let tierFrom = urlTier ? 'url' : setTier !== 'auto' ? 'settings' : autoTier() ? 'auto' : 'auto, testing';
 waterQuality.ssr = quality.ssr;
@@ -114,7 +114,7 @@ const save = (): boolean => {
   const on = storedRun();
   if (on && on.rev > progression.rev) { staleRun = true; logEvent('staleSave', { mine: progression.rev, stored: on.rev }); return true; }
   progression.rev++;
-  try { localStorage.setItem(SAVE_KEY, runJSON()); logEvent('save', { biome: progression.biome, checkpoint: progression.checkpoint, rev: progression.rev }); return true; } catch { progression.rev--; logEvent('saveFailed'); return false; }
+  try { localStorage.setItem(SAVE_KEY, runJSON()); logEvent('save', { biome: progression.biome, checkpoint: progression.checkpoint, rev: progression.rev }); return true; } catch { logEvent('saveFailed'); return false; } // the revision stays spent: a handed-over fragment then outranks the old save
 };
 
 declare global { interface Window { __lumen: { seed: number; ready: boolean; benchMeshes?: () => { label: string; ms: number }[]; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
@@ -142,7 +142,10 @@ let contextLost = false;
 const lostNote = Object.assign(document.createElement('div'), { textContent: 'The graphics device was reset. Waiting for it to return…', style: 'position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#07080a;color:#f3c58a;font:20px Georgia,serif;text-align:center;padding:2em;z-index:10' });
 document.body.append(lostNote);
 renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); contextLost = true; live.clear(); lostNote.style.display = 'flex'; logEvent('contextLost'); if (started && !menu.open && !leaving) menu.show('pause'); });
+/** Where a handoff under way is going (with its #run= when storage refused): a restore mid-fade goes there too. */
+let leaveTo = '';
 renderer.domElement.addEventListener('webglcontextrestored', () => {
+  if (leaveTo) { location.href = leaveTo; return; }
   const ok = !started || leaving || save();
   const url = `${location.pathname}${location.search.replace(/([?&])rev=\d+&?/, '$1')}${location.search ? '&' : '?'}rev=${progression.rev}`;
   if (ok) location.reload(); else location.href = `${url}#run=${encodeURIComponent(runJSON())}`;
@@ -405,7 +408,7 @@ if (touch.active) live.device = 'touch'; // a phone: touch names and layout unti
 touch.onCancel = () => game.interrupt();
 touch.onTouch = () => { live.device = 'touch'; if (music.state !== 'running') music.start(); };
 // After leaving a menu, input held from before is ignored until every control is released (no accidental jump).
-let gate = false;
+let gate = fresh; // a fresh run (Start Over confirmed): the confirming press may still be held
 /** This biome's scripted boss fighter (checks, captures, and the playtest agent's fights). */
 const bossInput = (t: number): RawInput => {
   const f = Math.round(t * 60), n = game.nova;
@@ -558,11 +561,16 @@ const dynres = new DynamicResolution((s) => { renderer.setPixelRatio(s); resize(
 /** A cheaper tier, now, without a reload: the passes it drops go off, the shadows it drops stop (the moon's map
  * shrinks); fog resolution and SSR materials follow at the next load, when the stored automatic tier is read. */
 function stepTier(to: Tier): void {
-  const qn = QUALITY[to];
-  post.passes.normal.enabled = post.passes.ssao.enabled = qn.ssao && runtime.caps.float32;
-  post.passes.dof.enabled = qn.dof; post.passes.motion.enabled = qn.motionBlur;
-  world.player.light.castShadow = world.player.leak.castShadow = qn.playerShadow;
-  if (qn.moonShadow && world.moon.shadow.mapSize.x > qn.moonShadow) { world.moon.shadow.mapSize.set(qn.moonShadow, qn.moonShadow); world.moon.shadow.map?.dispose(); world.moon.shadow.map = null; }
+  Object.assign(quality, QUALITY[to]); // post.motion() and every other reader see the new tier from this frame on
+  post.passes.normal.enabled = post.passes.ssao.enabled = quality.ssao && runtime.caps.float32;
+  post.passes.dof.enabled = quality.dof; post.passes.motion.enabled = quality.motionBlur;
+  world.player.light.castShadow = world.player.leak.castShadow = quality.playerShadow;
+  // The moon's map: smaller, or (low) not rendered at all; the last map stays bound for whatever samples it.
+  if (!quality.moonShadow) world.moon.castShadow = false;
+  else if (world.moon.shadow.mapSize.x > quality.moonShadow) { world.moon.shadow.mapSize.set(quality.moonShadow, quality.moonShadow); world.moon.shadow.map?.dispose(); world.moon.shadow.map = null; }
+  volumetric.setDiv(quality.vol as 0 | 2 | 4); // fog march resolution
+  setWaterSSR(quality.ssr);
+  fx.setTier(to); fx.tier = to; // particle draw capacity
   logEvent('tierDown', { from: runtime.tier, to }); runtime.tier = to;
 }
 dynres.onFloor = () => {
@@ -652,7 +660,8 @@ const hitP = spawnParams();
 // collected ids are kept, so they stay gone. Enemies drop two motes on death.
 const motes = new Motes(fx, scene);
 if (fresh && q.get('menu') === '0') save(); // the new run has begun: now it replaces the old one
-const relightFx = new RelightFx(fx, scene, (x) => world.ground.height(x), ({ forest: new THREE.Color(0.3, 0.48, 0.15), city: new THREE.Color(0.28, 0.42, 0.2), caverns: new THREE.Color(0.2, 0.42, 0.5), peaks: new THREE.Color(0.36, 0.44, 0.24), core: new THREE.Color(0.7, 0.36, 0.12) } as const)[biome]); // plants regrow: moss, weeds, glow-fronds, alpine grass, ember flowers
+// Plants stand only on ground that shows: not down a pit (under its lava, water or dark), only on the rims around it.
+const relightFx = new RelightFx(fx, scene, (x) => { const h = world.ground.height(x); return h < world.ground.killY(x) + 0.3 ? NaN : h; }, ({ forest: new THREE.Color(0.3, 0.48, 0.15), city: new THREE.Color(0.28, 0.42, 0.2), caverns: new THREE.Color(0.2, 0.42, 0.5), peaks: new THREE.Color(0.36, 0.44, 0.24), core: new THREE.Color(0.7, 0.36, 0.12) } as const)[biome]); // plants regrow: moss, weeds, glow-fronds, alpine grass, ember flowers
 const levelMotes: { id: string; x: number; y: number }[] = [];
 for (let i = 0; i < LEVEL_CHUNKS; i++) for (const x of world.level.chunk(i).motes) levelMotes.push({ id: `${biome === 'forest' ? '' : biome + ':'}m${x.toFixed(2)}`, x, y: world.level.height(x) + 1.1 });
 let fxNext = 0.4;
@@ -713,6 +722,14 @@ const tmpV = new THREE.Vector3(), tmpM4 = new THREE.Matrix4();
 let dashGlow = 0;
 let benchFight = false;
 let endLabel: FireLabel | undefined, endAlpha = 0, leaving = false;
+// The closing lines are remade on a resize (a phone turned), each fitted to the width it now has.
+let endMake: (() => FireLabel) | undefined, creditMake: (() => FireLabel) | undefined;
+const endSize = () => Math.min(52, Math.max(24, window.innerHeight * 0.05));
+function refitEnd(): void {
+  if (endLabel && endMake) { endLabel.dispose(); endLabel = endMake(); }
+  if (creditLabel && creditMake) { creditLabel.dispose(); creditLabel = creditMake(); }
+}
+addEventListener('resize', refitEnd); window.visualViewport?.addEventListener('resize', refitEnd);
 // The ending (the core): the heart out-shone. White floods the screen as it swells (already rising with its fill
 // during the fight), then ebbs on the relit world: every landmark burning, full Luminance. The closing line in radiance
 // text, a credits line, then back to the menu, where New Game Plus is offered.
@@ -726,8 +743,8 @@ function ending(dt: number): void {
   flood.style.opacity = String(t < H ? THREE.MathUtils.smoothstep(t, 0, H - 1) : 1 - THREE.MathUtils.smoothstep(t, H + 0.5, H + 4.5));
   if (t >= H && !relitAll) { relitAll = true; for (const id of stream.landmarks.keys()) progression.relit.add(id); save(); }
   const size = Math.min(52, Math.max(24, window.innerHeight * 0.05));
-  if (!endLabel && t > H + 2.5) endLabel = fitLabel('The heart of the world burns again, and the light is yours', size, styleForLuminance(1), window.innerWidth);
-  if (!creditLabel && t > H + 9) creditLabel = fitLabel('Lumen   ·   made by light and hand   ·   thank you for playing', size * 0.6, styleForLuminance(1), window.innerWidth);
+  if (!endLabel && t > H + 2.5) { endMake = () => fitLabel('The heart of the world burns again, and the light is yours', endSize(), styleForLuminance(1), window.innerWidth); endLabel = endMake(); }
+  if (!creditLabel && t > H + 9) { creditMake = () => fitLabel('Lumen   ·   made by light and hand   ·   thank you for playing', endSize() * 0.6, styleForLuminance(1), window.innerWidth); creditLabel = creditMake(); }
   if (creditLabel) { creditAlpha = Math.min(1, creditAlpha + dt * 0.5); creditLabel.alpha = creditAlpha * (1 - THREE.MathUtils.smoothstep(t, H + 17, H + 19)); ft.add(creditLabel, window.innerWidth / 2, window.innerHeight * 0.4); }
   if (t > H + 19 && !leaving) {
     leaving = true; logEvent('ending'); veil.style.transition = 'opacity 1.5s ease-in'; veil.style.opacity = '1';
@@ -793,7 +810,7 @@ function frame(): void {
   // Saved every few seconds of play when something was earned (motes, relights, buys): a killed tab loses little.
   if (running && game.simTime - autoSaveT > 4) {
     autoSaveT = game.simTime;
-    const sig = `${progression.motes}/${progression.total}/${progression.relit.size}/${progression.taken.size}/${Object.values(progression.upgrades).join()}`;
+    const sig = `${motes.pending()}/${progression.motes}/${progression.total}/${progression.relit.size}/${progression.taken.size}/${Object.values(progression.upgrades).join()}`;
     if (sig !== autoSig) { autoSig = sig; save(); }
   }
   if (running) {
@@ -898,7 +915,7 @@ function frame(): void {
     if (bossDeadT === 0 && biome !== 'core') shrinePlace(boss.s.x);
     bossDeadT += dt;
     if (biome === 'core') ending(dt);
-    else if (!endLabel && bossDeadT > 2.5) endLabel = new FireLabel(biome === 'forest' ? 'The ash forest burns again' : biome === 'city' ? 'The city remembers its lights' : biome === 'caverns' ? 'The caverns ring with light' : 'The storm answers your light', Math.min(52, Math.max(24, window.innerHeight * 0.05)), styleForLuminance(Math.max(0.6, luminance)));
+    else if (!endLabel && bossDeadT > 2.5) { const line = biome === 'forest' ? 'The ash forest burns again' : biome === 'city' ? 'The city remembers its lights' : biome === 'caverns' ? 'The caverns ring with light' : 'The storm answers your light', st = styleForLuminance(Math.max(0.6, luminance)); endMake = () => fitLabel(line, endSize(), st, window.innerWidth); endLabel = endMake(); }
   }
   // Forest finished: past the risen shrine, walking on to the end of the arena leads into the drowned city. The run is
   // saved in the city and the page reloads behind the veil (the city is a different world to build).
@@ -909,7 +926,8 @@ function frame(): void {
     leaving = true; logEvent('transition', { from: biome }); if (biome === 'forest') progression.enterCity(); else if (biome === 'city') progression.enterCaverns(); else if (biome === 'caverns') progression.enterPeaks(); else progression.enterCore();
     const hand = save() ? '' : `#run=${encodeURIComponent(runJSON())}`; // storage refused: carry the run in the URL
     veil.style.transition = 'opacity 1.2s ease-in'; veil.style.opacity = '1';
-    setTimeout(() => { location.href = `${location.pathname}?${carry}seed=${seed}&menu=0${hand ? `&rev=${progression.rev}` : ''}${hand}`; }, 1300); // the query changes, so the page reloads (a fragment alone would not)
+    leaveTo = `${location.pathname}?${carry}seed=${seed}&menu=0${hand ? `&rev=${progression.rev}` : ''}${hand}`;
+    setTimeout(() => { location.href = leaveTo; }, 1300); // the query changes, so the page reloads (a fragment alone would not)
   }
   if (endLabel) {
     endAlpha = bossDeadT < (biome === 'core' ? HEART.deathTime + 17 : 11) ? Math.min(1, endAlpha + dt * 0.5) : Math.max(0, endAlpha - dt * 0.4);
@@ -1209,7 +1227,7 @@ function benchmark(): void {
   // scripts/bench.mjs: the pass breakdown on demand (after the script has stepped the sim to the moment it wants),
   // with fight=true holding the impact passes on and a shockwave and sparks burst every block.
   window.__lumen.benchMeshes = benchMeshes;
-  (window.__lumen as unknown as Record<string, unknown>).dbg = { scene, renderer, post, camera, THREE, ft, fx, menu, game, progression, touch, relightFx, stream }; // for ad-hoc A/B scripts
+  (window.__lumen as unknown as Record<string, unknown>).dbg = { scene, renderer, post, camera, THREE, ft, fx, menu, game, progression, touch, relightFx, stream, volumetric, world, dynres, stepTier }; // for ad-hoc A/B scripts
   window.__lumen.bench = (fight, quick = false) => {
     benchFight = fight;
     if (fight) { post.impacts.hit(0.5, 0.5, 1); post.impacts.update(0, camera.aspect, true); fx.shockwave(game.x + 2, game.y, 0, 1); }

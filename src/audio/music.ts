@@ -46,7 +46,9 @@ export class Music {
   private gale?: { gain: GainNode; bp: BiquadFilterNode[] };
 
   /** The effects bus for one-shot sounds (sfx.ts), or null before the first user gesture. */
-  effectsBus(): { ctx: AudioContext; out: AudioNode } | null { return this.ctx ? { ctx: this.ctx, out: this.fx } : null; }
+  // Null unless the clock runs: a one-shot made while suspended would wait and fire with every other on resume (a
+  // backlog of hits at once), so it is dropped, as the score's scheduler skips notes then.
+  effectsBus(): { ctx: AudioContext; out: AudioNode } | null { return this.ctx?.state === 'running' ? { ctx: this.ctx, out: this.fx } : null; }
 
   /** Call from a user gesture (pointer, key or touch). Idempotent. */
   start(): void {

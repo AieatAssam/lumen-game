@@ -46,6 +46,7 @@
       A.jit = A.retry ? (rnd() - 0.6) * 0.9 : 0; // another try: take off somewhere else
       A.deaths = deaths; A.bestX = x; A.stallT = 0; } // a respawn restarts the progress mark
     if (x > A.bestX + 0.3) { A.bestX = x; A.stallT = 0; } else A.stallT += 1 / 60;
+    if (A.retry && x > (A.lastDeathX ?? 0) + 6) A.retry = 0; // past it: the style's own play comes back
     window.__lumen.ptAgent = { stallT: A.stallT, bestX: A.bestX, style };
     const arena = pt.arena, inArena = x > arena.x0 - 1 && pt.boss.s.mode !== 'dead' && !pt.progression.bossDown;
     const o = { left: false, right: false, jump: false, attack: false, dash: false, arc: false, well: false, time: false, nova: false };
@@ -68,30 +69,13 @@
       if (Math.abs(d) < 2.2) { o.right = d > 0.3; o.left = d < -0.3; if (++A.atkT % 9 === 0) tap(K.attack); }
       if (g.arcLevel > 0 && g.arcCd === 0 && Math.abs(d) < 5 && rnd() < 0.05) tap(K.arc);
     } else if (near && Math.abs(near.x - x) < 2) { if (++A.atkT % 9 === 0) tap(K.attack); }
-    // Terrain ahead: walls, steps and pits (from the level data).
-    const c = lv.chunk(Math.max(0, Math.min(lv.constructor.indexAt ? lv.constructor.indexAt(x + 2) : 0, 999)));
-    const feet = g.y - 0.9;
-    let jumpNeed = false, longJ = false;
-    for (const ch of [lv.chunk(lv.constructor.indexAt(x)), c]) {
-      for (const b of ch.boxes) if (b.cx - b.hx > x && b.cx - b.hx - x < 1.4 && b.cy + b.hy > feet + 0.25 && b.cy - b.hy < feet + 1.6) jumpNeed = true;
-      // Pits: take off near the rim; under a low ceiling (a short flat hop) right at it.
-      const low = ch.boxes.some((b) => b.kind === 'ceiling' && Math.abs(b.cx - x) < b.hx + 1 && b.cy - b.hy - feet < 3.2);
-      for (const p of ch.pits) if (!p.shallow && p.x0 > x && p.x0 - x < (low ? 0.35 : 1.2) + A.jit) { jumpNeed = true; longJ = true; if (A.retry > 1) A.dashPit = true; }
-    }
-    if (lv.height(x + 0.9) > feet + 0.35) jumpNeed = true;
-    // Stall ladder: back off and long-jump, then dash-jump, then wall-jump rhythm.
-    if (A.stallT > 1.5) { jumpNeed = true; longJ = true; }
-    if (A.stallT > 3 && A.stallT < 3.4) { o.right = false; o.left = true; }
-    if (A.stallT > 5 && g.dashUnlocked && mv.vy > 0 && rnd() < 0.2) tap(K.dash);
-    if (mv.wall !== 0 && !mv.grounded) jumpNeed = true; // climb: press again on every wall
-    // Jump: press, hold for a long one.
-    if (jumpNeed && A.jumpT <= 0 && (mv.grounded || mv.wall !== 0 || mv.coyote > 0)) A.jumpT = longJ || A.stallT > 1.5 ? 22 : 12;
-    if (A.jumpT > 0) { o.jump = A.jumpT > 1; A.jumpT--; }
-    if (A.dashPit && g.dashUnlocked && !mv.grounded && mv.vy < 1) { tap(K.dash); A.dashPit = false; } // a dash across what jumping missed
+    o.dash = false; const longJ = globalThis.routeBot(g, lv, A, o, rnd);
+    if (o.dash) tap(K.dash); o.dash = false;
     // Dash over pits once owned (careful players use it only when stuck).
-    if (longJ && g.dashUnlocked && style === 'rusher' && mv.vy < 0 && !mv.grounded && rnd() < 0.3) tap(K.dash);
+    const steady = A.retry >= 3; // dying again and again in one place: the style's noise drops until past it
+    if (longJ && g.dashUnlocked && style === 'rusher' && !steady && mv.vy < 0 && !mv.grounded && rnd() < 0.3) tap(K.dash);
     // Clumsy: late reactions and random noise.
-    if (style === 'clumsy') { if (rnd() < 0.08) o.jump = !o.jump; if (rnd() < 0.05) { o.right = false; o.left = rnd() < 0.5; } }
+    if (style === 'clumsy' && !steady) { if (rnd() < 0.08) o.jump = !o.jump; if (rnd() < 0.05) { o.right = false; o.left = rnd() < 0.5; } }
     // Masher: everything, all the time, and pauses at awkward moments.
     if (style === 'masher') {
       for (const a of ['attack', 'dash', 'arc', 'well', 'time', 'nova']) if (rnd() < 0.06) tap(K[a]);

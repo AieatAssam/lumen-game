@@ -152,3 +152,13 @@ console.log('check-review-game: Overcharge on the Heart, Prism on the dash');
   assert.equal(g.move.buffer, 0, 'a menu clears the controller jump buffer');
   console.log('check-review-game: a re-press between ticks counts; a menu clears the jump buffer');
 }
+
+// Review 3, A20: with motes in hand by a shrine never opened, an open exit still shows its clue, not Kindle.
+{
+  const { firstActive } = await import('../src/ui/prompts.ts');
+  const seen = new Set(['move', 'jump', 'attack', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'mote', 'dash']);
+  const c = { x: 1260, vx: 0, grounded: true, y: 0, device: 'keyboard', seen, exitOpen: true, ledgeTop: 0, nearShrine: true, nearMote: true, affordable: true, dashUnlocked: true } as never;
+  const p = firstActive(c);
+  assert.equal(p?.id, 'exit', `the exit clue, not ${p?.id}`);
+  console.log('check-review-game: the exit clue outranks Kindle after a boss');
+}

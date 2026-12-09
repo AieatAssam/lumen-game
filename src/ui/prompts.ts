@@ -1,5 +1,5 @@
 import { logEvent } from '../playtest';
-import { FireText, FireLabel, styleForLuminance } from './fireText';
+import { FireText, FireLabel, styleForLuminance, safeInsets, safeX } from './fireText';
 import { actionKeys } from './menu';
 import type { Device } from '../game/input';
 import { LEVEL } from '../world/terrain';
@@ -82,9 +82,10 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'light', when: (c) => c.gravNear === 'light', done: 'light', text: () => 'Where the motes rise the core pulls lightly: jump, and you will soar' },
   { id: 'heavy', when: (c) => c.gravNear === 'heavy', done: 'heavy', text: () => 'Where the cinders fall the core pulls hard: short hops only' },
   { id: 'lift', when: (c) => !!c.liftNear, done: 'lift', text: () => 'The basalt rafts rise and sink: ride them over the molten channel' },
-  { id: 'mote', when: (c) => c.nearMote && !c.seen.has('mote'), done: 'mote', text: () => 'Gather the light: walk into the motes' },
-  { id: 'shrine', when: (c) => c.nearShrine && c.seen.has('mote') && !c.seen.has('shrine'), done: 'shrine', text: (d) => d === 'touch' ? 'Tap Kindle to kindle the shrine' : `${actionKeys('interact', d)}   kindle the shrine` },
-  { id: 'upgrade', when: (c) => c.affordable && c.seen.has('shrine') && !c.seen.has('upgrade'), done: 'upgrade', text: () => 'Motes can buy light: spend them at a shrine' },
+  // With the boss down, the exit clue outranks the shrine lessons (they come back in the next biome).
+  { id: 'mote', when: (c) => c.nearMote && !c.seen.has('mote') && !c.exitOpen, done: 'mote', text: () => 'Gather the light: walk into the motes' },
+  { id: 'shrine', when: (c) => c.nearShrine && c.seen.has('mote') && !c.seen.has('shrine') && !c.exitOpen, done: 'shrine', text: (d) => d === 'touch' ? 'Tap Kindle to kindle the shrine' : `${actionKeys('interact', d)}   kindle the shrine` },
+  { id: 'upgrade', when: (c) => c.affordable && c.seen.has('shrine') && !c.seen.has('upgrade') && !c.exitOpen, done: 'upgrade', text: () => 'Motes can buy light: spend them at a shrine' },
   { id: 'exit', when: (c) => !!c.exitOpen, done: 'exit', text: () => 'The way on is open: keep going east  →' },
 ];
 
@@ -105,6 +106,7 @@ export class PromptHUD {
   private elapsed = 0;
   private readT = 0;
   private readId = '';
+  private lastShown = '';
 
   constructor(private ft: FireText, private readonly openingText = OPENING) {}
 
@@ -142,14 +144,15 @@ export class PromptHUD {
       if (this.lineAlpha === 0) { this.ft.remove(this.line); this.line = undefined; this.lineText = ''; }
     } else if (text) {
       if (!this.line) {
-        this.line = fitLabel(text, Math.min(30, Math.max(17, small * 0.034)), style, w);
-        logEvent('prompt', { id: want!.id });
+        const si = safeInsets(); this.line = fitLabel(text, Math.min(30, Math.max(17, small * 0.034)), style, w - si.l - si.r);
+        // The same lesson back after something hid it (a menu, the shrine) is marked: a return, not a second show.
+        logEvent('prompt', { id: want!.id, ...(want!.id === this.lastShown ? { back: true } : {}) }); this.lastShown = want!.id;
         this.lineText = text;
         this.lineAlpha = 0;
       }
       this.lineAlpha = Math.min(1, this.lineAlpha + dt * 2.5);
       this.line.alpha = this.lineAlpha;
-      this.ft.add(this.line, w / 2, c.device === 'touch' ? h * (h > w ? 0.66 : 0.5) : h - Math.max(70, h * 0.13)); // above the thumbs on a phone
+      this.ft.add(this.line, safeX(w / 2, this.line.width, w), c.device === 'touch' ? h * (h > w ? 0.66 : 0.5) : h - Math.max(70, h * 0.13)); // above the thumbs on a phone
     }
   }
 }

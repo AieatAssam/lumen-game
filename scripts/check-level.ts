@@ -196,6 +196,9 @@ function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false, lift 
               const s = newMoveState(); s.vx = p.v0;
               s.vy = TUNING.jumpV; s.jumping = true; // the jump tick itself (stepController's ground jump)
               fly(x, y, s, (t) => ({ move: p.move, press: false, held: t + 1 < p.hold }), 0, add);
+              // Dash cooldown (review 3, A12): dashes launch only here, from a standing surface, never from a wall node or
+              // mid-chain, and one per flight: a player can always stand on the surface out the 0.6 s cooldown first, so
+              // no state needs carrying. The live replay (check-replay.ts) runs the real cooldown.
               if (dash && p.hold > 5 && p.move !== 0) for (const at of [4, 14, 26]) {
                 const s2 = newMoveState(); s2.vx = p.v0; s2.vy = TUNING.jumpV; s2.jumping = true;
                 fly(x, y, s2, (t) => ({ move: p.move, press: false, held: t + 1 < p.hold }), 0, add, at, d);
@@ -242,7 +245,8 @@ function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false, lift 
   const exitX = lv.arena.x1 - 4;
   // The game leaves when the body's centre is past exitX (strictly): a wall face a hair beyond it stops the body short
   // (Rapier keeps a skin), so the surface must carry the centre clearly past it.
-  const goal = (n: number) => n < surfaces.length && surfaces[n].x0 <= exitX + 0.05 && surfaces[n].x1 >= exitX + 0.05;
+  // Any reached ground ending past it counts: the live rule fires mid-air too (a pit on the exit is crossed by a jump).
+  const goal = (n: number) => n < surfaces.length && surfaces[n].x1 >= exitX + 0.05;
   const rev = new Map<number, number[]>();
   for (const n of reached) for (const m of edges[n]) { let l = rev.get(m); if (!l) rev.set(m, l = []); l.push(n); }
   const back = new Set<number>([...reached].filter(goal)), bq = [...back];
@@ -352,6 +356,17 @@ const mustFail: [string, (c: ChunkData) => void][] = [
   }, 'core', LevelData.indexAt(nx)), true);
   assert.ok(!r3.ok && /Nova orb/.test(r3.why), `verifier passed the Nova orb hanging over a bridged pit: ${!r3.ok && r3.why}`);
   console.log(`check-level: rejects ${[r1, r2, r3].map((r) => (r as { why: string }).why).join('; ')}`);
+}
+// Review 3, B-new 1: a 1.5 m pit centred on the exit is crossed in the air, as the live rule allows: must pass.
+{
+  const lv0 = new LevelData(1), ex = lv0.arena.x1 - 4;
+  const r = verify(new Edited(1, (c) => {
+    const k0 = Math.round((ex - 0.75 - c.x0) / STEP), k1 = Math.round((ex + 0.75 - c.x0) / STEP), top = c.heights[k0];
+    for (let k = k0 + 1; k < k1; k++) c.heights[k] = top - 14;
+    c.pits.push({ x0: ex - 0.75, x1: ex + 0.75, floor: top - 14, ember: false });
+  }, 'forest', LevelData.indexAt(ex)));
+  assert.ok(r.ok, `verifier rejected an airborne exit crossing: ${!r.ok && r.why}`);
+  console.log('check-level: accepts a pit on the exit, crossed in the air');
 }
 for (const [what, edit] of mustFail) {
   const r = verify(new Edited(1, edit));

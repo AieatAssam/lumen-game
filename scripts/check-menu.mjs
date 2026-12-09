@@ -78,8 +78,9 @@ try {
   await load();
   await page.evaluate(() => localStorage.setItem('lumen.progress', JSON.stringify({ v: 2, seed: 7, bossDown: true, biome: 'city', motes: 3, total: 3, upgrades: {}, powers: ['dash', 'arc'], relit: [], taken: [], checkpoint: undefined })));
   await load();
-  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); // Continue
+  await page.keyboard.press('Enter'); // Continue: the default with a save
   await page.waitForTimeout(500);
+  check('Continue (the default) is in play, no menu open', await page.evaluate(() => window.__lumen.screen()) === null);
   const st = await page.evaluate(() => window.__lumen.state());
   check('Continue keeps a dead boss dead', st.boss === 'dead' && !st.bossVis, JSON.stringify({ boss: st.boss, vis: st.bossVis }));
   check('Continue uses the saved seed', await page.evaluate(() => window.__lumen.seed) === 7);

@@ -51,7 +51,9 @@ export interface TouchSource { move: number; isHeld(a: GameAction): boolean; tap
 export class LiveInput {
   touch: TouchSource | null = null;
   private readonly down = new Set<string>();
+  private readonly fresh = new Set<string>();
   private readonly padPrev = new Map<number, boolean>();
+  private readonly anyPrev: boolean[] = [];
   /** Last device the player touched. Prompts show that device's keys or buttons. */
   device: Device = 'keyboard';
   private queue: Press[] = [];
@@ -63,6 +65,8 @@ export class LiveInput {
       this.device = 'keyboard';
       if (GAME_KEYS.has(e.code) || KEY_MENU[e.code]) e.preventDefault(); // no page scroll on Space or arrows
       if (e.repeat) return;
+      // A fresh press of an action only if none of its other keys was already down (W under a held Space is no press).
+      if (!Object.values(BINDINGS).some((b) => b.keys.includes(e.code) && b.keys.some((k) => k !== e.code && this.down.has(k)))) this.fresh.add(e.code);
       this.down.add(e.code); this.tapped.add(e.code);
       this.queue.push({ menu: KEY_MENU[e.code], pause: BINDINGS.pause.keys.includes(e.code) });
     });
@@ -86,9 +90,9 @@ export class LiveInput {
       const ax = pad.axes[0] ?? 0;
       if (Math.abs(ax) > 0.25) move = Math.abs(ax) > Math.abs(move) ? Math.sign(ax) * Math.min(1, Math.abs(ax)) : move;
     }
-    const again = (a: GameAction) => BINDINGS[a].keys.some((k) => this.tapped.has(k)) || !!t?.tappedNow?.(a);
+    const again = (a: GameAction) => BINDINGS[a].keys.some((k) => this.fresh.has(k)) || !!t?.tappedNow?.(a);
     const r = { again: { jump: again('jump'), attack: again('attack'), dash: again('dash'), arc: again('arc'), well: again('well'), time: again('time') }, move, jump: held('jump'), attack: held('attack'), dash: held('dash'), arc: held('arc'), well: held('well'), time: held('time'), nova: held('nova') };
-    this.tapped.clear(); t?.sampled();
+    this.tapped.clear(); this.fresh.clear(); t?.sampled();
     return r;
   }
 
@@ -98,9 +102,13 @@ export class LiveInput {
     if (pad) {
       for (const b of PAD_TRACK) {
         const now = !!pad.buttons[b]?.pressed;
-        if (now && !this.padPrev.get(b)) { this.queue.push({ menu: PAD_MENU[b], pause: BINDINGS.pause.pad.includes(b) }); this.onPadEdge?.(); }
+        if (now && !this.padPrev.get(b)) this.queue.push({ menu: PAD_MENU[b], pause: BINDINGS.pause.pad.includes(b) });
         this.padPrev.set(b, now);
       }
+      // Sound tries to start on any button's down edge, game buttons included (not only the menu's).
+      let edge = false;
+      pad.buttons.forEach((b, i) => { const now = !!b?.pressed; if (now && !this.anyPrev[i]) edge = true; this.anyPrev[i] = now; });
+      if (edge) this.onPadEdge?.();
       if (pad.buttons.some((b) => b?.pressed)) this.device = 'gamepad';
     }
     if (this.touch?.takePause()) this.queue.push({ pause: true });

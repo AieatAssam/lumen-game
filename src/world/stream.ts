@@ -288,7 +288,7 @@ export class LevelStream {
     // Show it all at once.
     patch.mesh.visible = true;
     if (c.blocks) this.group.add(c.blocks);
-    for (const [k, l] of lists) this.bands.get(k)!.set(i, matrices(l));
+    for (const [k, l] of lists) this.bands.get(k)?.set(i, matrices(l)); // a kind with no band here is not drawn (a dressing from another biome in Node checks)
     c.ready = true;
     for (const l of marks) { this.landmarks.set(l.id, l); this.onLandmark?.(l, true); }
     this.collectSpots();

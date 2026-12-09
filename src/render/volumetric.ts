@@ -363,7 +363,19 @@ export class VolumetricPass extends Pass {
     renderer.render(this.scene, this.camera);
   }
 
+  private fullW = 1; private fullH = 1;
+  /** A tier step in place: march at 1/div (2 or 4), or analytic fog only (0); the buffer is resized to match. */
+  setDiv(div: 0 | 2 | 4): void {
+    if (div === this.div) return;
+    this.div = div;
+    const d = { ...this.march.defines }; if (div === 0) d.ANALYTIC = ''; else delete d.ANALYTIC;
+    this.march.defines = d; this.march.needsUpdate = true;
+    this.setSize(this.fullW, this.fullH);
+  }
+  /** The fog buffer's size (for checks). */
+  get bufferSize(): [number, number] { return [this.half.width, this.half.height]; }
   override setSize(width: number, height: number): void {
+    this.fullW = width; this.fullH = height;
     const k = this.div || 4; // analytic fog is smooth: a quarter-size buffer is plenty
     const w = Math.max(1, Math.ceil(width / k)), h = Math.max(1, Math.ceil(height / k));
     this.half.setSize(w, h);

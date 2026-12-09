@@ -446,7 +446,11 @@ interface Ring { start: number; end: number; head: number }
 
 export class Particles extends Pass {
   readonly capacity: number;
-  readonly tier: Tier;
+  private drawGeo!: THREE.InstancedBufferGeometry;
+  /** A tier step in place: draw at most the new tier's capacity (the slots past it are not drawn). */
+  setTier(t: Tier): void { this.drawGeo.instanceCount = Math.min(this.capacity, Math.ceil(TIER_CAPACITY[t] / WIDTH) * WIDTH); }
+  get drawCount(): number { return this.drawGeo.instanceCount; }
+  tier: Tier;
   readonly wind = wind;
   /** Simulation clock, seconds. */
   time = 0;
@@ -526,7 +530,7 @@ export class Particles extends Pass {
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
     g.setIndex([0, 1, 2, 0, 2, 3]);
-    g.instanceCount = this.capacity;
+    g.instanceCount = this.capacity; this.drawGeo = g;
     this.drawMat = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3, vertexShader: DRAW_VERT, fragmentShader: DRAW_FRAG,
       depthTest: false, depthWrite: false, transparent: true,

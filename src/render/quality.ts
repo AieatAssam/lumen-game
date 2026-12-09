@@ -54,6 +54,7 @@ export class DynamicResolution {
   private wait = 4;
   private sinceUp = Infinity;
   private floorT = 0;
+  private calmNow = 0;
   /** Called when the lowest scale still misses the target for 6 s without a break: the tier is too high here. */
   onFloor?: () => void;
   enabled = true;
@@ -71,9 +72,14 @@ export class DynamicResolution {
     const budget = this.target * 1.05, sorted = [...this.win].sort((a, b) => a - b);
     this.ms = sorted[sorted.length >> 1];
     const over = this.win.filter((t) => t > budget).length / this.win.length;
+    // Mean interval with the two longest frames left out (an isolated hitch is not the frame rate; 33/33/33/50 is).
+    const trim = sorted.slice(0, Math.max(1, sorted.length - 2)), mean = trim.reduce((a, b) => a + b, 0) / trim.length;
+    // The last quarter second alone says whether play is calm now (the window still holds the slow spell behind).
+    const recent = this.win.slice(-8), nowMean = recent.reduce((a, b) => a + b, 0) / recent.length;
+    if (nowMean <= budget) { if ((this.calmNow += dtMs / 1000) > 0.5) this.floorT = 0; } else this.calmNow = 0;
     this.sinceUp += dtMs / 1000;
     if (!this.enabled || this.win.length < 12) return;
-    if (this.ms > budget || over > 0.25) {
+    if (this.ms > budget || over > 0.25 || mean > budget) {
       this.calm = 0;
       if ((this.miss += dtMs / 1000) > 0.5 && this.scale > this.min + 1e-3) {
         if (this.sinceUp < 3) this.wait = Math.min(60, this.wait * 2); // the last probe up did not hold
@@ -81,12 +87,12 @@ export class DynamicResolution {
       } else if (this.scale <= this.min + 1e-3 && (this.floorT += dtMs / 1000) > 6) { this.floorT = 0; this.onFloor?.(); }
     } else {
       this.miss = 0;
-      if ((this.calm += dtMs / 1000) > 1) this.floorT = 0; // a break: separate heavy spells never add up to a step down
+      this.calm += dtMs / 1000;
       if (this.calm > this.wait && this.scale < 1 - 1e-3) { this.set(this.scale + 0.1); this.sinceUp = 0; }
     }
   }
-  /** After a tier step: the cheaper tier starts again from full scale. */
-  reset(): void { this.win.length = 0; this.floorT = 0; this.wait = 4; this.set(1); }
+  /** After a tier step: fresh evidence at the same scale (going back to full size would quadruple the pixels first). */
+  reset(): void { this.win.length = 0; this.floorT = 0; this.miss = this.calm = 0; this.wait = 4; }
   private set(s: number): void {
     this.scale = Math.round(Math.min(1, Math.max(this.min, s)) * 10) / 10;
     this.miss = this.calm = 0;
