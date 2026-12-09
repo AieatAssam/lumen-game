@@ -13,6 +13,7 @@ const frag = /* glsl */ `uniform vec3 uColor; uniform float uK; uniform float uT
   }`;
 
 interface Slot { col: THREE.Mesh; strip: THREE.Mesh; mat: THREE.ShaderMaterial }
+const HOT = new THREE.Color(1.0, 0.32, 0.08), CUE = new THREE.Color(0.25, 0.55, 1.4);
 export class Telegraphs {
   private readonly slots: Slot[] = [];
   private time = 0;
@@ -41,9 +42,9 @@ export class Telegraphs {
       const s = this.slot(i), w = Math.max(0.2, z.x1 - z.x0), h = Number.isFinite(z.h) ? Math.max(0.3, z.h) : 7, x = (z.x0 + z.x1) / 2;
       s.col.position.set(x, y0, 0.02); s.col.scale.set(w, h, 1);
       s.strip.position.set(x, y0 + 0.03, 0); s.strip.scale.set(w, 1.4, 1);
-      s.mat.uniforms.uK.value = z.warn ? 0.45 + 0.2 * Math.sin(this.time * 9) : 1; s.mat.uniforms.uTime.value = this.time;
-      s.col.visible = s.strip.visible = true;
-      this.drawn.push({ x0: z.x0, x1: z.x1, y0, y1: y0 + h });
+      s.mat.uniforms.uColor.value.copy(z.cue ? CUE : HOT); s.col.visible = !z.cue; s.strip.visible = true;
+      s.mat.uniforms.uK.value = z.cue ? 0.6 + 0.25 * Math.sin(this.time * 4) : z.warn ? 0.45 + 0.2 * Math.sin(this.time * 9) : 1; s.mat.uniforms.uTime.value = this.time;
+      if (!z.cue) this.drawn.push({ x0: z.x0, x1: z.x1, y0, y1: y0 + h });
     });
     for (let i = zones.length; i < this.slots.length; i++) this.slots[i].col.visible = this.slots[i].strip.visible = false;
   }

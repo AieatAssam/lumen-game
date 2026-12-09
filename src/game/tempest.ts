@@ -128,8 +128,9 @@ export function stepTempest(s: TempestState, dt: number, px: number, alive: bool
 }
 
 /** A live Gravity Well at wx: while soaring above it, the Tempest is dragged out of the sky. Returns true if it was. */
-export function wellTempest(s: TempestState, wx: number): boolean {
-  if ((s.mode !== 'soar' && s.mode !== 'soarTele' && s.mode !== 'soarBolt') || Math.abs(s.x - wx) > TEMPEST.wellReach) return false;
+/** A Well of radius r at wx drags it down when it is within the Well's own radius (never less than wellReach). */
+export function wellTempest(s: TempestState, wx: number, r: number = TEMPEST.wellReach): boolean {
+  if ((s.mode !== 'soar' && s.mode !== 'soarTele' && s.mode !== 'soarBolt') || Math.abs(s.x - wx) > Math.max(r, TEMPEST.wellReach)) return false;
   enter(s, 'downed'); s.marks.length = 0;
   return true;
 }

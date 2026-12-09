@@ -367,7 +367,7 @@ export class Game {
       const vx = (tx - x) * 5, vy = (ty - y) * 5, k = Math.min(1, WELL.pull / (Math.hypot(vx, vy) + 1e-6));
       hold(vx * k, vy * k);
     };
-    if (w.t < WELL.hold) { this.enemies?.held(grab); this.flyers?.held(grab); if (this.boss && 'well' in this.boss) this.boss.well(w.x); return; }
+    if (w.t < WELL.hold) { this.enemies?.held(grab); this.flyers?.held(grab); if (this.boss && 'well' in this.boss) this.boss.well(w.x, w.r); return; }
     const id = ++this.strikeId;
     this.enemies?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage * this.dmgK, this.facing, id, this.onEnemyHit, true);
     this.flyers?.strike(w.x - w.r, w.x + w.r, w.y, WELL.damage * this.dmgK, this.facing, id, this.onEnemyHit);

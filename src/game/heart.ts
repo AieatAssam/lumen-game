@@ -97,8 +97,9 @@ export function stepHeart(s: HeartState, dt: number, px: number, alive: boolean,
 }
 
 /** A live Gravity Well at wx: drags the drifting heart down, open. Returns true if it did. */
-export function wellHeart(s: HeartState, wx: number): boolean {
-  if (s.mode !== 'drift' || Math.abs(s.x - wx) > HEART.wellReach) return false;
+/** A Well of radius r at wx drags it down if it is under the Well's reach (the Well's own radius decides). */
+export function wellHeart(s: HeartState, wx: number, r: number = HEART.wellReach): boolean {
+  if (s.mode !== 'drift' || Math.abs(s.x - wx) > Math.max(r, HEART.wellReach)) return false;
   enter(s, 'open');
   return true;
 }

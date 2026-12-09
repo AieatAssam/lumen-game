@@ -2,7 +2,7 @@
 // warning (render/telegraph.ts) on every tier, so no attack's only cue is particles and the two cannot drift apart.
 /** A live hitbox: x0..x1, up to height h above the floor (Infinity: any height); a hit knocks back from `from`.
  * `once` (a travelling wave): the hit spends this zone only, not the attack. */
-export interface Zone { x0: number; x1: number; h: number; from: number; once?: () => void; /** A warning only (the windup): drawn, never hurts. */ warn?: boolean }
+export interface Zone { x0: number; x1: number; h: number; from: number; once?: () => void; /** A warning only (the windup): drawn, never hurts. */ warn?: boolean; /** Not a hazard: where the needed power lands (drawn cool, floor only). */ cue?: boolean }
 
 export const zone = (x: number, half: number, h: number, from: number, once?: () => void): Zone => ({ x0: x - half, x1: x + half, h, from, once });
 

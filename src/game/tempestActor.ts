@@ -178,7 +178,7 @@ export class TempestActor {
   get engaged(): boolean { return this.s.mode !== 'dormant' && !this.dead; }
 
   /** A live Gravity Well at (wx): drags it out of the sky while it soars (the same rule check-boss calls). */
-  well(wx: number): void { if (wellTempest(this.s, wx)) { this.dust(this.s.x, 1.5); this.onSlam?.(this.s.x, this.arena.floor + this.s.y); } }
+  well(wx: number, r?: number): void { if (wellTempest(this.s, wx, r)) { this.dust(this.s.x, 1.5); this.onSlam?.(this.s.x, this.arena.floor + this.s.y); } }
 
   step(dt: number, px: number, feetY: number, alive: boolean, hurt: (amount: number, fromX: number) => void): void {
     const s = this.s, f = this.arena.floor;

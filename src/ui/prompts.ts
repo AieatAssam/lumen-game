@@ -39,12 +39,14 @@ export interface PromptCtx {
   gravNear?: 'light' | 'heavy' | null;
   /** The core: a lift is close. */
   liftNear?: boolean;
+  /** A boss phase's required action, worded with its keys (game/needs.ts): outranks every other line. */
+  need?: string | null;
 }
 export interface PromptTrigger {
   id: string;
   when: (c: PromptCtx) => boolean;
   done: string; // the seen-event that retires this prompt
-  text: (d: Device) => string;
+  text: (d: Device, c: PromptCtx) => string;
 }
 
 const nearWall = (c: PromptCtx) => Math.abs(c.x - LEVEL.wallX) < 9;
@@ -59,6 +61,7 @@ export function fitLabel(text: string, px: number, style: ConstructorParameters<
 }
 
 export const PROMPTS: PromptTrigger[] = [
+  { id: 'need', when: (c) => !!c.need, done: 'need-never', text: (_d, c) => c.need! },
   { id: 'move', when: () => true, done: 'move', text: (d) => d === 'touch' ? 'Drag your left thumb to move' : `${actionKeys('left', d)}  ${actionKeys('right', d)}   move` },
   { id: 'jump', when: (c) => c.seen.has('move'), done: 'jump', text: (d) => d === 'touch' ? 'Tap Jump to jump' : `${actionKeys('jump', d)}   jump` },
   // Yields to the wall lessons and retires once they are learned: a player who always holds jump has no short hop to log.
@@ -136,9 +139,9 @@ export class PromptHUD {
     // Announcements (a power won, the upgrade hint) are read once shown for 6 s, used or not, so they never hold back
     // what comes after them (the exit, after the Warden's Dash).
     // Time on screen adds up per announcement across interruptions (a menu, a fight hiding it), so it is not shown afresh.
-    if (want && READ_ONCE.has(want.id) && this.line && this.lineText === want.text(c.device)) { if ((this.readT += dt) > 6) { c.seen.add(want.done); this.readT = 0; } } else if (want && want.id !== this.readId) this.readT = 0;
+    if (want && READ_ONCE.has(want.id) && this.line && this.lineText === want.text(c.device, c)) { if ((this.readT += dt) > 6) { c.seen.add(want.done); this.readT = 0; } } else if (want && want.id !== this.readId) this.readT = 0;
     if (want) this.readId = want.id;
-    const text = want ? want.text(c.device) : '';
+    const text = want ? want.text(c.device, c) : '';
     if (this.line && text !== this.lineText) {
       this.lineAlpha = Math.max(0, this.lineAlpha - dt * 3);
       if (this.lineAlpha === 0) { this.ft.remove(this.line); this.line = undefined; this.lineText = ''; }

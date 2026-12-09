@@ -21,7 +21,7 @@ import { DT, Game } from './game/game';
 import { CHAR_FOOT, initRapier } from './game/physics';
 import { LEVEL } from './world/terrain';
 import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
-import { Menu } from './ui/menu';
+import { Menu, actionKeys } from './ui/menu';
 import { fitLabel, PromptHUD } from './ui/prompts';
 import { Music } from './audio/music';
 import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHurt, sfxWellBoom, sfxWellCast, sfxDilate, sfxNova, sfxNovaCharge, sfxFlare, sfxCinders, sfxPour } from './audio/sfx';
@@ -47,13 +47,14 @@ import { tempestAgent, type TempestState } from './game/tempest';
 import { undertowAgent, type UndertowState } from './game/undertow';
 import type { BossState } from './game/boss';
 import { ArcBolts } from './render/arc';
-import { BOON, type PowerUp, arcLevel, DILATION, dilationLevel, novaCharge, novaLevel, WELL, wellLevel } from './game/combat';
+import { BOON, type PowerUp, arcLevel, DILATION, dilationLevel, novaCharge, novaLevel, WELL, wellLevel, wellRadius } from './game/combat';
 import { bossAgent } from './game/bossAgent';
 import { RelightFx, firePoint } from './render/relight';
 
 import { disposeBiome, releasePrograms } from './render/dispose';
 import { Telegraphs } from './render/telegraph';
 import { resetBiomeGlobals } from './render/biomeGlobals';
+import { bossNeed, NeedTimer, type Need } from './game/needs';
 
 declare global { interface Window { __lumen: { seed: number; ready: boolean; benchMeshes?: () => { label: string; ms: number }[]; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
 
@@ -551,6 +552,7 @@ async function runBiome(): Promise<() => void> {
     resume: () => { menu.close(); gate = true; },
     quit: () => { save(); go(`${location.pathname}?${carry}seed=${seed}`); }, // the main menu, never straight back into play
   }, () => live.device);
+  const needTimer = new NeedTimer(); let needShown: Need | null = null, needHp = Infinity, ptNeed: Need | null = null;
   const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : biome === 'caverns' ? 'Deep under the city the crystals sleep. Wake them.' : biome === 'peaks' ? 'Above the clouds the beacons are cold. Light them through the storm.' : biome === 'core' ? 'Beneath everything, the heart of the world is going out. Outshine it.' : undefined);
   const moteCounter = new MoteCounter(ft);
   // ?motes=N: start with N motes banked (debug and demos: a pickup's effect on Luminance is steepest mid-curve).
@@ -784,7 +786,7 @@ async function runBiome(): Promise<() => void> {
   (window.__lumen as unknown as Record<string, unknown>).pt = {
     game, level: world.level, arena, biome, boss, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
     drop, save, load: playtest.load, events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
-    get leaving() { return leaving; }, get bossDeadT() { return bossDeadT; }, get started() { return started; }, get lum() { return ptLum; },
+    get leaving() { return leaving; }, get need() { return ptNeed; }, get prompt() { return needShown?.id ?? null; }, get bossDeadT() { return bossDeadT; }, get started() { return started; }, get lum() { return ptLum; },
     get veil() { return Number(veil.style.opacity || 0); }, get flood() { return Number(flood.style.opacity || 0); },
     mem: () => ({ ...renderer.info.memory, programs: renderer.info.programs?.length ?? 0, heap: (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0, draws: drawCalls }),
   };
@@ -939,6 +941,12 @@ async function runBiome(): Promise<() => void> {
       camera.position.x += 1.2 * Math.sin(t * 0.03);
       camera.lookAt(camera.position.x, camera.position.y + 0.2, 0);
     }
+    // The boss phase's required action: prompted when the phase first comes, and again if it goes unmet.
+    const need = started && !leaving && boss.s.mode !== 'dead' ? bossNeed(biome, boss.s, game.novaLevel > 0) : null;
+    const needDid = !!need && (boss.s.hp < needHp || [need.act, need.also].some((a) => (a === 'dash' && game.combat.dashT > 0) || (a === 'well' && !!game.well) || (a === 'arc' && !!game.arcBolts) || (a === 'nova' && game.nova.t >= 0)));
+    needHp = boss.s.hp;
+    needShown = running ? needTimer.step(need, dt, needDid) : needShown;
+    ptNeed = need;
     promptHUD.update(dt, {
       x: game.x, vx: game.move.vx, grounded: game.grounded, y: game.y, device: live.device, seen, ledgeTop,
       nearMote: levelMotes.some((m) => !progression.taken.has(m.id) && Math.abs(m.x - game.x) < 12),
@@ -954,6 +962,7 @@ async function runBiome(): Promise<() => void> {
       gustNear: biome === 'peaks' && 'gust' in forestFx && (forestFx as { gust: number }).gust > 0,
       gravNear: biome === 'core' ? (forestFx as ReturnType<typeof coreFx>).grav : null,
       liftNear: game.lifts.some((L) => Math.abs(L.l.cx - game.x) < 7),
+      need: needShown ? needShown.say.replace('{key}', actionKeys(needShown.act, live.device)).replace('{key2}', needShown.also ? actionKeys(needShown.also, live.device) : '') : null,
     }, luminance, window.innerWidth, window.innerHeight, startX, running);
     moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
     world.player.updateMatrices();
@@ -1110,7 +1119,9 @@ async function runBiome(): Promise<() => void> {
     const t0 = performance.now();
     if (frames > 20 && glide >= 0) streamStats.work.push(t0 - w0);
     renderer.info.reset();
-    tele.update(dt, [...(game.boss && !game.boss.dead ? game.boss.zones().map((z) => ({ z, floor: game.boss!.floor })) : []), ...crawlers.zones()]);
+    // A boss phase that needs the Well: where to cast it, as wide as the player's Well reaches (the rule's own radius).
+    const cue = ptNeed?.act === 'well' && game.wellLevel > 0 ? [{ z: { x0: boss.s.x - wellRadius(game.wellLevel), x1: boss.s.x + wellRadius(game.wellLevel), h: 0, from: 0, cue: true }, floor: arena.floor }] : [];
+    tele.update(dt, [...cue, ...(game.boss && !game.boss.dead ? game.boss.zones().map((z) => ({ z, floor: game.boss!.floor })) : []), ...crawlers.zones()]);
     blob.visible = !quality.moonShadow;
     if (blob.visible) {
       const gp = world.player.group.position, gy = world.ground.height(gp.x), h = Math.max(0, gp.y - gy);

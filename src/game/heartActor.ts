@@ -94,7 +94,7 @@ export class HeartActor {
   get engaged(): boolean { return this.s.mode !== 'dormant' && !this.dead; }
 
   /** A live Gravity Well at wx drags the drifting heart down, open. */
-  well(wx: number): void { if (wellHeart(this.s, wx)) this.onSlam?.(this.s.x, this.arena.floor + HEART.low); }
+  well(wx: number, r?: number): void { if (wellHeart(this.s, wx, r)) this.onSlam?.(this.s.x, this.arena.floor + HEART.low); }
   /** A Nova burst at (x, y): reaches the heart wherever it hangs, inside the burst's radius. */
   nova(x: number, y: number, r: number, dmg: number, id: number, onHit: (h: CrawlerHit) => void): void {
     if (Math.hypot(this.s.x - x, this.arena.floor + this.s.y - y) <= r) this.pour(hitHeart(this.s, this.s.x, this.s.x, this.s.y, dmg, id, true), onHit);
