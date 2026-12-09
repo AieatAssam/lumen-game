@@ -77,7 +77,7 @@ export class LiveInput {
   /** Every gamepad button-down edge (sound tries to start on it: some browsers allow that, others do not). */
   onPadEdge?: () => void;
   /** Forget everything held or queued (focus lost, tab hidden). */
-  clear(): void { this.down.clear(); this.tapped.clear(); this.queue = []; this.touch?.clear(); }
+  clear(): void { this.down.clear(); this.tapped.clear(); this.fresh.clear(); this.queue = []; this.touch?.clear(); }
 
   /** Held game actions, read each simulation tick. */
   sample(): RawInput {

@@ -766,8 +766,8 @@ async function runBiome(): Promise<() => void> {
   let endMake: (() => FireLabel) | undefined, creditMake: (() => FireLabel) | undefined;
   const endSize = () => Math.min(52, Math.max(24, window.innerHeight * 0.05));
   function refitEnd(): void {
-    if (endLabel && endMake) { endLabel.dispose(); endLabel = endMake(); }
-    if (creditLabel && creditMake) { creditLabel.dispose(); creditLabel = creditMake(); }
+    if (endLabel && endMake) { ft.remove(endLabel); endLabel = endMake(); } // off the text scene, not only freed
+    if (creditLabel && creditMake) { ft.remove(creditLabel); creditLabel = creditMake(); }
   }
   on(window, 'resize', refitEnd); on(window.visualViewport, 'resize', refitEnd);
   // The ending (the core): the heart out-shone. White floods the screen as it swells (already rising with its fill

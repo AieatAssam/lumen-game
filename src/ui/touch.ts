@@ -76,9 +76,10 @@ export class TouchControls {
     // Held while any finger on it is down: each pointer owns its press (lifting one of two fingers keeps it held). A
     // cancelled touch (the system took it) takes back the tap it made, so it fires nothing.
     const fingers = new Set<number>();
+    let tapBy = -1; // the finger whose press made the pending tap: only its own cancel takes it back
     const lift = (e: PointerEvent) => {
       if (!fingers.delete(e.pointerId)) return;
-      if (e.type === 'pointercancel' && b !== 'pause') { this.tapped.delete(b); if (b === 'interact') this.interactTap = false; if (b === 'nova' && fingers.size === 0) this.onCancel?.(); }
+      if (e.type === 'pointercancel' && b !== 'pause') { if (e.pointerId === tapBy) this.tapped.delete(b); if (b === 'interact') this.interactTap = false; if (b === 'nova' && fingers.size === 0) this.onCancel?.(); }
       if (fingers.size) return;
       d.classList.remove('down'); if (b !== 'pause') this.held.delete(b);
     };
@@ -86,7 +87,8 @@ export class TouchControls {
       d.setPointerCapture(e.pointerId); fingers.add(e.pointerId); d.classList.add('down'); e.preventDefault(); this.onTouch?.();
       if (b === 'pause') { this.pausePressed = true; return; }
       if (b === 'interact') { this.interactTap = true; return; }
-      this.held.add(b); this.tapped.add(b);
+      // A fresh press only when no other finger already holds it (a second finger on a held Jump is no new jump).
+      this.held.add(b); if (fingers.size === 1) { this.tapped.add(b); tapBy = e.pointerId; }
     });
     for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) d.addEventListener(ev, lift);
     this.releasers.push(() => { fingers.clear(); d.classList.remove('down'); });
