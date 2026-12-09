@@ -27,7 +27,7 @@ const REPEATABLE = new Set(['gust', 'light', 'heavy', 'lift', 'exit', 'hold', 'w
 async function run(style, seed) {
   const name = `${style}-s${seed}`, t0 = Date.now();
   const ctx = await browser.newContext({ viewport: { width: 640, height: 360 } });
-  await ctx.addInitScript(({ cfg }) => { if (!sessionStorage.getItem('pt.cfg')) sessionStorage.setItem('pt.cfg', cfg); }, { cfg: JSON.stringify({ style, rng: seed }) });
+  await ctx.addInitScript(({ cfg }) => { if (!sessionStorage.getItem('pt.cfg')) sessionStorage.setItem('pt.cfg', cfg); }, { cfg: JSON.stringify({ style, rng: seed, quits: !!process.env.QUITS }) });
   await ctx.addInitScript(AGENT);
   const page = await ctx.newPage();
   const byLoad = new Map(); // performance.timeOrigin -> load record; events arrive through the sink as they happen

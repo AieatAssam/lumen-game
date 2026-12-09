@@ -38,6 +38,7 @@
     const pt = window.__lumen?.pt; if (!pt) return;
     const g = pt.game, lv = pt.level, x = g.x, mv = g.move;
     A.ticks++;
+    if (A.ticks > 30 && sessionStorage.getItem('pt.quit')) sessionStorage.removeItem('pt.quit'); // continued: back in play
     if (A.quiet > 0) { A.quiet--; for (const c of [...held]) key(c, false); return; } // let go after a menu: the resume gate waits for it
     // Stall bookkeeping: progress is the furthest x.
     const deaths = pt.events.filter((e) => e.type === 'respawn').length;
@@ -51,6 +52,8 @@
     window.__lumen.ptAgent = { stallT: A.stallT, bestX: A.bestX, style };
     const arena = pt.arena, inArena = x > arena.x0 - 1 && pt.boss.s.mode !== 'dead' && !pt.progression.bossDown;
     const o = { left: false, right: false, jump: false, attack: false, dash: false, arc: false, well: false, time: false, nova: false };
+    // QUITS=1: every ~75 s of play outside a fight, Quit to menu and Continue (the save must carry everything).
+    if (cfg.quits && !inArena && mv.grounded && g.simTime > (A.nextQuit ??= g.simTime + 75)) { A.nextQuit = g.simTime + 75; sessionStorage.setItem('pt.quit', '1'); tap(K.pause); out(o); return; }
     if (inArena && style === 'naive') { naiveFight(pt, g, o); out(o); return; }
     if (inArena) {
       Object.assign(o, fromRaw(pt.bossInput(t)));
@@ -117,7 +120,8 @@
     A.quiet = 8;
     if (++A.menuT % 8) return; // menu moves a few times a second
     for (const c of [...held]) if (![K.up, K.down, K.enter].includes(c)) key(c, false);
-    if (s === 'main') menuStep(pt, pt.menu.items.some((i) => i.text().startsWith('New Game Plus')) ? ['New Game Plus'] : cfg.continue ? ['Continue'] : ['New Game']);
+    if (s === 'main') menuStep(pt, pt.menu.items.some((i) => i.text().startsWith('New Game Plus')) ? ['New Game Plus'] : cfg.continue || sessionStorage.getItem('pt.quit') ? ['Continue'] : ['New Game']);
+    else if (s === 'pause' && sessionStorage.getItem('pt.quit')) menuStep(pt, ['Quit']);
     else if (s === 'pause') { if (performance.now() >= A.pauseT) menuStep(pt, ['Resume']); }
     else if (s === 'shrine') {
       const m = pt.menu, items = m.items.map((i) => i.text());
