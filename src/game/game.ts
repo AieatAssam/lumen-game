@@ -209,7 +209,7 @@ export class Game {
     const rising = this.move.jumping && !input.jumpHeld && this.move.vy > 0;
     // Flare Dash: held direction, else facing. While it runs the controller is bypassed: a short gather, then a flat
     // streak at dash speed; on exit the body keeps running speed (follow-through).
-    if (input.dash && tryDash(this.combat, this.dashUnlocked)) {
+    if (input.dash && tryDash(this.combat, this.dashUnlocked, this.phys.contacts.grounded)) {
       this.dashDir = input.move !== 0 ? Math.sign(input.move) : this.facing;
       this.dashId = ++this.strikeId; this.pending.dash = true;
       this.player.dash(this.dashDir);
@@ -222,6 +222,7 @@ export class Game {
       ev = NO_EVENTS;
     } else ev = stepController(this.move, this.novaT >= 0 ? { ...input, move: input.move * NOVA.slow } : input, this.phys.contacts, DT, tuningFor(this.gravityK = this.ground.level.gravityAt(this.x)));
     this.pending.jump ||= ev.jump;
+    if (this.phys.contacts.grounded && this.combat.dashT <= 0) this.combat.airDash = false; // standing again: the next airtime may dash once
     if (ev.jump || ev.wallJump) this.jumpAir = true; else if (this.move.grounded) this.jumpAir = false; // this airborne phase began with a jump
     this.pending.wallJump ||= ev.wallJump;
     this.pending.wallSlide ||= this.move.wallSliding;

@@ -295,7 +295,7 @@ await scenario('r14 major 1: a ground dash over any gap never earns jumpdash; a 
   await pt((q) => { const g = window.__lumen.pt.game; g.respawn(q.x0 - 1); g.combat.invuln = 99; }, q);
   await page.waitForTimeout(200);
   await pt(async () => { const d = (c) => window.dispatchEvent(new KeyboardEvent('keydown', { code: c })), u = (c) => window.dispatchEvent(new KeyboardEvent('keyup', { code: c })), w = (ms) => new Promise((r) => setTimeout(r, ms));
-    d('ArrowRight'); await w(120); d('Space'); await w(160); d('ShiftLeft'); await w(60); u('ShiftLeft'); await w(150); u('Space'); await w(1500); u('ArrowRight'); });
+    const g = window.__lumen.pt.game; d('ArrowRight'); await w(120); d('Space'); await w(50); while (g.grounded || g.move.vy > 0.6) await new Promise((r) => requestAnimationFrame(r)); d('ShiftLeft'); await w(60); u('ShiftLeft'); await w(150); u('Space'); await w(1500); u('ArrowRight'); }); // dash at the apex: a real jump-dash, not a timing guess
   const after = await pt(() => ({ x: window.__lumen.pt.game.x, techs: window.__lumen.pt.techs }));
   check('r14 major 1 control: a jump then a dash over the caverns chasm earns jumpdash', !!q && after.x > q.x1 && after.techs.includes('jumpdash'), JSON.stringify({ q, after }));
 });
