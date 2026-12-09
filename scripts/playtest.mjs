@@ -26,7 +26,8 @@ const REPEATABLE = new Set(['gust', 'light', 'heavy', 'lift', 'exit', 'hold', 'w
 
 async function run(style, seed) {
   const name = `${style}-s${seed}`, t0 = Date.now();
-  const ctx = await browser.newContext({ viewport: { width: 640, height: 360 } });
+  // TOUCH=1: a landscape phone with touch (the touch HUD and its layout, phone-sized rendering); the agent still steers by keys.
+  const ctx = await browser.newContext(process.env.TOUCH ? { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport: { width: 640, height: 360 } });
   await ctx.addInitScript(({ cfg }) => { if (!sessionStorage.getItem('pt.cfg')) sessionStorage.setItem('pt.cfg', cfg); }, { cfg: JSON.stringify({ style, rng: seed, quits: !!process.env.QUITS }) });
   await ctx.addInitScript(AGENT);
   const page = await ctx.newPage();
@@ -64,7 +65,9 @@ async function run(style, seed) {
     if (s.biome !== lastBiome) { lastBiome = s.biome; console.log(`  ${name}: ${s.biome}${s.ng ? ' (NG+)' : ''} at ${((Date.now() - t0) / 1000).toFixed(0)} s`); }
     if (UNTIL === s.biome && s.events.some((e) => e.type === 'transition')) done = true;
     if (s.events.some((e) => e.type === 'ending')) { if (UNTIL === 'core') done = true; else ngStarted = true; }
-    if (ngStarted && s.ng > 0 && s.biome === 'forest' && s.sim > 20) done = true;
+    // Runs start at NG 0, so a forest load in NG+ means the campaign ended: no need to have caught the 'ending' event
+    // (a Quit and Continue around the core's end can hide it, and the run then looped NG+ until the time limit).
+    if ((ngStarted || UNTIL === 'ngplus') && s.ng > 0 && s.biome === 'forest' && s.sim > 20) done = true;
   }
   if (!done && !fails.length) fail(`time limit at ${lastBiome}`);
   if (process.env.QUITS) { const [q, asked] = await page.evaluate(() => ['pt.quitsDone', 'pt.quitsAsked'].map((k) => Number(sessionStorage.getItem(k) || 0))).catch(() => [0, 0]); if (q === 0 || q < asked - 1) fail(`QUITS: ${q} of ${asked} Quit to menu and Continue round trips happened`); else console.log(`  ${name}: ${q} Quit and Continue`); }
