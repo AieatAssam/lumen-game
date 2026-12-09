@@ -22,7 +22,7 @@ export const QUALITY: Record<Tier, Quality> = {
 };
 
 const KEY = 'lumen.tier';
-const TIERS: Tier[] = ['high', 'medium', 'low'];
+export const TIERS: Tier[] = ['high', 'medium', 'low'];
 /** The player's choice from settings: a tier, or 'auto' (the load benchmark's pick). */
 export function tierSetting(): Tier | 'auto' {
   try { const v = localStorage.getItem(KEY); return v && (TIERS as string[]).includes(v) ? v as Tier : 'auto'; } catch { return 'auto'; }
@@ -46,42 +46,51 @@ export const TARGET_MS = typeof matchMedia !== 'undefined' && matchMedia('(point
  * 36 ms already means one frame in eight is late; at 60 fps the target sits at the refresh and jitters more. */
 export class DynamicResolution {
   scale = 1;
+  /** The window's median frame time, ms. */
   ms = 0;
+  private readonly win: number[] = [];
   private miss = 0;
   private calm = 0;
   private wait = 4;
   private sinceUp = Infinity;
-  private slow = 0;
   private floorT = 0;
-  /** Called when the lowest scale still misses the target for 8 s: the tier is too high for this device. */
+  /** Called when the lowest scale still misses the target for 6 s without a break: the tier is too high here. */
   onFloor?: () => void;
   enabled = true;
   min = 0.5;
   private apply: (scale: number) => void;
   private readonly target: number;
-  private readonly missK: number;
-  constructor(apply: (scale: number) => void, target = TARGET_MS) { this.apply = apply; this.target = target; this.missK = target > 20 ? 1.08 : 1.2; }
+  constructor(apply: (scale: number) => void, target = TARGET_MS) { this.apply = apply; this.target = target; }
+  /** Judged on a window of the last 48 frames, not a smoothed mean: a miss is a median over the budget (+5%) or more
+   * than a quarter of the frames over it. Long frames count, clamped at 250 ms: one alone is 1 frame in 48 (a hitch,
+   * ignored); a run of them (251, 251, 33...) is the frame rate. */
   update(dtMs: number): void {
     if (dtMs <= 0) return;
-    if (dtMs > 250) { if (++this.slow < 3) return; dtMs = 250; } else this.slow = 0; // one hitch (a hidden tab, a load) is not the frame rate; a run of them is
-    this.ms += (dtMs - this.ms) * 0.1;
+    dtMs = Math.min(dtMs, 250);
+    this.win.push(dtMs); if (this.win.length > 48) this.win.shift();
+    const budget = this.target * 1.05, sorted = [...this.win].sort((a, b) => a - b);
+    this.ms = sorted[sorted.length >> 1];
+    const over = this.win.filter((t) => t > budget).length / this.win.length;
     this.sinceUp += dtMs / 1000;
-    if (!this.enabled) return;
-    if (this.ms > this.target * this.missK) {
+    if (!this.enabled || this.win.length < 12) return;
+    if (this.ms > budget || over > 0.25) {
       this.calm = 0;
       if ((this.miss += dtMs / 1000) > 0.5 && this.scale > this.min + 1e-3) {
         if (this.sinceUp < 3) this.wait = Math.min(60, this.wait * 2); // the last probe up did not hold
         this.set(this.scale - 0.1);
-      } else if (this.scale <= this.min + 1e-3 && (this.floorT += dtMs / 1000) > 8) { this.floorT = 0; this.onFloor?.(); } // even the floor misses
+      } else if (this.scale <= this.min + 1e-3 && (this.floorT += dtMs / 1000) > 6) { this.floorT = 0; this.onFloor?.(); }
     } else {
       this.miss = 0;
-      if ((this.calm += dtMs / 1000) > this.wait && this.scale < 1 - 1e-3) { this.set(this.scale + 0.1); this.sinceUp = 0; }
+      if ((this.calm += dtMs / 1000) > 1) this.floorT = 0; // a break: separate heavy spells never add up to a step down
+      if (this.calm > this.wait && this.scale < 1 - 1e-3) { this.set(this.scale + 0.1); this.sinceUp = 0; }
     }
   }
+  /** After a tier step: the cheaper tier starts again from full scale. */
+  reset(): void { this.win.length = 0; this.floorT = 0; this.wait = 4; this.set(1); }
   private set(s: number): void {
     this.scale = Math.round(Math.min(1, Math.max(this.min, s)) * 10) / 10;
     this.miss = this.calm = 0;
-    this.ms = this.target; // fresh start at the new size
+    this.win.length = 0; // fresh evidence at the new size
     this.apply(this.scale);
   }
 }

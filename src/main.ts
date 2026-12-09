@@ -6,7 +6,7 @@ import { buildPeaks, peaksFx, type Peaks } from './world/peaks';
 import { buildCore, coreFx, type Core } from './world/core';
 import { textBiome } from './ui/fireText';
 import { WaterPass, waterQuality } from './render/water';
-import { QUALITY, DynamicResolution, TARGET_MS, autoTier, setAutoTier, tierSetting, runtime } from './render/quality';
+import { QUALITY, DynamicResolution, TARGET_MS, autoTier, setAutoTier, tierSetting, runtime, TIERS } from './render/quality';
 import { LevelData, normalizeSeed, START_X, LEVEL_CHUNKS, LEVEL_X1, type Biome } from './world/levelgen';
 import { fatal, probeCaps } from './render/caps';
 import { TouchControls } from './ui/touch';
@@ -550,10 +550,21 @@ const blob = quality.moonShadow ? null : (() => {
 const dynres = new DynamicResolution((s) => { renderer.setPixelRatio(s); resize(); });
 // A later biome heavier than the one benchmarked: the lowest scale still misses, so the automatic tier steps down, from
 // the next page load (the next biome, or a reload); a tier chosen in settings or the URL is the player's to keep.
+/** A cheaper tier, now, without a reload: the passes it drops go off, the shadows it drops stop (the moon's map
+ * shrinks); fog resolution and SSR materials follow at the next load, when the stored automatic tier is read. */
+function stepTier(to: Tier): void {
+  const qn = QUALITY[to];
+  post.passes.normal.enabled = post.passes.ssao.enabled = qn.ssao && runtime.caps.float32;
+  post.passes.dof.enabled = qn.dof; post.passes.motion.enabled = qn.motionBlur;
+  world.player.light.castShadow = world.player.leak.castShadow = qn.playerShadow;
+  if (qn.moonShadow && world.moon.shadow.mapSize.x > qn.moonShadow) { world.moon.shadow.mapSize.set(qn.moonShadow, qn.moonShadow); world.moon.shadow.map?.dispose(); world.moon.shadow.map = null; }
+  logEvent('tierDown', { from: runtime.tier, to }); runtime.tier = to;
+}
 dynres.onFloor = () => {
-  if (!tierFrom.startsWith('auto') || tier === 'low') return;
-  const down: Tier = tier === 'high' ? 'medium' : 'low';
-  if (autoTier() !== down) { setAutoTier(down); console.info(`Lumen: ${tier} cannot hold the target here; automatic tier ${down} from the next load`); logEvent('tierDown', { from: tier, to: down }); }
+  if (!tierFrom.startsWith('auto') || runtime.tier === 'low') return;
+  const down: Tier = runtime.tier === 'high' ? 'medium' : 'low';
+  setAutoTier(down); console.info(`Lumen: ${runtime.tier} cannot hold the target here; ${down} now`);
+  stepTier(down); dynres.reset();
 };
 const dynOn = q.get('dyn') !== '0' && !stepMode && !still && q.get('scale') === null;
 if (q.get('scale') !== null) renderer.setPixelRatio(THREE.MathUtils.clamp(Number(q.get('scale')) || 1, 0.5, 1));
@@ -575,7 +586,10 @@ function loadBenchFrame(dtMs: number): void {
   setAutoTier(pick); tierFrom = 'auto';
   // Restart on the lower tier only if the pick was stored (blocked storage would restart forever): else stay, with
   // dynamic resolution doing what it can.
-  if (pick !== tier && autoTier() === pick) location.reload(); else dynres.enabled = dynOn;
+  // Behind the menu, restart on it; once play has begun (New Game pressed while measuring), never reload under the
+  // player: step down in place and let the next load take the rest.
+  if (pick !== tier && !started && autoTier() === pick) location.reload();
+  else { if (TIERS.indexOf(pick) > TIERS.indexOf(tier)) stepTier(pick); dynres.enabled = dynOn; }
 }
 
 function resize(): void {

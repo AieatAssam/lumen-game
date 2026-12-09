@@ -28,3 +28,13 @@ let floored = 0; const fl = new DynamicResolution(() => {}); fl.onFloor = () => 
 // Hopeless GPU: floors at the minimum.
 const f = new DynamicResolution(() => {}); run(f, (s) => 80 * s * s, 30); assert.equal(f.scale, 0.5);
 console.log('check-quality: ok');
+
+// Review 3, B4: 35-36 ms on a 30 fps target, and a 251, 251, 33 ms pattern, both step down.
+{ const a = new DynamicResolution(() => {}, 1000 / 30); for (let i = 0; i < 600; i++) a.update(35.5 + (i % 2)); assert.ok(a.scale < 1, `35-36 ms on 30 fps steps down: ${a.scale}`); }
+{ const b = new DynamicResolution(() => {}, 1000 / 30); for (let i = 0; i < 300; i++) b.update([251, 251, 33][i % 3]); assert.ok(b.scale < 1, `251, 251, 33 steps down: ${b.scale}`); }
+// A phone at 20 fps at the floor reports (the tier steps down in place); separate 4 s heavy spells with calm between do not.
+{ let n = 0; const c = new DynamicResolution(() => {}, 1000 / 30); c.onFloor = () => n++; for (let i = 0; i < 20 * 30; i++) c.update(50); assert.ok(n >= 1, `20 fps at the floor reports: ${n}`); }
+{ let n = 0; const c = new DynamicResolution(() => {}, 1000 / 30); c.min = 1; c.onFloor = () => n++;
+  for (let k = 0; k < 6; k++) { for (let i = 0; i < 80; i++) c.update(50); for (let i = 0; i < 90; i++) c.update(30); }
+  assert.equal(n, 0, 'separate 4 s heavy spells never ratchet the tier'); }
+console.log('check-quality: B4 window rule (35-36 ms, 251/251/33, floor report, no ratchet)');

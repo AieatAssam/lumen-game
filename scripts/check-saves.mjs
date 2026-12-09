@@ -62,6 +62,18 @@ await scenario('C1 old tab vs a newer run of another seed', { stored: run({ rev:
   check('C1: a stale tab does not overwrite a newer run with another seed', (await storedRun()).seed === 9);
 });
 
+await scenario('C2 no reload under the player', {}, async ({ page, ready }) => {
+  // A slow device: the clock runs 4x, so the load benchmark measures 60+ ms frames and picks low.
+  await page.addInitScript(() => { const now = performance.now.bind(performance), t0 = now(); performance.now = () => t0 + (now() - t0) * 4; });
+  let navs = 0; page.on('framenavigated', (f) => { if (f === page.mainFrame()) navs++; });
+  await page.goto(`${base}`); await ready(); navs = 0;
+  await page.keyboard.press('Enter'); // New Game while the benchmark samples
+  await page.waitForFunction(() => localStorage.getItem('lumen.tier.auto') || Object.keys(localStorage).some((k) => /tier/i.test(k) && localStorage.getItem(k) === 'low'), null, { timeout: 60000 }).catch(() => {});
+  await page.waitForTimeout(3000);
+  const st = await page.evaluate(() => ({ screen: window.__lumen.screen(), tier: Object.entries(localStorage).filter(([k]) => /tier/i.test(k)) }));
+  check('C2: a tier picked after New Game steps down in place, no reload', navs === 0 && st.screen === null && JSON.stringify(st.tier).includes('low'), `navs ${navs} ${JSON.stringify(st)}`);
+});
+
 await scenario('B2 fragment vs newer save', { stored: run({ biome: 'caverns', rev: 10, powers: ['dash', 'arc'] }) }, async ({ page, ready, pt }) => {
   await page.goto(`${base}?menu=0&tier=low#run=${encodeURIComponent(run({ biome: 'city', rev: 5, powers: ['dash'] }))}`); await ready();
   check('B2: an older fragment loses to the newer save', (await pt(() => window.__lumen.pt.biome)) === 'caverns');
