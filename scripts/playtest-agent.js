@@ -80,7 +80,7 @@
     // Masher: everything, all the time, and pauses at awkward moments.
     if (style === 'masher') {
       for (const a of ['attack', 'dash', 'arc', 'well', 'time', 'nova']) if (rnd() < 0.06) tap(K[a]);
-      if (rnd() < 0.004 || (pt.veil > 0.2 && rnd() < 0.05) || (g.combat.hp <= 0 && rnd() < 0.2)) { tap(K.pause); A.pauseT = 30 + Math.floor(rnd() * 120); }
+      if (rnd() < 0.001 || (pt.leaving && pt.veil > 0.2 && rnd() < 0.05) || (g.combat.hp <= 0 && rnd() < 0.2)) { tap(K.pause); A.pauseT = performance.now() + 500 + rnd() * 2000; } // 0.5-2.5 s of wall time, whatever the frame rate
     }
     out(o);
   }
@@ -98,7 +98,7 @@
     if (++A.menuT % 8) return; // menu moves a few times a second
     for (const c of [...held]) if (![K.up, K.down, K.enter].includes(c)) key(c, false);
     if (s === 'main') menuStep(pt, pt.menu.items.some((i) => i.text().startsWith('New Game Plus')) ? ['New Game Plus'] : cfg.continue ? ['Continue'] : ['New Game']);
-    else if (s === 'pause') { if (A.pauseT-- <= 0) menuStep(pt, ['Resume']); }
+    else if (s === 'pause') { if (performance.now() >= A.pauseT) menuStep(pt, ['Resume']); }
     else if (s === 'shrine') {
       const m = pt.menu, items = m.items.map((i) => i.text());
       const can = items.findIndex((t) => /motes/.test(t) && !/locked/.test(t) && (() => { const n = Number(t.match(/(\d+) motes/)?.[1]); return n <= pt.progression.motes; })());
