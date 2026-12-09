@@ -15,7 +15,7 @@ import type { UndertowActor } from './undertowActor';
 import type { GeodeActor } from './geodeActor';
 import type { TempestActor } from './tempestActor';
 import type { HeartActor } from './heartActor';
-import { BOON, phoenixSaves, prismBeams, type PowerUp, NOVA, novaReach, tickNova, ARC, arcChain, arcThroughWell, DILATION, echoesStrike, newDilation, tickDilation, shieldTurns, WELL, wellPull, wellRadius } from './combat';
+import { BOON, phoenixSaves, prismBeams, type PowerUp, NOVA, novaReach, wellAt, tickNova, ARC, arcChain, arcThroughWell, DILATION, echoesStrike, newDilation, tickDilation, shieldTurns, WELL, wellPull, wellRadius } from './combat';
 
 /** An impact for the frame loop to dress (sparks, ripple, sound). kind: 'hit' on an enemy, 'kill', 'hurt' on the player. */
 export interface Impact { x: number; y: number; strength: number; kind: 'hit' | 'kill' | 'hurt' }
@@ -57,6 +57,8 @@ export class Game {
   arcCd = 0;
   /** Gravity Well level (0: locked), cooldown, the live well, and the debris shield. */
   wellLevel = 0; wellCd = 0;
+  /** x the Well auto-aims at (a boss phase that needs it), or null. */
+  wellTarget: number | null = null;
   well: { x: number; y: number; t: number; r: number } | null = null;
   shield = 0; shieldT = 0;
   /** Time Dilation (combat.ts tickDilation): level, cooldown, live time, afterimages. Per-entity time: the figure
@@ -255,7 +257,9 @@ export class Game {
     if (input.arc && this.arcLevel > 0 && this.arcCd === 0 && this.combat.hp > 0) this.castArc();
     this.wellCd = Math.max(0, this.wellCd - DT); this.shieldT = Math.max(0, this.shieldT - DT);
     if (input.well && this.wellLevel > 0 && this.wellCd === 0 && !this.well && this.combat.hp > 0) {
-      this.well = { x: this.x + this.facing * WELL.cast, y: this.y + 0.4, t: 0, r: wellRadius(this.wellLevel) };
+      // A boss whose phase only the Well ends (wellTarget, set by the frame loop from game/needs.ts) and within the
+      // cast's reach either way: the Well lands under it, whichever way the figure faces.
+      this.well = { x: wellAt(this.x, this.facing, this.wellLevel, this.wellTarget), y: this.y + 0.4, t: 0, r: wellRadius(this.wellLevel) };
       this.wellCd = WELL.cooldown;
       this.onWell?.('cast', this.well.x, this.well.y);
     }

@@ -54,7 +54,7 @@ import { RelightFx, firePoint } from './render/relight';
 import { disposeBiome, releasePrograms, releaseShadowPrograms, trackShadowMaterials } from './render/dispose';
 import { Telegraphs } from './render/telegraph';
 import { resetBiomeGlobals } from './render/biomeGlobals';
-import { bossNeed, NeedTimer, type Need } from './game/needs';
+import { bossNeed, MISS, NeedTimer, type Need } from './game/needs';
 
 declare global { interface Window { __lumen: { seed: number; ready: boolean; benchMeshes?: () => { label: string; ms: number }[]; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
 
@@ -565,7 +565,8 @@ async function runBiome(): Promise<() => void> {
     resume: () => { menu.close(); gate = true; },
     quit: () => { save(); go(`${location.pathname}?${carry}seed=${seed}`); }, // the main menu, never straight back into play
   }, () => live.device);
-  const needTimer = new NeedTimer(); let needShown: Need | null = null, needHp = Infinity, ptNeed: Need | null = null;
+  const needTimer = new NeedTimer(); let needShown: Need | null = null, needHp = Infinity, ptNeed: Need | null = null, needPrev: Need | null = null;
+  let needUsed = false, needHurt = false, needWon = false, needWellWas = false, needPHp = 0;
   const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : biome === 'caverns' ? 'Deep under the city the crystals sleep. Wake them.' : biome === 'peaks' ? 'Above the clouds the beacons are cold. Light them through the storm.' : biome === 'core' ? 'Beneath everything, the heart of the world is going out. Outshine it.' : undefined);
   const moteCounter = new MoteCounter(ft);
   // ?motes=N: start with N motes banked (debug and demos: a pickup's effect on Luminance is steepest mid-curve).
@@ -960,9 +961,23 @@ async function runBiome(): Promise<() => void> {
     }
     // The boss phase's required action: prompted when the phase first comes, and again if it goes unmet.
     const need = started && !leaving && boss.s.mode !== 'dead' ? bossNeed(biome, boss.s, game.novaLevel > 0) : null;
-    const needDid = !!need && (boss.s.hp < needHp || [need.act, need.also].some((a) => (a === 'dash' && game.combat.dashT > 0) || (a === 'well' && !!game.well) || (a === 'arc' && !!game.arcBolts) || (a === 'nova' && game.nova.t >= 0)));
-    needHp = boss.s.hp;
-    needShown = running ? needTimer.step(need, dt, needDid) : needShown;
+    // Only a success satisfies it: the boss hurt (strikes, Arc, Nova), the phase over with a dash used and no hit taken
+    // (fences, charges, dives), the boss dragged down (the Well). The action used for nothing is a miss: reminded soon.
+    if (running && need) {
+      const acts = [need.act, need.also];
+      if (acts.some((a) => (a === 'dash' && game.combat.dashT > 0) || (a === 'well' && !!game.well) || (a === 'arc' && !!game.arcBolts) || (a === 'nova' && game.nova.t >= 0))) needUsed = true;
+      if (game.combat.hp < needPHp) needHurt = true;
+      if (boss.s.hp < needHp) { needTimer.succeed(need.id); needWon = true; }
+      if (needWellWas && !game.well && boss.s.mode !== 'downed' && boss.s.mode !== 'open' && acts.includes('well')) needTimer.miss(need.id); // the Well closed on nothing
+    }
+    if (needPrev && needPrev.id !== need?.id) {
+      const ok = needPrev.act === 'dash' ? needUsed && !needHurt : needPrev.act === 'well' || needPrev.also === 'well' ? boss.s.mode === 'downed' || boss.s.mode === 'open' : needWon;
+      if (ok) needTimer.succeed(needPrev.id); else if (needUsed) needTimer.miss(needPrev.id);
+      needUsed = needHurt = needWon = false;
+    }
+    needPrev = need; needHp = boss.s.hp; needPHp = game.combat.hp; needWellWas = !!game.well;
+    game.wellTarget = need && (need.act === 'well' || need.also === 'well') ? boss.s.x : null;
+    needShown = running ? needTimer.step(need, dt) : needShown;
     ptNeed = need;
     promptHUD.update(dt, {
       x: game.x, vx: game.move.vx, grounded: game.grounded, y: game.y, device: live.device, seen, ledgeTop,
@@ -979,7 +994,7 @@ async function runBiome(): Promise<() => void> {
       gustNear: biome === 'peaks' && 'gust' in forestFx && (forestFx as { gust: number }).gust > 0,
       gravNear: biome === 'core' ? (forestFx as ReturnType<typeof coreFx>).grav : null,
       liftNear: game.lifts.some((L) => Math.abs(L.l.cx - game.x) < 7),
-      need: needShown ? needShown.say.replace('{key}', actionKeys(needShown.act, live.device)).replace('{key2}', needShown.also ? actionKeys(needShown.also, live.device) : '') : null,
+      need: needShown ? (needTimer.missed.has(needShown.id) && MISS[needShown.act] ? MISS[needShown.act]! : needShown.say).replace('{key}', actionKeys(needShown.act, live.device)).replace('{key2}', needShown.also ? actionKeys(needShown.also, live.device) : '') : null,
     }, luminance, window.innerWidth, window.innerHeight, startX, running);
     moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
     world.player.updateMatrices();

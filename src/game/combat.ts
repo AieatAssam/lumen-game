@@ -302,6 +302,9 @@ export const echoesStrike = (level: number): boolean => level >= 3;
 export const WELL = { cooldown: 5, cast: 3.2, radius: [3.4, 5.0], pull: 9, hold: 1.25, damage: 3, shield: 3, shieldTime: 10 };
 export const wellLevel = (powers: Set<string>, lv: (id: string) => number): number => (powers.has('well') ? 1 + lv('wellRadius') + lv('wellShield') : 0);
 export const wellRadius = (level: number): number => WELL.radius[level >= 2 ? 1 : 0];
+/** Where a Well cast from x lands: ahead of the figure, or under a target (a boss phase only the Well ends) within reach either way. */
+export const wellAt = (x: number, facing: number, level: number, target: number | null): number =>
+  target !== null && Math.abs(target - x) <= WELL.cast + wellRadius(level) ? target : x + facing * WELL.cast;
 
 /** Pull toward the well at (wx, wy) on something at (x, y): a velocity, strongest near the rim's inside, 0 outside. */
 export function wellPull(x: number, y: number, wx: number, wy: number, r: number, out: { vx: number; vy: number }): boolean {

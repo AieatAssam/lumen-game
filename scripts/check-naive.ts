@@ -9,7 +9,7 @@ import { geodeHits, hitGeode, newGeode, stepGeode, geodeZones } from '../src/gam
 import { tempestHits, hitTempest, newTempest, stepTempest, tempestZones, wellTempest } from '../src/game/tempest.ts';
 import { heartHits, hitHeart, newHeart, stepHeart, heartZones, wellHeart } from '../src/game/heart.ts';
 import { bossNeed } from '../src/game/needs.ts';
-import { ARC, NOVA, WELL, wellRadius, COMBAT } from '../src/game/combat.ts';
+import { ARC, NOVA, WELL, wellRadius, wellAt, COMBAT } from '../src/game/combat.ts';
 import { LevelData } from '../src/world/levelgen.ts';
 
 const DT = 1 / 60;
@@ -30,7 +30,6 @@ export function naive(biome: string, seed: number, prompts: boolean, limit = 600
     const n = prompts ? bossNeed(biome, s, true) : null, does = (a: string) => n?.act === a || n?.also === a, bx = s.x, face = Math.sign(bx - x) || 1;
     const zs = K.zones(s, arena), under = zs.some((z: Any) => x > z.x0 - 0.6 && x < z.x1 + 0.6);
     let goal = bx - face * 1.2; // generic: walk up to it
-    if (n?.act === 'well' || (does('well') && novaCd > 0)) goal = bx - face * WELL.cast; // "cast a Gravity Well under it"
     if (n?.act === 'arc') goal = Math.abs(bx - x) < ARC.reach - 1 ? x : bx - face * 3;
     if (dashT > 0) { x += dashDir * 22 * DT; dashT -= DT; }
     else if (Math.abs(goal - x) > 0.2) x += Math.sign(goal - x) * Math.min(Math.abs(goal - x), 6 * DT);
@@ -41,7 +40,8 @@ export function naive(biome: string, seed: number, prompts: boolean, limit = 600
     atkCd -= DT; arcCd -= DT; wellCd -= DT; novaCd -= DT;
     if (atkCd <= 0 && Math.abs(bx - x) < 2.5) { atkCd = 0.35; for (const y of [h + 1.1]) K.hit(s, x, x + face * COMBAT.attackRange, y, COMBAT.attackDamage, id++); }
     if (does('arc') && arcCd <= 0 && Math.abs(bx - x) < ARC.reach) { arcCd = ARC.cooldown; const i = id++; for (const y of HEIGHTS) K.hit(s, bx - 0.1, bx + 0.1, y, ARC.damage, i); }
-    if (does('well') && wellCd <= 0 && Math.abs(x + face * WELL.cast - bx) < 1) { wellCd = WELL.cooldown; K.well(s, x + face * WELL.cast, wellRadius(2)); }
+    // The Well through the game's own aiming (wellAt), cast from wherever the walk has got to, facing whichever way.
+    if (does('well') && wellCd <= 0) { wellCd = WELL.cooldown; K.well(s, wellAt(x, k % 2 ? 1 : -1, 2, n ? bx : null), wellRadius(2)); }
     if (does('nova') && novaCd <= 0) { novaCd = NOVA.cooldown; K.hit(s, x - NOVA.radius, x + NOVA.radius, 4, NOVA.damage, id++, true); }
     K.step(s, DT, x, true, arena);
     inv -= DT;

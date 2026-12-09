@@ -96,14 +96,13 @@
     const s = pt.boss.s, x = g.x, bx = s.x, face = Math.sign(bx - x) || 1;
     const zs = pt.boss.zones(), under = zs.some((z) => x > z.x0 - 0.6 && x < z.x1 + 0.6), live = zs.some((z) => !z.warn && x > z.x0 - 1.5 && x < z.x1 + 1.5);
     let goal = bx - face * 1.2;
-    if (does('well') && g.wellCd === 0) goal = bx - face * 3.2;
-    else if (does('arc')) goal = Math.abs(bx - x) < 5.5 ? x : bx - face * 3;
+    if (does('arc')) goal = Math.abs(bx - x) < 5.5 ? x : bx - face * 3;
     if (Math.abs(goal - x) > 0.3) { o.right = goal > x; o.left = goal < x; } else if (Math.sign(g.facing) !== face) { o.right = face > 0; o.left = face < 0; }
     if (live && mvGrounded(g) && !does("dash")) o.jump = true;
     if (does('dash') && under) { o.right = face > 0; o.left = face < 0; tap(K.dash); }
     if (Math.abs(bx - x) < 2.5 && ++A.atkT % 9 === 0) tap(K.attack);
     if (does('arc') && Math.abs(bx - x) < 6 && rnd() < 0.1) tap(K.arc);
-    if (does('well') && Math.abs(x + face * 3.2 - bx) < 1 && Math.sign(g.facing) === face) tap(K.well);
+    if (does('well') && g.wellCd === 0 && Math.abs(bx - x) < 6) tap(K.well); // the game aims it
     if (does('nova')) o.nova = g.nova.t < 0.9; // hold, then let go
   }
   const mvGrounded = (g) => g.move.grounded;

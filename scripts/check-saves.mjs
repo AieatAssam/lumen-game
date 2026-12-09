@@ -63,6 +63,26 @@ await scenario('r8 major 2: power-ups end with their biome', { stored: run({ bos
   check('r8 major 2: a biome finished holding a power-up: the next starts with none held or taken, in play and in the save', held.length === 1 && r.ups.length === 0 && r.taken.length === 0 && (s.ups ?? []).length === 0, JSON.stringify({ held, ...r, saved: s.ups }));
 });
 
+await scenario('r8 major 3: a missed Well is no lesson learned', {}, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low&biome=peaks&well=2`); await ready(); await page.waitForTimeout(800);
+  // The Tempest soaring: the Well is its only counter.
+  await pt(() => { const p = window.__lumen.pt, s = p.boss.s; p.game.respawn(p.arena.x0 + 6); s.mode = 'soar'; s.t = 0; s.phase = 2; s.x = p.arena.x0 + 30; s.y = 9; });
+  let first = ''; for (let i = 0; i < 20 && !first; i++) { await page.waitForTimeout(150); first = await pt(() => window.__lumen.pt.prompt ?? ''); }
+  // Cast it far from the Tempest (out of the auto-aim's reach), facing away.
+  await pt(() => { window.__lumen.pt.game.wellCd = 0; window.__lumen.pt.boss.s.x = window.__lumen.pt.arena.x0 + 40; window.__lumen.pt.boss.s.mode = 'soar'; });
+  await page.keyboard.down('KeyF'); await page.waitForTimeout(100); await page.keyboard.up('KeyF');
+  await page.waitForTimeout(500);
+  const cast = await pt(() => !!window.__lumen.pt.game.well || window.__lumen.pt.game.wellCd > 0);
+  let back = ''; for (let i = 0; i < 40 && !back.startsWith('Closer'); i++) { await page.waitForTimeout(150); await pt(() => { const s = window.__lumen.pt.boss.s; if (s.mode !== 'soar') { s.mode = 'soar'; s.t = 0; } }); back = await pt(() => window.__lumen.pt.promptText); }
+  check('r8 major 3: the soar prompt shows, a Well cast wide of the Tempest brings it back within 6 s worded for the miss', first === 'tempest-soar' && cast && back.startsWith('Closer'), JSON.stringify({ first, cast, back }));
+  // Within reach, facing away: the Well lands under it and drags it down.
+  await pt(() => { const p = window.__lumen.pt, g = p.game; g.wellCd = 0; p.boss.s.x = g.x + 4.5; p.boss.s.mode = 'soar'; p.boss.s.t = 0; });
+  await page.keyboard.down('ArrowLeft'); await page.waitForTimeout(120); await page.keyboard.up('ArrowLeft');
+  await page.keyboard.down('KeyF'); await page.waitForTimeout(100); await page.keyboard.up('KeyF'); await page.waitForTimeout(900);
+  const m = await pt(() => window.__lumen.pt.boss.s.mode);
+  check('r8 major 3: a Well cast 4.5 m from the soaring Tempest, facing away, lands under it and downs it', m === 'downed', m);
+});
+
 await scenario('r7 major 2: power-ups and health through Quit and Continue', { stored: run({ upgrades: { energy: 3 }, rev: 2 }) }, async ({ page, ready, pt, storedRun }) => {
   await page.goto(`${base}?tier=low`); await ready(); await page.waitForTimeout(800);
   await page.keyboard.press('Enter'); await page.waitForFunction(() => window.__lumen.screen() === null); await page.waitForTimeout(500);
