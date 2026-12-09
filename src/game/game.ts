@@ -135,6 +135,10 @@ export class Game {
   private readonly rests: number[];
   /** Called when a rest spot becomes the checkpoint, and before a respawn moves the body (the stream loads it first). */
   onCheckpoint?: (x: number) => void;
+  /** Safe ground for a respawn at x (the level's safeStart). */
+  safeAt?: (x: number) => number;
+  /** The last rest spot crossed (its checkpoint may sit a little before it, on safe ground). */
+  private restPassed = -Infinity;
   onTeleport?: (x: number) => void;
   constructor(private readonly ground: Ground, private readonly player: Player, private readonly camera: THREE.PerspectiveCamera, startX: number) {
     this.phys = new Physics(startX, ground.height(startX));
@@ -247,7 +251,9 @@ export class Game {
     // Falling into a pit kills; reaching a rest spot on foot makes it the checkpoint.
     if (this.y - CHAR_FOOT < this.ground.killY(this.x)) { this.die(); this.tick++; return; }
     if (this.move.grounded) this.safeX = this.x;
-    if (this.move.grounded) for (const rx of this.rests) if (rx > this.checkpoint && Math.abs(this.x - rx) < 1.5) { this.checkpoint = rx; this.onCheckpoint?.(rx); }
+    // Crossed, on the ground or not (a jump-dash spends a whole checkpoint window in the air): the checkpoint holds,
+    // and where it puts the figure back is resolved to safe ground.
+    for (const rx of this.rests) if (rx > this.restPassed && rx > this.checkpoint && this.x >= rx - 1.5) { this.restPassed = rx; this.checkpoint = this.safeAt?.(rx) ?? rx; this.onCheckpoint?.(this.checkpoint); }
     if (dashing && COMBAT.dashTime - this.combat.dashT >= COMBAT.dashWindup)
       for (const dy of prismBeams(this.ups.has('prism'))) { // Prism splits the dash's streak too (one id: each foe once)
         const y = this.y + 0.2 + dy;

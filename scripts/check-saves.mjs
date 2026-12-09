@@ -98,6 +98,28 @@ await scenario('r9 minor: an automatic tier drop waits for the warnings to clear
   check('r9 minor: a drop asked for under a live warning waits, then happens once it clears', t0 !== 'low' && during.drawn > 0 && during.tier === t0 && during.due && after !== t0, JSON.stringify({ t0, during, after }));
 });
 
+await scenario('r10 major 3: a jump-dash through every positional trigger registers it', {}, async ({ page, ready, pt }) => {
+  for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core']) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&dash=1&r=${biome}`); await ready(); await page.waitForTimeout(800);
+    // A jump-dash: in the air before the trigger, dashing over it, landing past it.
+    const through = async (x) => {
+      await pt((x) => { const g = window.__lumen.pt.game; g.respawn(x - 6); }, x); await page.waitForTimeout(700);
+      await page.keyboard.down('ArrowRight'); await page.keyboard.down('KeyZ'); await page.waitForTimeout(140);
+      await page.keyboard.press('KeyC'); await page.waitForTimeout(300); await page.keyboard.up('KeyZ');
+      await page.waitForFunction((x) => window.__lumen.pt.game.x > x + 2, x, { timeout: 15000 }).catch(() => {}); // until past it (headless frame rates are slow)
+      await page.keyboard.up('ArrowRight'); await page.waitForTimeout(300);
+    };
+    const T = await pt(() => { const p = window.__lumen.pt; return { rest: p.level.restSpots().find((r) => r > p.game.checkpoint + 8), arena: p.arena.x0 + 2, up: p.level.powerUps()[0]?.x }; });
+    for (const [name, x] of [['checkpoint', T.rest], ['arena checkpoint', T.arena]]) {
+      if (x === undefined) continue;
+      await through(x);
+      const r = await pt(() => ({ cp: window.__lumen.pt.game.checkpoint, saved: window.__lumen.pt.progression.checkpoint, air: window.__lumen.pt.events.filter((e) => e.type === 'checkpoint').length }));
+      check(`r10 major 3 ${biome}: a jump-dash through the ${name} at ${x.toFixed(1)} sets it, and the save`, r.cp > x - 6 && r.saved === r.cp, JSON.stringify(r));
+    }
+    if (T.up !== undefined && T.up < T.arena) { await through(T.up); const held = await pt(() => window.__lumen.pt.game.ups.size); check(`r10 major 3 ${biome}: a jump-dash over the first pickup takes it`, held === 1, `held ${held}`); }
+  }
+});
+
 await scenario('r7 major 2: power-ups and health through Quit and Continue', { stored: run({ upgrades: { energy: 3 }, rev: 2 }) }, async ({ page, ready, pt, storedRun }) => {
   await page.goto(`${base}?tier=low`); await ready(); await page.waitForTimeout(800);
   await page.keyboard.press('Enter'); await page.waitForFunction(() => window.__lumen.screen() === null); await page.waitForTimeout(500);

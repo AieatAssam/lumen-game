@@ -330,6 +330,7 @@ async function runBiome(): Promise<() => void> {
     boss.onPour = (k) => { const o = music.effectsBus(); if (o) sfxPour(o, k); };
   }
   if ('onBolt' in boss) boss.onBolt = () => music.thunder(40, true, game.worldScale); // its own bolts, close overhead
+  game.safeAt = safeStart;
   game.onCheckpoint = (x) => { progression.checkpoint = x; save(); logEvent('checkpoint', { x }); };
   // Per simulation tick (not per frame, so a slow frame cannot carry the body past a mote or a landmark): motes drift
   // and are gathered; passing close (or dashing through) relights a landmark for good, and it drops its motes once.
@@ -396,7 +397,8 @@ async function runBiome(): Promise<() => void> {
   game.onTick = () => {
     wellFx?.step(DT, game.well);
     motes.step(DT, game.x, game.y, onMote, game.ups.has('magnet') ? BOON.magnet : undefined);
-    for (const u of pickups) if (u.m.visible && Math.hypot(game.x - u.x, game.y + 0.6 - u.m.position.y) < BOON.pickR) takeUp(u);
+    // Crossed within reach in x, at any height a jump or dash carries the body over it (not only touching it).
+    for (const u of pickups) if (u.m.visible && (Math.min(game.prevX, game.x) - BOON.pickR < u.x && Math.max(game.prevX, game.x) + BOON.pickR > u.x) && Math.abs(game.y + 0.6 - u.m.position.y) < 3.5) takeUp(u);
     relightNear(stream.landmarks.values(), game.x, game.dashing, progression.relit, onRelit);
   };
   let bossDeadT = -1;
