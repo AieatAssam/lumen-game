@@ -7,7 +7,7 @@
 // swings, the dash and Arc land). Its rain of cinders marks the floor round the player (stepped clear).
 import { mulberry32 } from '../rng.ts';
 import type { Arena } from './boss.ts';
-import { hitZones, lane, warn, zone, type Zone, clip } from './hazards.ts';
+import { hitZones, lane, warn, zone, type Zone, clip, struckBy, markStruck, capOpening, OPENING_SHARE } from './hazards.ts';
 
 export const HEART = {
   need: 45,
@@ -28,7 +28,7 @@ export interface HeartState {
   mode: HeartMode; t: number; hp: number; phase: number;
   x: number; y: number; dir: number;
   marks: number[]; waves: [number, number];
-  count: number; lastStrike: number; landed: boolean;
+  count: number; lastStrike: number; recent?: number[]; open?: { m: string; t: number; d: number }; landed: boolean;
   rng: () => number;
 }
 
@@ -107,9 +107,10 @@ export function wellHeart(s: HeartState, wx: number, r: number = HEART.wellReach
 /** Light poured in by a strike sweeping xa..xb at height y. Open, anything that reaches lands; high, only a strike
  * marked `far` (Nova, the burning field) does. Returns the light taken. */
 export function hitHeart(s: HeartState, xa: number, xb: number, y: number, amount: number, id: number, far = false): number {
-  if (s.mode === 'dormant' || s.mode === 'dead' || s.lastStrike === id || amount <= 0) return 0;
+  if (s.mode === 'dormant' || s.mode === 'dead' || struckBy(s, id) || amount <= 0) return 0;
   if (!far && (!heartOpen(s) || s.x < Math.min(xa, xb) - HEART.r || s.x > Math.max(xa, xb) + HEART.r || Math.abs(y - s.y) > HEART.r)) return 0;
-  s.lastStrike = id;
+  markStruck(s, id);
+  amount = capOpening(s, amount, HEART.need * OPENING_SHARE); if (amount <= 0) return 0;
   const dealt = Math.min(amount, s.hp);
   s.hp -= dealt;
   if (s.hp <= 0) { enter(s, 'dead'); s.marks.length = 0; return dealt; }

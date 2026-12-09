@@ -4,7 +4,7 @@
 // away from a slam, jump its shockwaves and the sweep, stand in the gaps of the ember rain), and its core is only
 // open to strikes while it recovers from a slam or staggers. Erasable TypeScript only.
 import { mulberry32 } from '../rng.ts';
-import { hitZones, lane, warn, zone, type Zone, clip } from './hazards.ts';
+import { hitZones, lane, warn, zone, type Zone, clip, struckBy, markStruck, capOpening, OPENING_SHARE } from './hazards.ts';
 
 export const BOSS = {
   hp: 18,
@@ -41,7 +41,7 @@ export interface BossState {
   slamX: number; marks: number[];
   waves: Wave[];
   /** Attacks done, for the cycle; strike id that last hit; damage since the last stagger. */
-  count: number; lastStrike: number; sinceStagger: number;
+  count: number; lastStrike: number; recent?: number[]; open?: { m: string; t: number; d: number }; sinceStagger: number;
   /** This attack already hurt the player. */
   landed: boolean;
   rng: () => number;
@@ -140,10 +140,11 @@ export function stepBoss(s: BossState, dt: number, px: number, alive: boolean, a
  * reach. Returns the damage dealt.
  */
 export function hitBoss(s: BossState, xa: number, xb: number, y: number, dmg: number, id: number): number {
-  if (!coreOpen(s) || s.lastStrike === id || dmg <= 0) return 0;
+  if (!coreOpen(s) || struckBy(s, id) || dmg <= 0) return 0;
   const cx = coreX(s);
   if (cx < Math.min(xa, xb) - 0.7 || cx > Math.max(xa, xb) + 0.7 || Math.abs(y - BOSS.coreLow) > 1.3) return 0;
-  s.lastStrike = id;
+  markStruck(s, id);
+  dmg = capOpening(s, dmg, BOSS.hp * OPENING_SHARE); if (dmg <= 0) return 0;
   const dealt = Math.min(dmg, s.hp);
   s.hp -= dealt; s.sinceStagger += dealt;
   if (s.hp <= 0) { enter(s, 'dead'); s.waves.length = 0; s.marks.length = 0; return dealt; }

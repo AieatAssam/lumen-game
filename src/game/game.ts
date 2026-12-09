@@ -298,7 +298,7 @@ export class Game {
     for (const e of this.dilation.echoes) {
       this.enemies?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage * this.dmgK, f, e.id, this.onEnemyHit, true);
       this.flyers?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage * this.dmgK, f, e.id, this.onEnemyHit);
-      this.boss?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage * this.dmgK, f, e.id, this.onEnemyHit); // as a swing would
+      this.boss?.strike(e.x - r, e.x + r, e.y + 0.2, DILATION.echoDamage * this.dmgK, f, this.dilation.bossId ?? e.id, this.onEnemyHit); // as a swing would, once per bossEvery for all of them
     }
   }
 

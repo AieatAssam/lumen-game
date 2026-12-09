@@ -1,5 +1,6 @@
 // Pure combat rules: health, invulnerability, cooldowns, dash state. No Rapier, no three.
 // Units: seconds and hit points. Erasable TypeScript only, so scripts/check-combat.ts runs under Node's type stripping.
+import { struckBy, markStruck } from './hazards.ts';
 
 /** Flip to true when Milestone 4 unlocks Flare Dash (after the first boss). */
 export const DASH_UNLOCKED = false; // unlocked per run by the first boss's death (Progression.powers)
@@ -180,8 +181,8 @@ export function lungeLive(s: CrawlerState): boolean { return s.mode === 'lunge' 
  * Returns damage dealt; a strike hits once. Interrupts any action with a stagger; zero hp kills.
  */
 export function hitCrawler(s: CrawlerState, amount: number, fromDir: number, strikeId: number, pierce = false): number {
-  if (s.mode === 'dead' || s.lastStrike === strikeId || s.recent?.includes(strikeId) || amount <= 0) return 0;
-  s.lastStrike = strikeId; (s.recent ??= []).push(strikeId); if (s.recent.length > 8) s.recent.shift();
+  if (s.mode === 'dead' || struckBy(s, strikeId) || amount <= 0) return 0;
+  markStruck(s, strikeId);
   if (guarded(s, fromDir, pierce)) return 0;
   const dealt = Math.min(amount, s.hp);
   s.hp -= dealt;
@@ -273,7 +274,7 @@ export function arcChain(x: number, y: number, targets: { x: number; y: number }
 // Time Dilation (the Tempest's gift): the world slows round the figure, which keeps its own time. Enemies, bosses,
 // projectiles, the Well's hold, weather and particles step on world time (DT × scale); the controller, attack, dash
 // and every cooldown step on the figure's own. Upgrades: longer, then afterimages left along its path that strike.
-export const DILATION = { cooldown: 10, time: [3.2, 4.8], scale: 0.3, ramp: 0.3, echoEvery: 0.1, echoLife: 0.6, echoDamage: 1, echoReach: 0.55 };
+export const DILATION = { cooldown: 10, time: [3.2, 4.8], scale: 0.3, ramp: 0.3, echoEvery: 0.1, echoLife: 0.6, echoDamage: 1, echoReach: 0.55, bossEvery: 0.5 };
 export const dilationLevel = (powers: Set<string>, lv: (id: string) => number): number => (powers.has('dilation') ? 1 + lv('dilateLong') + lv('dilateEcho') : 0);
 export const dilationTime = (level: number): number => DILATION.time[level >= 2 ? 1 : 0];
 /** World time scale t s into a dilation lasting dur s: eases down over the ramp, holds, eases back up at the end. */
@@ -284,7 +285,7 @@ export function dilationScale(t: number, dur: number): number {
 }
 
 /** Dilation state: the figure keeps it and ticks it on its own time; the world reads scale. */
-export interface DilationState { level: number; cd: number; t: number; dur: number; scale: number; acc: number; echoes: { x: number; y: number; t: number; id: number }[] }
+export interface DilationState { bossAt?: number; bossId?: number; level: number; cd: number; t: number; dur: number; scale: number; acc: number; echoes: { x: number; y: number; t: number; id: number }[] }
 export const newDilation = (): DilationState => ({ level: 0, cd: 0, t: -1, dur: 0, scale: 1, acc: 0, echoes: [] });
 /** One figure tick (dt is the figure's, never scaled): a press starts it off cooldown; the scale eases down and back;
  * afterimages are left every echoEvery s and age out. Returns 'start' or 'end' on those ticks. */
@@ -294,6 +295,8 @@ export function tickDilation(s: DilationState, dt: number, press: boolean, alive
   if (press && s.level > 0 && s.cd === 0 && s.t < 0 && alive) { s.t = 0; s.dur = dilationTime(s.level); s.cd = DILATION.cooldown; s.acc = 0; ev = 'start'; }
   if (s.t >= 0 && (s.t += dt) >= s.dur) { s.t = -1; ev = 'end'; }
   s.scale = s.t >= 0 ? dilationScale(s.t, s.dur) : 1;
+  // On a boss the afterimages strike as one, once per DILATION.bossEvery: a crowd of them is not a crowd of swings.
+  if (s.t >= 0 && !(s.t - (s.bossAt ?? -9) < DILATION.bossEvery)) { s.bossAt = s.t; s.bossId = nextId(); }
   if (s.t >= 0 && (s.acc += dt) >= DILATION.echoEvery) { s.acc -= DILATION.echoEvery; s.echoes.push({ x, y, t: 0, id: nextId() }); }
   for (let i = s.echoes.length - 1; i >= 0; i--) if ((s.echoes[i].t += dt) >= DILATION.echoLife) s.echoes.splice(i, 1);
   return ev;

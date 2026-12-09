@@ -7,7 +7,7 @@
 // phase it rears whenever it opens: only Arc finishes it.
 import { mulberry32 } from '../rng.ts';
 import type { Arena } from './boss.ts';
-import { hitZones, lane, warn, zone, type Zone, clip } from './hazards.ts';
+import { hitZones, lane, warn, zone, type Zone, clip, struckBy, markStruck, capOpening, OPENING_SHARE } from './hazards.ts';
 
 export const GEODE = {
   hp: 24,
@@ -32,7 +32,7 @@ export interface GeodeState {
   x: number; dir: number;
   /** Shard marks; the two ring fronts; where the charge ends. */
   marks: number[]; rings: [number, number]; stop: number;
-  count: number; lastStrike: number; sinceStagger: number;
+  count: number; lastStrike: number; recent?: number[]; open?: { m: string; t: number; d: number }; sinceStagger: number;
   landed: boolean;
   rng: () => number;
 }
@@ -111,9 +111,10 @@ export function stepGeode(s: GeodeState, dt: number, px: number, alive: boolean,
 
 /** A player strike sweeping xa..xb at body height y (from the floor). Lands only on the open heart. Returns damage. */
 export function hitGeode(s: GeodeState, xa: number, xb: number, y: number, dmg: number, id: number): number {
-  if (!geodeOpen(s) || s.lastStrike === id || dmg <= 0) return 0;
+  if (!geodeOpen(s) || struckBy(s, id) || dmg <= 0) return 0;
   if (s.x < Math.min(xa, xb) - 0.8 || s.x > Math.max(xa, xb) + 0.8 || Math.abs(y - geodeHeartY(s)) > 1.3) return 0;
-  s.lastStrike = id;
+  markStruck(s, id);
+  dmg = capOpening(s, dmg, GEODE.hp * OPENING_SHARE); if (dmg <= 0) return 0;
   const dealt = Math.min(dmg, s.hp);
   s.hp -= dealt; s.sinceStagger += dealt;
   if (s.hp <= 0) { enter(s, 'dead'); s.marks.length = 0; return dealt; }

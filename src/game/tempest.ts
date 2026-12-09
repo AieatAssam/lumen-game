@@ -7,7 +7,7 @@
 // and calls the storm down in bolts until a Gravity Well under it drags it out of the sky: only the Well brings it down.
 import { mulberry32 } from '../rng.ts';
 import type { Arena } from './boss.ts';
-import { hitZones, lane, warn, zone, type Zone, clip } from './hazards.ts';
+import { hitZones, lane, warn, zone, type Zone, clip, struckBy, markStruck, capOpening, OPENING_SHARE } from './hazards.ts';
 
 export const TEMPEST = {
   hp: 30,
@@ -35,7 +35,7 @@ export interface TempestState {
   mode: TempestMode; t: number; hp: number; phase: number;
   x: number; y: number; dir: number;
   marks: number[]; balls: [number, number]; stop: number;
-  count: number; lastStrike: number; sinceStagger: number;
+  count: number; lastStrike: number; recent?: number[]; open?: { m: string; t: number; d: number }; sinceStagger: number;
   landed: boolean;
   rng: () => number;
 }
@@ -137,9 +137,10 @@ export function wellTempest(s: TempestState, wx: number, r: number = TEMPEST.wel
 
 /** A player strike sweeping xa..xb at body height y (from the floor). Lands only on the open heart. Returns damage. */
 export function hitTempest(s: TempestState, xa: number, xb: number, y: number, dmg: number, id: number): number {
-  if (!tempestOpen(s) || s.lastStrike === id || dmg <= 0) return 0;
+  if (!tempestOpen(s) || struckBy(s, id) || dmg <= 0) return 0;
   if (s.x < Math.min(xa, xb) - 0.9 || s.x > Math.max(xa, xb) + 0.9 || Math.abs(y - tempestHeartY(s)) > 1.3) return 0;
-  s.lastStrike = id;
+  markStruck(s, id);
+  dmg = capOpening(s, dmg, TEMPEST.hp * OPENING_SHARE); if (dmg <= 0) return 0;
   const dealt = Math.min(dmg, s.hp);
   s.hp -= dealt; s.sinceStagger += dealt;
   if (s.hp <= 0) { enter(s, 'dead'); s.marks.length = 0; return dealt; }

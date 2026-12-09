@@ -7,7 +7,7 @@
 // fences meet. Arc does not exist until it dies. Erasable TypeScript only.
 import { mulberry32 } from '../rng.ts';
 import type { Arena } from './boss.ts';
-import { hitZones, lane, warn, zone, type Zone, clip } from './hazards.ts';
+import { hitZones, lane, warn, zone, type Zone, clip, struckBy, markStruck, capOpening, OPENING_SHARE } from './hazards.ts';
 
 export const UNDERTOW = {
   hp: 20,
@@ -34,7 +34,7 @@ export interface UndertowState {
   x: number; dir: number;
   /** Spear points; the sweep front; the fences (left, right) and where they meet. */
   spears: number[]; sweepX: number; fence: [number, number]; meet: number;
-  count: number; lastStrike: number; sinceStagger: number;
+  count: number; lastStrike: number; recent?: number[]; open?: { m: string; t: number; d: number }; sinceStagger: number;
   /** This attack already hurt the player (fences: either fence). */
   landed: boolean;
   rng: () => number;
@@ -112,10 +112,11 @@ export function stepUndertow(s: UndertowState, dt: number, px: number, alive: bo
 
 /** A player strike sweeping xa..xb at body height y. Lands only on the open core. Returns the damage dealt. */
 export function hitUndertow(s: UndertowState, xa: number, xb: number, y: number, dmg: number, id: number): number {
-  if (!undertowOpen(s) || s.lastStrike === id || dmg <= 0) return 0;
+  if (!undertowOpen(s) || struckBy(s, id) || dmg <= 0) return 0;
   const cx = undertowCoreX(s);
   if (cx < Math.min(xa, xb) - 0.7 || cx > Math.max(xa, xb) + 0.7 || Math.abs(y - UNDERTOW.coreLow) > 1.3) return 0;
-  s.lastStrike = id;
+  markStruck(s, id);
+  dmg = capOpening(s, dmg, UNDERTOW.hp * OPENING_SHARE); if (dmg <= 0) return 0;
   const dealt = Math.min(dmg, s.hp);
   s.hp -= dealt; s.sinceStagger += dealt;
   if (s.hp <= 0) { enter(s, 'dead'); s.spears.length = 0; return dealt; }

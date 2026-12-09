@@ -22,3 +22,20 @@ export const lane = (x: number, dir: number, h: number, a: { x0: number; x1: num
  * the arena or outside what is drawn. */
 export const clip = (zs: Zone[], a?: { x0: number; x1: number }): Zone[] =>
   !a ? zs : zs.map((z) => ({ ...z, x0: Math.max(z.x0, a.x0), x1: Math.min(z.x1, a.x1) })).filter((z) => z.x1 > z.x0);
+
+/** The one strike memory every target shares (crawlers, flyers, all five bosses): a strike id lands once per target,
+ * and the last few ids are remembered, so overlapping strikes (Time Dilation's echoes) cannot re-enable each other. */
+export interface Struck { lastStrike: number; recent?: number[] }
+export const struckBy = (s: Struck, id: number): boolean => s.lastStrike === id || !!s.recent?.includes(id);
+export function markStruck(s: Struck, id: number): void { s.lastStrike = id; (s.recent ??= []).push(id); if (s.recent.length > 8) s.recent.shift(); }
+
+/** One opening takes at most `max` (a share of the boss's whole): no single power, however upgraded, ends a fight
+ * inside one opening. An opening is one stay in an open mode (entering any mode restarts its clock t). */
+export interface Opening { mode: string; t: number; open?: { m: string; t: number; d: number } }
+export function capOpening(s: Opening, dmg: number, max: number): number {
+  if (!s.open || s.open.m !== s.mode || s.t < s.open.t) s.open = { m: s.mode, t: s.t, d: 0 };
+  s.open.t = s.t;
+  const d = Math.max(0, Math.min(dmg, max - s.open.d)); s.open.d += d; return d;
+}
+/** The share of a boss's whole that one opening can take. */
+export const OPENING_SHARE = 0.6;

@@ -5,7 +5,7 @@ import { geodeHeartY, GEODE, type GeodeState } from './geode.ts';
 import { hitTempest, type TempestState } from './tempest.ts';
 import { COMBAT } from './combat.ts';
 /** Would a swing from the ground, under it, land (the game's own hit test, on a copy, a negligible amount)? */
-const groundSwing = (s: TempestState): boolean => hitTempest({ ...s, lastStrike: -2 }, s.x - COMBAT.attackRange, s.x + COMBAT.attackRange, 1.1, 1e-9, -1) > 0;
+const groundSwing = (s: TempestState): boolean => hitTempest({ ...s, lastStrike: -2, recent: [] }, s.x - COMBAT.attackRange, s.x + COMBAT.attackRange, 1.1, 1e-9, -1) > 0;
 
 export interface Need { id: string; act: GameAction; /** A second action the prompt names ({key2}). */ also?: GameAction; /** The prompt; {key} is the action's keys. */ say: string }
 type S = { mode: string; phase?: number };
