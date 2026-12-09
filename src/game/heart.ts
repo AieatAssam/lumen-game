@@ -7,7 +7,7 @@
 // swings, the dash and Arc land). Its rain of cinders marks the floor round the player (stepped clear).
 import { mulberry32 } from '../rng.ts';
 import type { Arena } from './boss.ts';
-import { hitZones, lane, warn, zone, type Zone } from './hazards.ts';
+import { hitZones, lane, warn, zone, type Zone, clip } from './hazards.ts';
 
 export const HEART = {
   need: 45,
@@ -45,7 +45,7 @@ export const heartOpen = (s: HeartState): boolean => s.mode === 'open';
 export const heartFill = (s: HeartState): number => 1 - s.hp / HEART.need;
 
 /** Player hitboxes live this tick (px: player x, h: feet above the floor). */
-export function heartHits(s: HeartState, px: number, h: number, hit: (fromX: number) => void): void { hitZones(s, heartZones(s), px, h, hit); }
+export function heartHits(s: HeartState, px: number, h: number, hit: (fromX: number) => void, a?: Arena): void { hitZones(s, heartZones(s, a), px, h, hit); }
 export function heartZones(s: HeartState, a?: Arena): Zone[] {
   const T = HEART, z: Zone[] = [];
   if (a) {
@@ -55,7 +55,7 @@ export function heartZones(s: HeartState, a?: Arena): Zone[] {
   }
   if (s.mode === 'flare') for (const w of s.waves) z.push(zone(w, T.waveHalf + 0.2, T.waveH, w + (w < s.x ? 1 : -1)));
   if (s.mode === 'rain' && s.t < T.rainLive) for (const m of s.marks) z.push(zone(m, T.rainR, Infinity, m));
-  return z;
+  return clip(z, a);
 }
 
 function placeMarks(s: HeartState, px: number, arena: Arena): void {

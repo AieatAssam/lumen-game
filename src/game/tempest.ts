@@ -7,7 +7,7 @@
 // and calls the storm down in bolts until a Gravity Well under it drags it out of the sky: only the Well brings it down.
 import { mulberry32 } from '../rng.ts';
 import type { Arena } from './boss.ts';
-import { hitZones, lane, warn, zone, type Zone } from './hazards.ts';
+import { hitZones, lane, warn, zone, type Zone, clip } from './hazards.ts';
 
 export const TEMPEST = {
   hp: 30,
@@ -53,7 +53,7 @@ export function tempestOpen(s: TempestState): boolean { return s.mode === 'groun
 export function tempestHeartY(s: TempestState): number { return s.mode === 'grounded' || s.mode === 'downed' ? TEMPEST.heartLow : s.y; }
 
 /** Player hitboxes live this tick (px: player x, h: feet above the floor). */
-export function tempestHits(s: TempestState, px: number, h: number, hit: (fromX: number) => void): void { hitZones(s, tempestZones(s), px, h, hit); }
+export function tempestHits(s: TempestState, px: number, h: number, hit: (fromX: number) => void, a?: Arena): void { hitZones(s, tempestZones(s, a), px, h, hit); }
 export function tempestZones(s: TempestState, a?: Arena): Zone[] {
   const T = TEMPEST, z: Zone[] = [];
   if (a) {
@@ -66,7 +66,7 @@ export function tempestZones(s: TempestState, a?: Arena): Zone[] {
   if (s.mode === 'dive') z.push(zone(s.x, T.diveHalf + 0.2, T.diveH, s.x - s.dir));
   if ((s.mode === 'bolt' || s.mode === 'soarBolt') && s.t < T.boltLive) for (const m of s.marks) z.push(zone(m, T.boltR, Infinity, m));
   if (s.mode === 'gale' || s.mode === 'stagger') for (const b of s.balls) z.push(zone(b, T.ballHalf + 0.2, T.ballH, b + (b < s.x ? 1 : -1)));
-  return z;
+  return clip(z, a);
 }
 
 function placeMarks(s: TempestState, px: number, arena: Arena): void {

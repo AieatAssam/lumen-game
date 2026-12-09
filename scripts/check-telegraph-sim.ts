@@ -24,12 +24,12 @@ for (const [biome, B] of Object.entries(BOSSES)) {
   const seen = new Map<string, number>();
   for (let seed = 1; seed <= 12; seed++) {
     const arena = { ...new LevelData(seed, biome as never).arena }, rnd = mulberry32(seed * 77);
-    const s = B.mk(arena.x0 + 22, seed), cells = Math.ceil((arena.x1 - arena.x0) / 0.1) + 1;
+    const s = B.mk(arena.x0 + 22, seed), cells = Math.ceil((arena.x1 - arena.x0 + 16) / 0.1) + 1, X0 = arena.x0 - 8; // across the arena and 8 m beyond each end
     const since = new Float64Array(cells).fill(Infinity); // when each 10 cm cell became (continuously) telegraphed
     let t = 0, px = arena.x0 + 6, target = px, h = 0, teleAt = 0, prev = s.mode, id = 1;
     for (let k = 0; k < 60 * 240; k++) {
       t += DT;
-      if (rnd() < 0.01) target = arena.x0 + 2 + rnd() * (arena.x1 - arena.x0 - 4);
+      if (rnd() < 0.01) target = arena.x0 - 4 + rnd() * (arena.x1 - arena.x0 + 8);
       px += Math.sign(target - px) * Math.min(Math.abs(target - px), 6 * DT);
       if (rnd() < 0.004) px = target = arena.x0 + 2 + rnd() * (arena.x1 - arena.x0 - 4); // a dash or knockback: anywhere at once
       h = rnd() < 0.002 ? 1.5 : Math.max(0, h - 4 * DT);
@@ -37,14 +37,20 @@ for (const [biome, B] of Object.entries(BOSSES)) {
       if (s.mode !== prev) { if (/Tele$/.test(s.mode)) teleAt = t; prev = s.mode; }
       const zs = B.zones(s, arena);
       for (let c = 0; c < cells; c++) {
-        const x = arena.x0 + c * 0.1, on = zs.some((z: Any) => x >= z.x0 - 0.05 && x <= z.x1 + 0.05);
+        const x = X0 + c * 0.1, on = zs.some((z: Any) => x >= z.x0 - 0.05 && x <= z.x1 + 0.05);
         if (!on) since[c] = Infinity; else if (since[c] === Infinity) since[c] = t;
       }
+      // Property: every position any live hitbox covers (sampled across and beyond the arena) was inside drawn geometry
+      // since the windup began.
+      for (const z of zs) if (!z.warn) for (let x = Math.max(X0, z.x0 + 0.06); x < Math.min(X0 + cells * 0.1, z.x1 - 0.06); x += 0.25) {
+        const c = Math.round((x - X0) / 0.1);
+        assert.ok(since[c] <= teleAt + DT + 1e-9, `${biome} seed ${seed}: ${B.label(s)} can hit x ${x.toFixed(2)} (arena ${arena.x0}..${arena.x1}, t ${t.toFixed(2)}), drawn only since ${since[c].toFixed(2)}, windup ${teleAt.toFixed(2)}`);
+      }
       B.hits(s, px, h, () => {
-        const name = B.label(s), c = Math.round((px - arena.x0) / 0.1);
+        const name = B.label(s), c = Math.round((px - X0) / 0.1);
         assert.ok(since[c] <= teleAt + DT + 1e-9, `${biome} seed ${seed}: ${name} hit at x ${px.toFixed(2)} (t ${t.toFixed(2)}) telegraphed only since ${since[c].toFixed(2)}, its windup began ${teleAt.toFixed(2)}`);
         seen.set(name, (seen.get(name) ?? 0) + 1);
-      });
+      }, arena);
       if (s.landed && rnd() < 0.05) s.landed = false; // the next attack can land again (the game resets this per attack too)
       if (rnd() < 0.02) for (const y of [0.5, 1.5, 2.5, 3.5, 5]) B.hit(s, arena.x0, arena.x1, arena.floor + y, 1, id++); // wear it through its phases
       if (s.hp <= 1) s.hp = 2;

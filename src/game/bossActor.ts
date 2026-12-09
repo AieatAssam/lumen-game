@@ -126,7 +126,7 @@ export class BossActor {
     this.age += dt;
     const x0 = s.x;
     stepBoss(s, dt, px, alive, this.arena);
-    if (alive) bossHits(s, px, feetY - f, (fromX) => hurt(1, fromX));
+    if (alive) bossHits(s, px, feetY - f, (fromX) => hurt(1, fromX), this.arena);
     const entered = s.mode !== this.prevMode ? s.mode : null;
     this.prevMode = s.mode;
     this.effects(entered, dt);

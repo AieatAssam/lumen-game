@@ -159,7 +159,7 @@ export class GeodeActor {
     this.prevBodyY = this.bodyY; this.prevHeart.copy(this.heartP); this.prevFace = this.face;
     this.age += dt;
     stepGeode(s, dt, px, alive, this.arena);
-    if (alive) geodeHits(s, px, feetY - f, (fromX) => hurt(1, fromX));
+    if (alive) geodeHits(s, px, feetY - f, (fromX) => hurt(1, fromX), this.arena);
     const entered = s.mode !== this.prevMode ? s.mode : null;
     this.prevMode = s.mode;
     if (entered === 'stunned') { this.dust(s.x + s.dir * 1.8, 2.2); this.onSlam?.(s.x + s.dir * 1.8, f); }

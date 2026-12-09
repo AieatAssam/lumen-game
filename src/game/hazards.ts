@@ -17,3 +17,8 @@ export const warn = (x0: number, x1: number, h: number): Zone => ({ x0: Math.min
 /** The lane a travelling attack starting at x will sweep, to the arena's end in direction dir (both ways: dir 0). */
 export const lane = (x: number, dir: number, h: number, a: { x0: number; x1: number }, half = 0): Zone[] =>
   dir === 0 ? [warn(a.x0, a.x1, h)] : [warn(x - dir * (half + 0.2), dir > 0 ? a.x1 : a.x0, h)]; // from the hitbox's back edge
+
+/** Every zone cut to the arena: the one list both the hit and the warning come from, so damage never lands outside
+ * the arena or outside what is drawn. */
+export const clip = (zs: Zone[], a?: { x0: number; x1: number }): Zone[] =>
+  !a ? zs : zs.map((z) => ({ ...z, x0: Math.max(z.x0, a.x0), x1: Math.min(z.x1, a.x1) })).filter((z) => z.x1 > z.x0);

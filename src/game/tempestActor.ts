@@ -187,7 +187,7 @@ export class TempestActor {
     this.prevBodyY = this.bodyY; this.prevHeart.copy(this.heartP); this.prevFace = this.face; this.prevWingA = this.wingA;
     this.age += dt;
     stepTempest(s, dt, px, alive, this.arena);
-    if (alive) tempestHits(s, px, feetY - f, (fromX) => hurt(1, fromX));
+    if (alive) tempestHits(s, px, feetY - f, (fromX) => hurt(1, fromX), this.arena);
     const entered = s.mode !== this.prevMode ? s.mode : null;
     this.prevMode = s.mode;
     if (entered === 'grounded') { this.dust(s.x + s.dir * 1.5, 2.4); this.onSlam?.(s.x, f); }

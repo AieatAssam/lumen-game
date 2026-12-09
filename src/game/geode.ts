@@ -7,7 +7,7 @@
 // phase it rears whenever it opens: only Arc finishes it.
 import { mulberry32 } from '../rng.ts';
 import type { Arena } from './boss.ts';
-import { hitZones, lane, warn, zone, type Zone } from './hazards.ts';
+import { hitZones, lane, warn, zone, type Zone, clip } from './hazards.ts';
 
 export const GEODE = {
   hp: 24,
@@ -50,7 +50,7 @@ export function geodeOpen(s: GeodeState): boolean { return s.mode === 'stunned' 
 export function geodeHeartY(s: GeodeState): number { return s.mode === 'sing' || s.phase >= 2 ? GEODE.heartHigh : GEODE.heartLow; }
 
 /** Player hitboxes live this tick (px: player x, h: feet above the floor). */
-export function geodeHits(s: GeodeState, px: number, h: number, hit: (fromX: number) => void): void { hitZones(s, geodeZones(s), px, h, hit); }
+export function geodeHits(s: GeodeState, px: number, h: number, hit: (fromX: number) => void, a?: Arena): void { hitZones(s, geodeZones(s, a), px, h, hit); }
 export function geodeZones(s: GeodeState, a?: Arena): Zone[] {
   const G = GEODE, z: Zone[] = [];
   if (a) {
@@ -63,7 +63,7 @@ export function geodeZones(s: GeodeState, a?: Arena): Zone[] {
   if (s.mode === 'charge') z.push(zone(s.x, G.chargeHalf + 0.2, G.chargeH, s.x - s.dir));
   if (s.mode === 'fall') for (const m of s.marks) z.push(zone(m, G.fallR, G.fallH, m));
   if (s.mode === 'sing' || s.mode === 'stagger') for (const r of s.rings) z.push(zone(r, G.ringHalf + 0.2, G.ringH, r + (r < s.x ? 1 : -1)));
-  return z;
+  return clip(z, a);
 }
 
 export function stepGeode(s: GeodeState, dt: number, px: number, alive: boolean, arena: Arena): void {

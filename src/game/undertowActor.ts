@@ -93,7 +93,7 @@ export class UndertowActor {
     this.prevBodyY = this.bodyY; this.prevCore.copy(this.coreP);
     this.age += dt;
     stepUndertow(s, dt, px, alive, this.arena);
-    if (alive) undertowHits(s, px, feetY - f, (fromX) => hurt(1, fromX));
+    if (alive) undertowHits(s, px, feetY - f, (fromX) => hurt(1, fromX), this.arena);
     const entered = s.mode !== this.prevMode ? s.mode : null;
     this.prevMode = s.mode;
     if (entered === 'spear' || entered === 'surface') { for (const x of entered === 'spear' ? s.spears : [s.meet]) this.splash(x, 1.6); this.onSlam?.(entered === 'spear' ? s.spears[0] : s.meet, f); }

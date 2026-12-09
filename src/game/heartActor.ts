@@ -105,7 +105,7 @@ export class HeartActor {
     this.prevX = this.x; this.prevY = this.y;
     this.age += dt;
     stepHeart(s, dt, px, alive, this.arena);
-    if (alive) heartHits(s, px, feetY - f, (fromX) => hurt(1, fromX));
+    if (alive) heartHits(s, px, feetY - f, (fromX) => hurt(1, fromX), this.arena);
     const entered = s.mode !== this.prevMode ? s.mode : null;
     this.prevMode = s.mode;
     if (entered === 'flare') { this.onSlam?.(s.x, f + s.y); this.onFlare?.(); }
