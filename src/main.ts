@@ -292,6 +292,7 @@ async function runBiome(): Promise<() => void> {
   // Crawlers: every crawler of the level (they wake only inside the streamed window); demos place their own.
   const levelCrawlers: number[] = [];
   for (let i = 0; i < LEVEL_CHUNKS; i++) levelCrawlers.push(...world.level.chunk(i).crawlers);
+  const dashGaps = world.level.dashGaps(); // taught before the first: jump, then dash in the air
   // New Game Plus: denser packs, one more crawler (and flyer) beside every one for each round.
   const dense = (xs: number[], dx: number) => { const n = xs.length; for (let r = 1; r < progression.density; r++) for (let i = 0; i < n; i++) xs.push(xs[i] + dx * r); return xs; };
   dense(levelCrawlers, 1.3);
@@ -948,6 +949,7 @@ async function runBiome(): Promise<() => void> {
       if (ev.wallSlide) seen.add('wallSlide');
       if (ev.shortHop) seen.add('shortHop');
       if (game.gravityK < 1 && !game.grounded && game.move.vy < 0) seen.add('light'); // soared in a light zone
+      if (game.grounded && dashGaps.some(([a, b]) => game.x > b && game.x < b + 3)) seen.add('dashGap'); // crossed one
       if (game.gravityK > 1 && ev.jump) seen.add('heavy');
       if (game.grounded && game.lifts.some((L) => Math.abs(L.l.cx - game.x) < L.l.hx && Math.abs(game.y - 0.62 - L.top) < 0.15)) seen.add('lift');
       if (Math.abs(game.move.vx) > 1) seen.add('move');
@@ -1005,6 +1007,7 @@ async function runBiome(): Promise<() => void> {
       gustNear: biome === 'peaks' && 'gust' in forestFx && (forestFx as { gust: number }).gust > 0,
       gravNear: biome === 'core' ? (forestFx as ReturnType<typeof coreFx>).grav : null,
       liftNear: game.lifts.some((L) => Math.abs(L.l.cx - game.x) < 7),
+      dashGapNear: dashGaps.some(([a]) => game.x > a - 14 && game.x < a),
       need: needShown ? (needTimer.missed.has(needShown.id) && MISS[needTimer.missed.get(needShown.id)!] ? MISS[needTimer.missed.get(needShown.id)!]! : needShown.say).replace('{key}', actionKeys(needTimer.missed.get(needShown.id) ?? needShown.act, live.device)).replace('{key2}', needShown.also ? actionKeys(needShown.also, live.device) : '') : null,
     }, luminance, window.innerWidth, window.innerHeight, startX, running);
     moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);

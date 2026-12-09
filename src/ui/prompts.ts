@@ -39,6 +39,8 @@ export interface PromptCtx {
   gravNear?: 'light' | 'heavy' | null;
   /** The core: a lift is close. */
   liftNear?: boolean;
+  /** A gap ahead that a jump alone falls short of. */
+  dashGapNear?: boolean;
   /** A boss phase's required action, worded with its keys (game/needs.ts): outranks every other line. */
   need?: string | null;
 }
@@ -85,6 +87,7 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'gust', when: (c) => !!c.gustNear, done: 'gust', text: (d) => `The gale gusts off the peaks: jump in the lull, or ${actionKeys('dash', d)} straight through` },
   { id: 'light', when: (c) => c.gravNear === 'light', done: 'light', text: () => 'Where the motes rise the core pulls lightly: jump, and you will soar' },
   { id: 'heavy', when: (c) => c.gravNear === 'heavy', done: 'heavy', text: () => 'Where the cinders fall the core pulls hard: short hops only' },
+  { id: 'dashGap', when: (c) => !!c.dashGapNear && c.dashUnlocked, done: 'dashGap', text: (d) => `Too far to jump:   ${actionKeys('jump', d)}   then   ${actionKeys('dash', d)}   in the air to cross` },
   { id: 'lift', when: (c) => !!c.liftNear, done: 'lift', text: () => 'The basalt rafts rise and sink: ride them over the molten channel' },
   // With the boss down, the exit clue outranks the shrine lessons (they come back in the next biome).
   { id: 'mote', when: (c) => c.nearMote && !c.seen.has('mote') && !c.exitOpen, done: 'mote', text: () => 'Gather the light: walk into the motes' },

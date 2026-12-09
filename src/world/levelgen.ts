@@ -859,6 +859,13 @@ export class LevelData {
     return this.restSpots().filter((r) => r > START_X + 10).map((r, k) => ({ x: r + 3, kind: K[(this.seed + k) % K.length] }));
   }
 
+  /** Every gap a jump alone cannot cross (wider than the standing jump's reach): each needs jump, then a dash in the air.
+   * Read from the geometry itself, so every generator's dash gaps (chasms, channels, rooftops) are found the same way. */
+  dashGaps(): [number, number][] {
+    const o: [number, number][] = [];
+    for (let i = 0; i < LEVEL_CHUNKS; i++) for (const p of this.chunk(i).pits) if (!p.shallow && p.x1 - p.x0 > ENVELOPE.flatReach) o.push([p.x0, p.x1]);
+    return o;
+  }
   restSpots(): number[] {
     const out: number[] = [];
     for (let i = 0; i < LEVEL_CHUNKS; i++) { const r = this.chunk(i).rest; if (r !== null) out.push(r); }

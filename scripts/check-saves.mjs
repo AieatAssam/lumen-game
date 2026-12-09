@@ -120,6 +120,13 @@ await scenario('r10 major 3: a jump-dash through every positional trigger regist
   }
 });
 
+await scenario('r10 major 4: the first gap a jump cannot cross is taught before it', {}, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low&biome=caverns&seed=1&dash=1&r=teach`); await ready(); await page.waitForTimeout(800);
+  const g = await pt(() => { const p = window.__lumen.pt, g = p.level.dashGaps()[0]; p.game.respawn(g[0] - 10); return g; });
+  let txt = ''; for (let i = 0; i < 30 && !/Too far/.test(txt); i++) { await page.waitForTimeout(200); txt = await pt(() => window.__lumen.pt.promptText); }
+  check(`r10 major 4: before the gap at ${g[0]}-${g[1]} the prompt says jump, then dash in the air`, /Too far to jump/.test(txt), txt);
+});
+
 await scenario('r7 major 2: power-ups and health through Quit and Continue', { stored: run({ upgrades: { energy: 3 }, rev: 2 }) }, async ({ page, ready, pt, storedRun }) => {
   await page.goto(`${base}?tier=low`); await ready(); await page.waitForTimeout(800);
   await page.keyboard.press('Enter'); await page.waitForFunction(() => window.__lumen.screen() === null); await page.waitForTimeout(500);
