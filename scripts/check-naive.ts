@@ -67,3 +67,6 @@ for (const [mk, well, mode] of [[newTempest, wellTempest, 'soar'], [newHeart, we
   assert.ok((well as Any)(a, 104, wellRadius(2)) && !(well as Any)(b, 104, wellRadius(1)), `${mode}: the Well's radius decides`);
 }
 console.log('check-naive: a 5 m Well 4 m off-centre brings the Tempest and the Heart down; a 3.4 m one does not');
+// Review 7 minor: a staggered Tempest with its balls parked off the world submits no phantom strips.
+{ const arena = new LevelData(1, 'peaks').arena, s = newTempest(arena.x0 + 24, 1); s.mode = 'stagger'; s.balls = [-1e9, 1e9];
+  const zs = tempestZones(s, arena); assert.equal(zs.length, 0, `parked balls drew ${JSON.stringify(zs)}`); console.log('check-naive: parked Tempest balls draw nothing'); }

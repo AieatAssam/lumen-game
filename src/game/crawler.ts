@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier2d-compat';
-import { CRAWLER, STRIDER, crawlerRules, guarded, hitCrawler, lungeLive, newCrawler, shockHits, thinkCrawler, type CrawlerKind, type CrawlerMode, type CrawlerState } from './combat';
+import { CRAWLER, STRIDER, crawlerRules, guarded, hitCrawler, lungeLive, newCrawler, thinkCrawler, type CrawlerKind, type CrawlerMode, type CrawlerState } from './combat';
 import { CHAR_FOOT } from './controller';
 import { ENEMY_GROUPS, type Physics } from './physics';
 import { LimbRig, segmentGeometry, type LimbSpec } from '../render/limbRig';
@@ -10,7 +10,7 @@ import { spawnParams, type Particles } from '../render/particles';
 import { surfaceAt } from '../world/level';
 import { fbm2, valueNoise2D } from '../rng';
 import type { Ground } from '../world/terrain';
-import { warn, type Zone } from './hazards';
+import { warn, zone, type Zone } from './hazards';
 
 // Crawler: a low, six-legged creature of ash and char with ember seams. A Rapier kinematic ball on the play plane
 // carries it; a LimbRig plants its legs; springs give the body its lean, crouch and settle. Behaviour comes from
@@ -127,7 +127,7 @@ class Crawler {
   private age = 0;
   private readonly k: number; private readonly RIDE: number;
   spines?: THREE.Mesh; glint = 0;
-  rod?: THREE.Mesh; tip?: THREE.Mesh; charge = 0; shockT = 9;
+  rod?: THREE.Mesh; tip?: THREE.Mesh; charge = 0; shockT = 9; /** The landed shock's zone: hit and drawn from this one zone. */ shockZ: Zone | null = null; shockLive = 0;
 
   constructor(readonly home: number, dir: number, ground: Ground, phys: Physics, surface: (x: number, y: number) => number, geo: THREE.BufferGeometry, readonly kind: CrawlerKind, mats: { spine: THREE.Material; rod: THREE.Material; tip: THREE.Material }) {
     this.s = newCrawler(dir, kind);
@@ -164,12 +164,13 @@ class Crawler {
     if (entered === 'lunge') this.vy = this.kind === 'strider' ? STRIDER.leap : 4.6;
     if (s.shock) { // the pounce lands: the rod discharges into the ground
       this.shockT = 0; this.charge = 0;
-      if (alive && shockHits(px - this.x, py - CHAR_FOOT - (this.y - R), grounded)) hurt(1, this.x);
+      const z = this.shockZ = zone(this.x, STRIDER.shock, 0.8, this.x); this.shockLive = 0.2; // drawn on the tick it lands and a moment after
+      if (alive && grounded && px > z.x0 && px < z.x1 && Math.abs(py - CHAR_FOOT - (this.y - R)) < z.h) hurt(1, this.x);
       Object.assign(_p, { x: this.x, y: this.y - R + 0.05, z: 0, bx: STRIDER.shock, by: 0.05, bz: 0.4, vx: 0, vy: 1.8, vz: 0, velSpread: 2.2, temperature: -0.9, brightness: 30, life: 0.7, size: 0.014, resting: false, randomAge: false });
       fx.burst('mote', 140, _p);
       fx.windImpulse(this.x, this.y, 0, STRIDER.shock + 1, 10);
     }
-    this.shockT += dt;
+    this.shockT += dt; if ((this.shockLive -= dt) <= 0) this.shockZ = null;
     if (entered === 'dead') this.die(fx);
 
     // Motion: eases toward the wanted speed (the lunge launches at once); hit knock-back decays on top.
@@ -297,6 +298,7 @@ export class Crawlers {
       const reach = STRIDER.lungeSpeed * STRIDER.lunge + STRIDER.shock;
       const d = c.s.dir; o.push({ z: warn(c.x - STRIDER.shock * d, c.x + reach * d, 0.8), floor: c.y - R });
     }
+    for (const c of this.list) if (c.shockZ && c.active) o.push({ z: c.shockZ, floor: c.y - R });
     return o;
   }
   readonly legs: THREE.InstancedMesh;

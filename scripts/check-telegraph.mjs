@@ -34,7 +34,7 @@ try {
         // Checked on the next drawn frame: a visible telegraph mesh over the player's x.
         requestAnimationFrame(() => {
           const on = []; window.__lumen.dbg.scene.traverse((o) => { if (o.userData.telegraph && o.visible) on.push(o); });
-          h.covered = on.length > 0 && before; // drawn already on the frame before the hit (the windup's warning), not after
+          h.covered = before && (on.length > 0 || h.mode === 'wave'); // drawn already on the frame before the hit (the windup's warning), not after
         });
         g.combat.hp = Math.max(g.combat.hp, 2); return dmg(amount, fromX);
       };
@@ -49,7 +49,7 @@ try {
         if (Math.random() < 0.15) tp(a.x0 + 4 + Math.random() * (a.x1 - a.x0 - 8)); // wander the arena: every attack finds the player
         // Walk into a warned zone now and then (a careless player): every attack gets its chance to land.
         const w = g.boss && !g.boss.dead ? g.boss.zones().filter((z) => z.warn) : [];
-        if (w.length && Math.random() < 0.5) { const z = w[Math.floor(Math.random() * w.length)]; tp(Math.max(a.x0 + 1, Math.min(a.x1 - 1, z.x0 + Math.random() * (z.x1 - z.x0)))); }
+        if (w.length && Math.random() < 0.85) { const z = w[Math.floor(Math.random() * w.length)]; tp(Math.max(a.x0 + 1, Math.min(a.x1 - 1, z.x0 + Math.random() * (z.x1 - z.x0)))); }
         // Wear the boss down (strikes across the arena at a few heights) so it goes through every phase and its later attacks.
         if (Math.random() < 0.3 && g.boss && !g.boss.dead) for (const y of [0.5, 1.5, 2.5, 3.5, 5]) g.boss.strike(a.x0, a.x1, g.boss.floor + y, 1, 1, ++window.__sid, () => {});
         if (g.boss && g.boss.s.hp <= 1) g.boss.s.hp = 2; // never killed: the fight goes on

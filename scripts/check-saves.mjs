@@ -105,10 +105,19 @@ await scenario('B4 tier step in place', {}, async ({ page, ready }) => {
     await page.goto(`${base}?menu=0&tier=high&dyn=0&r=${to}`); await ready(); await page.waitForTimeout(1000);
     await page.evaluate((to) => window.__lumen.dbg.stepTier(to), to); await settle();
     const stepped = await dump();
+    // Review 7: a fight after the step compiles nothing (the warm-up ran again for the new tier).
+    const before = stepped.programs.length;
+    await page.evaluate(() => { const p = window.__lumen.pt; p.game.respawn(p.arena.x0 + 8); });
+    await page.keyboard.down('ArrowRight'); await page.waitForTimeout(6000); await page.keyboard.up('ArrowRight');
+    const during = await page.evaluate(() => window.__lumen.dbg.tierDump().programs.length);
+    check(`B4 (r7): a boss fight after High stepped to ${to} compiles no new shader programs`, during <= before, `${before} -> ${during}`);
     await page.goto(`${base}?menu=0&tier=${to}&dyn=0&r=f${to}`); await ready(); await page.waitForTimeout(1000); await settle();
     const fresh = await dump();
     // Programs held: no more than a fresh load of the tier holds (their keys embed creation order, so counts compare).
-    check(`B4 (r6): High stepped to ${to} holds no more shader programs than a fresh ${to} load`, stepped.programs <= fresh.programs, `${stepped.programs} vs ${fresh.programs}`);
+    const extra = [...stepped.programs]; for (const n of fresh.programs) { const i = extra.indexOf(n); if (i >= 0) extra.splice(i, 1); }
+    // ponytail: shadow depth/distance variants (three's own, one per caster flag set) are tolerated; every other program must match.
+    const other = extra.filter((e) => !/^(depth|distance),/.test(e));
+    check(`B4 (r7): High stepped to ${to} holds only programs a fresh ${to} load holds (by name, shadow variants aside)`, other.length === 0, `${stepped.programs.length} vs ${fresh.programs.length}; other ${JSON.stringify(other)}, shadow variants ${extra.length - other.length}`);
     delete stepped.programs; delete fresh.programs;
     const diff = Object.keys(fresh).filter((k) => JSON.stringify(fresh[k]) !== JSON.stringify(stepped[k]));
     check(`B4 (r5): High stepped to ${to} in place equals a fresh ${to} load`, diff.length === 0, diff.length ? diff.map((k) => `${k}: stepped ${JSON.stringify(stepped[k])} fresh ${JSON.stringify(fresh[k])}`).join(' ; ') : JSON.stringify(stepped.fx));

@@ -44,13 +44,13 @@ function disposeDeep(v: unknown, seen: Set<object>, depth: number): void {
   for (const x of Array.isArray(v) ? v : v instanceof Map ? [...v.values()] : Object.values(v)) disposeDeep(x, seen, depth - 1);
 }
 
-export function disposeBiome(o: { gpu: boolean; scenes: THREE.Object3D[]; composer: EffectComposer; phys: { free(): void }; holders: unknown[] }): void {
-  o.phys.free();
+export function disposeBiome(o: { gpu: boolean; scenes: THREE.Object3D[]; composer?: EffectComposer; phys?: { free(): void }; holders: unknown[] }): void {
+  o.phys?.free();
   if (!o.gpu) return; // a lost context took every GPU object with it: deleting them now only logs errors
   const seen = new Set<object>();
   for (const s of o.scenes) disposeScene(s, seen);
-  for (const h of [...o.holders, o.composer.passes]) disposeDeep(h, seen, 5); // before the composer forgets its passes
-  o.composer.dispose(); // every pass, its materials and render targets (postprocessing disposes a pass's own disposables)
+  for (const h of [...o.holders, o.composer?.passes]) if (h) disposeDeep(h, seen, 5); // before the composer forgets its passes
+  o.composer?.dispose(); // every pass, its materials and render targets (postprocessing disposes a pass's own disposables)
 }
 
 /** A tier step: every material reachable from these roots lets go of its compiled programs (the material object stays
@@ -67,3 +67,13 @@ export function releasePrograms(roots: unknown[]): void {
   };
   for (const r of roots) walk(r, 5);
 }
+
+/** The renderer's own shadow materials (WebGLShadowMap keeps its base depth and distance materials private): caught as
+ * they are made, so a tier step releases their programs too. Call before the renderer is created. */
+const shadowMats: THREE.Material[] = [];
+export function trackShadowMaterials(): void {
+  for (const [C, k] of [[THREE.MeshDepthMaterial, 'isMeshDepthMaterial'], [THREE.MeshDistanceMaterial, 'isMeshDistanceMaterial']] as const) {
+    Object.defineProperty(C.prototype, k, { configurable: true, get() { return undefined; }, set(this: THREE.Material, v: boolean) { Object.defineProperty(this, k, { value: v, writable: true }); shadowMats.push(this); } });
+  }
+}
+export const releaseShadowPrograms = (): void => { for (const m of shadowMats) m.dispose(); };

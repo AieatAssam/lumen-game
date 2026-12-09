@@ -103,6 +103,19 @@ try {
     check('r6 minor 3: hidden during the fade, the next biome starts paused', await page.evaluate(() => window.__lumen.screen()) === 'pause');
     await ctx.close();
   }
+  // Review 7: hidden during the fade and shown again before the city is built: still paused.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 640, height: 360 } });
+    const page = await ctx.newPage();
+    await page.goto(`${base}?menu=0&tier=low#run=${encodeURIComponent(runOf({}))}`); await ready(page);
+    await crossExit(page); await page.waitForTimeout(300);
+    const vis = (h) => page.evaluate((h) => { Object.defineProperty(document, 'hidden', { value: h, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }, h);
+    await vis(true); await page.waitForTimeout(100); await vis(false);
+    await page.waitForFunction(() => window.__shell.builds >= 2 && window.__lumen?.ready, null, { timeout: 120000 });
+    await page.waitForTimeout(800);
+    check('r7 minor: hidden and shown again during the fade, the next biome still starts paused', await page.evaluate(() => window.__lumen.screen()) === 'pause');
+    await ctx.close();
+  }
   // 6. Review 6, minors 4 and 5: forest -> core and New Game Plus back to forest, twice. The shared safe-area probe stays
   // in the page; listeners, live THREE.Timers and module registries come back to a fresh forest's numbers.
   {
@@ -148,6 +161,20 @@ try {
       const x = await img(a), y = await img(b); let d = 0; for (let i = 0; i < x.length; i += 4) d += Math.abs(x[i] - y[i]) + Math.abs(x[i + 1] - y[i + 1]) + Math.abs(x[i + 2] - y[i + 2]); return d / (x.length / 4) / 3;
     }, [a.toString('base64'), b.toString('base64')]);
     check('r6 minor 6: a forest reached through Core and New Game Plus renders as a fresh forest (mean pixel difference, still frame)', diff < 3, `${diff.toFixed(2)} / 255`);
+    await ctx.close();
+  }
+  // Review 7 minor: a build that throws part way frees what it made; the retry leaves the GPU as a clean build does.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 640, height: 360 } });
+    const page = await ctx.newPage();
+    await page.goto(`${base}?menu=0&tier=low&biome=forest`); await ready(page); await page.waitForTimeout(1000);
+    const mem = () => page.evaluate(() => { const m = window.__lumen.dbg.renderer.info.memory; return { geo: m.geometries, tex: m.textures }; });
+    await swap(page, 'city'); const clean = await mem();
+    await swap(page, 'forest');
+    const n = await page.evaluate(() => { window.__failBuild = 2; window.__shell.go(`${location.pathname}?menu=0&tier=low&biome=city`); return window.__shell.builds; });
+    await page.waitForFunction((n) => window.__shell.builds > n && window.__lumen?.ready && !window.__shell.failed(), n, { timeout: 120000 }); await page.waitForTimeout(1500);
+    const after = await mem();
+    check('r7 minor: two failed builds then a good one hold the GPU memory of one clean build', after.geo === clean.geo && Math.abs(after.tex - clean.tex) <= 1, JSON.stringify({ clean, after }));
     await ctx.close();
   }
 } finally { await browser.close(); process.kill(-server.pid); }

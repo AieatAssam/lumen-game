@@ -51,7 +51,7 @@ import { BOON, type PowerUp, arcLevel, DILATION, dilationLevel, novaCharge, nova
 import { bossAgent } from './game/bossAgent';
 import { RelightFx, firePoint } from './render/relight';
 
-import { disposeBiome, releasePrograms } from './render/dispose';
+import { disposeBiome, releasePrograms, releaseShadowPrograms, trackShadowMaterials } from './render/dispose';
 import { Telegraphs } from './render/telegraph';
 import { resetBiomeGlobals } from './render/biomeGlobals';
 import { bossNeed, NeedTimer, type Need } from './game/needs';
@@ -62,6 +62,7 @@ declare global { interface Window { __lumen: { seed: number; ready: boolean; ben
 // navigation): the renderer and canvas, Rapier, the score (its AudioContext and the activation that started it), input.
 await initRapier();
 let renderer: THREE.WebGLRenderer;
+trackShadowMaterials(); // before the renderer makes its shadow map
 try { renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false }); }
 catch { fatal('Lumen needs WebGL 2, which this browser or device does not offer. Try a current Chrome, Firefox or Safari.'); }
 runtime.caps = probeCaps(renderer.getContext() as WebGL2RenderingContext);
@@ -86,6 +87,9 @@ function go(url: string): void {
 // The context the shell sees (a biome's own handlers come and go with it). A build waits for a live context; a build
 // that fails (the context lost mid-way, anything else) shows the notice and is tried again on the next restore.
 let glLost = false, building = false, failed = false;
+/** The tab was hidden during a biome swap (its exit fade, the wait for a context, the build): the next biome opens paused. */
+let hidDuringSwap = false;
+document.addEventListener('visibilitychange', () => { if (document.hidden && (building || glLost)) hidDuringSwap = true; });
 const shellNote = Object.assign(document.createElement('div'), { textContent: 'The graphics device was reset. Waiting for it to return…', style: 'position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#07080a;color:#f3c58a;font:20px Georgia,serif;text-align:center;padding:2em;z-index:11' });
 shellNote.dataset.shell = '1'; document.body.append(shellNote);
 renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); glLost = true; });
@@ -121,7 +125,12 @@ async function runBiome(): Promise<() => void> {
   const later = (fn: () => void, ms?: number): number => { const id = window.setTimeout(() => { if (alive) fn(); }, ms); timers.push(id); return id; };
   const bodyBefore = new Set(document.body.children);
   // A build that throws part-way takes back what it had added (listeners, timers, page nodes) before it is retried.
-  shell.abort = () => { alive = false; for (const f of offs) f(); for (const t of timers) clearTimeout(t); for (const el of [...document.body.children]) if (!bodyBefore.has(el) && !(el as HTMLElement).dataset.shell) el.remove(); };
+  // A build that throws part way: whatever of the biome exists by then is freed (a binding not reached yet is skipped).
+  const got = <T,>(f: () => T): T | undefined => { try { return f(); } catch { return undefined; } };
+  shell.abort = () => {
+    const sc = [got(() => scene), got(() => ft.scene)].filter((x): x is THREE.Scene => !!x);
+    disposeBiome({ gpu: !renderer.getContext().isContextLost(), scenes: sc, composer: got(() => post.composer), phys: got(() => game.phys), holders: [got(() => post), got(() => fx), got(() => volumetric), got(() => world), got(() => stream), got(() => relightFx), got(() => motes), got(() => crawlers), got(() => flyers), got(() => ft)].filter(Boolean) });
+    alive = false; for (const f of offs) f(); for (const t of timers) clearTimeout(t); for (const el of [...document.body.children]) if (!bodyBefore.has(el) && !(el as HTMLElement).dataset.shell) el.remove(); };
   // URL: ?seed=<int>&luminance=<0..1>&still=1 (still freezes shader time), ?demo=run-jump|wall|ledge (scripted input,
   // skips the menu), ?tier=high|medium|low (particle capacity), ?fx=sparks|embers|smoke|shockwave|all|stress (scripted effects,
   // skips the menu), ?menu=0 (start playing), ?screen=main|pause|controls|settings (open a menu for capture), ?overlay=1 (F3 debug overlay),
@@ -250,6 +259,7 @@ async function runBiome(): Promise<() => void> {
     0.8 + 0.55 * luminance, // luminance brings colour back into the world
     biome, quality, biome === 'city' ? new WaterPass(scene, camera, (world as City).water) : biome === 'caverns' ? new WaterPass(scene, camera, [(world as Caverns).crystals]) : undefined);
   Math.random = mathRandom;
+  const fw = window as unknown as { __failBuild?: number }; if (fw.__failBuild) { fw.__failBuild--; throw new Error('test: a build failing part way'); } // checks only
   post.bloom.intensity = 0.7 + 0.9 * luminance;
   // Debug: ?off=ssao,vol,dof,bloom,grade disables passes; ?volonly=1 shows only fog in-scatter.
   for (const k of Object.keys(post.passes) as (keyof typeof post.passes)[]) if (off.has(k)) post.passes[k].enabled = false;
@@ -601,6 +611,7 @@ async function runBiome(): Promise<() => void> {
   // Shader warm-up behind the menu: renderer.compile skips hidden objects (a boss's attack marks, power-up visuals), and
   // a program first drawn mid-fight stalls the frame while the driver finishes it (~50 ms). So once, early, every object
   // in the scene is drawn (shown, unculled, with its shadows) into the composer's buffer, then put back as it was.
+  let rewarmAt = 2;
   function prewarmHidden(): void {
     const changed: [THREE.Object3D, boolean, boolean][] = [];
     // Lights stay as they are: a hidden light shown would compile a light-count variant play never uses.
@@ -644,8 +655,9 @@ async function runBiome(): Promise<() => void> {
     volumetric.setTier(quality.vol as 0 | 2 | 4, quality.playerShadow); // fog march resolution and shafts
     setWaterSSR(quality.ssr);
     fx.setTier(to); // particle capacity, spawn rings and state buffers, as a fresh load of that tier
-    releasePrograms([scene, post.composer.passes, post, fx, volumetric, world, relightFx, motes, tele]); // only the new tier's programs are compiled again
+    releasePrograms([scene, post.composer.passes, post, fx, volumetric, world, relightFx, motes, tele]); releaseShadowPrograms(); // only the new tier's programs are compiled again
     logEvent('tierDown', { from: runtime.tier, to }); runtime.tier = to;
+    rewarmAt = frames + 2; // the new tier's programs, hidden objects' included, compiled now rather than mid-fight
   }
   dynres.onFloor = () => {
     if (!tierFrom.startsWith('auto') || runtime.tier === 'low') return;
@@ -767,10 +779,10 @@ async function runBiome(): Promise<() => void> {
     if (fxMode === 'shockwave' || all) fx.shockwave(x + 2.5, g, 0, 1);
     fxNext = t + (fxMode === 'sparks' ? 1.5 : 3);
   };
-  fx.compile();
   // Compile every program the level can need now, for the target the scene really renders into (the composer's linear
   // buffer): a block mesh stands in for blocks not yet streamed; crawlers all exist from load. No compiles mid-play.
-  {
+  function compileAll(): void {
+    fx.compile();
     const sg = new THREE.BoxGeometry(2, 2, 2); sg.deleteAttribute('uv'); // blocks carry position and normal only
     const sample = new THREE.Mesh(sg, world.stone);
     sample.position.set(startX, world.ground.height(startX) - 40, -2); sample.castShadow = sample.receiveShadow = true;
@@ -780,6 +792,7 @@ async function runBiome(): Promise<() => void> {
     renderer.setRenderTarget(null);
     scene.remove(sample); sample.geometry.dispose();
   }
+  compileAll();
   if (q.get('nocloak') === '1') world.player.setCloakVisible(false);
   const ptPx = new Uint8Array(4); let ptLum = -1;
   // Playtest API: what the in-page agent and the harness read (game state, level data, this biome's boss fighter).
@@ -833,9 +846,10 @@ async function runBiome(): Promise<() => void> {
   let cpuMs = 0, drawCalls = 0;
   // Hidden tab: pause, drop held input; the timer (connected to the document) restarts its baseline on return.
   // Built while the tab is hidden (hidden during the fade before it): the new biome opens on the pause menu.
-  let pauseOnStart = document.hidden;
+  let pauseOnStart = document.hidden || hidDuringSwap; hidDuringSwap = false; // hidden at any point of the swap
   on(document, 'visibilitychange', () => {
     live.clear();
+    if (document.hidden && leaving) hidDuringSwap = true;
     if (document.hidden && started && !leaving) save(); // motes and relights since the last checkpoint are kept
     if (document.hidden && started && !menu.open && !leaving) menu.show('pause');
   });
@@ -1108,7 +1122,7 @@ async function runBiome(): Promise<() => void> {
     }
     post.impacts.update(stepMode ? 1 / 60 : dt, camera.aspect, frames < 3 || benchFight);
     if (frames === 1) fx.prewarm(6); // after one rendered frame, so embers collide against real depth
-    if (frames === 2) prewarmHidden();
+    if (frames === rewarmAt) { if (frames !== 2) compileAll(); prewarmHidden(); }
     else if (frames > 1) fx.update(stepMode ? Math.max(0, window.__lumen.target - fx.time) : dt, stepMode ? 1e6 : undefined);
     window.__lumen.time = game.simTime;
     window.__lumen.programs = renderer.info.programs?.length ?? 0;
@@ -1319,7 +1333,7 @@ async function runBiome(): Promise<() => void> {
     (window.__lumen as unknown as Record<string, unknown>).dbg = { tele, tierDump: () => ({
     quality: { ...quality }, fx: fx.tierState(), fog: { buffer: volumetric.bufferSize, defines: volumetric.defines },
     shadows: { enabled: renderer.shadowMap.enabled, moon: world.moon.shadow.map?.width ?? 0, player: [world.player.light, world.player.leak].map((l) => [l.castShadow, l.shadow.map?.width ?? 0]) },
-    programs: renderer.info.programs?.length ?? 0, passes: Object.fromEntries(Object.entries(post.passes).map(([k, p]) => [k, !!(p as { enabled?: boolean }).enabled])), ssr: waterQuality.ssr, blob: blob.visible,
+    programs: (renderer.info.programs ?? []).map((p) => p.name || String((p as unknown as { cacheKey: string }).cacheKey).replace(/^(\d+,)+/, '').replace(/\s+/g, ' ')).sort(), passes: Object.fromEntries(Object.entries(post.passes).map(([k, p]) => [k, !!(p as { enabled?: boolean }).enabled])), ssr: waterQuality.ssr, blob: blob.visible,
   }), music, scene, renderer, post, camera, THREE, ft, fx, menu, game, progression, touch, relightFx, stream, volumetric, world, dynres, stepTier }; // for ad-hoc A/B scripts
     window.__lumen.bench = (fight, quick = false) => {
       benchFight = fight;
