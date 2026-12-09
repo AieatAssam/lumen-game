@@ -97,7 +97,7 @@ const SURFACES: Record<SurfaceKind, string> = {
     vec3 toL; float rlw = relitAt(vLWorld, toL);
     float lit = step(h, uWindows) + step(h, 0.55) * smoothstep(0.2, 0.6, rlw);
     lit = min(lit, 1.0) * (0.85 + 0.15 * sin(uTime * (h2 > 0.93 ? 30.0 : 0.5) + h * 50.0)) * (1.0 - mull);
-    vec3 lamp = h2 < 0.7 ? uSodium * vec3(1.0, 1.15, 1.4) * 0.8 : vec3(0.16, 0.3, 0.28);
+    vec3 lamp = h2 < 0.55 ? uSodium * vec3(1.0, 1.15, 1.4) * 0.8 : vec3(0.16, 0.3, 0.28);
     float roomDepth = 0.45 + 0.55 * smoothstep(0.25, 0.8, cf.y) * (0.6 + 0.4 * snoise(vec3(ci * 3.0, 1.0)));
     float blind = step(0.6, fract(h2 * 3.0)) * (1.0 - smoothstep(0.6, 0.62, cf.y - h * 0.3));
     lH = n * 0.25 + fine * 0.04 - win * 0.9 + frame * 0.5 + mull * 0.4 + band * 0.5 + pil * 0.35;
@@ -106,6 +106,7 @@ const SURFACES: Record<SurfaceKind, string> = {
     lAlbedo = mix(wall, mix(glassC, render * 0.7, frame + mull), win);
     lRough = mix(mix(0.9, 0.45, uWetness * smoothstep(-0.2, 0.6, streak)), mix(mix(0.05, 1.0, broken), 0.6, frame + mull), win);
     lEmit = lamp * lit * pane * (1.0 - broken * 0.6) * roomDepth * (1.0 - 0.75 * blind) * 1.1;
+    lEmit += vec3(0.004, 0.016, 0.017) * pane * (1.0 - min(lit, 1.0)) * (1.0 - broken) * smoothstep(0.3, 0.8, cf.y); // dead glass holds the teal sky
   `,
   // Rusted, rain-wet iron: lamp posts, cables, rails.
   metal: /* glsl */ `

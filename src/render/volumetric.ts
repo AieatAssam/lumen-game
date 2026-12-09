@@ -28,7 +28,7 @@ uniform sampler3D tNoise;
 uniform sampler2DShadow tMoonShadow;
 uniform samplerCubeShadow tPlayerShadow, tLeakShadow;
 uniform float uLeakNear, uLeakFar;
-uniform float uPlayerNear, uPlayerFar, uMoonScatter;
+uniform float uPlayerNear, uPlayerFar, uMoonScatter, uFarMoon;
 uniform mat4 uMoonShadowMatrix;
 uniform vec3 uCamPos, uMoonDir, uMoonColor, uAmbient, uPlayerPos, uPlayerColor, uSeedOffset;
 uniform float uPlayerRadius, uGround, uHaze, uTime, uMarchDist;
@@ -116,7 +116,7 @@ void main() {
 #ifdef ANALYTIC
     S += T * (moonIn * 0.8 + uAmbient) * (1.0 - tr); // the whole ray: the open air near the camera is mostly unshadowed
 #else
-    S += T * (moonIn * 0.35 + uAmbient) * (1.0 - tr); // beyond the shadow map: average canopy occlusion
+    S += T * (moonIn * uFarMoon + uAmbient) * (1.0 - tr); // beyond the march: average occlusion (canopy; a cave's vault nearly all)
 #endif
     T *= tr;
   }
@@ -257,7 +257,7 @@ function bakeNoise3DRaw(seed: number, size: number): THREE.Data3DTexture {
   return t;
 }
 
-export interface FogParams { ground: number; haze: number; ambient: THREE.Color; marchDist: number; moonScatter: number }
+export interface FogParams { ground: number; haze: number; ambient: THREE.Color; marchDist: number; moonScatter: number; farMoon?: number }
 
 export class VolumetricPass extends Pass {
   private half = new THREE.WebGLRenderTarget(1, 1, { type: hdrType(), depthBuffer: false });
@@ -303,6 +303,7 @@ export class VolumetricPass extends Pass {
         uPlayerNear: { value: 0.1 },
         uPlayerFar: { value: 10 },
         uMoonScatter: { value: fog.moonScatter },
+        uFarMoon: { value: fog.farMoon ?? 0.35 },
         uMoonShadowMatrix: { value: moon.shadow.matrix },
         uCamPos: { value: new THREE.Vector3() },
         uMoonDir: { value: new THREE.Vector3() },

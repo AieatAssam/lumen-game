@@ -218,7 +218,7 @@ export function buildCity(seed: number): City {
   }
 
   // Lights: a cold moon behind the overcast (back light through the rain), teal sky fill, sodium bounce from below.
-  const moon = new THREE.DirectionalLight(new THREE.Color(0.55, 0.78, 0.85), 0.3);
+  const moon = new THREE.DirectionalLight(new THREE.Color(0.45, 0.8, 0.85), 0.42); // teal, raking the facades' relief
   moon.target.position.set(0, 0, -45);
   moon.position.copy(moon.target.position).addScaledVector(moonDir, 220);
   moon.castShadow = true;

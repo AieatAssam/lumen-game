@@ -58,6 +58,8 @@ import { Telegraphs } from './render/telegraph';
 import { resetBiomeGlobals } from './render/biomeGlobals';
 import { bossNeed, MISS, NeedTimer, type Need } from './game/needs';
 import type { GameAction } from './game/input';
+// toNonIndexed on a geometry already non-indexed returns a copy, without three's warning (some merges pass both).
+{ const P = THREE.BufferGeometry.prototype, f = P.toNonIndexed; P.toNonIndexed = function (this: THREE.BufferGeometry) { return this.index ? f.call(this) : this.clone(); }; }
 
 declare global { interface Window { __lumen: { seed: number; ready: boolean; benchMeshes?: () => { label: string; ms: number }[]; bench?: (fight: boolean, quick?: boolean) => Promise<{ frame: number; p50: number; p90: number; cost: Record<string, number> }>; frameMs: number; fxMs: { sim: number; draw: number }; time: number; target: number; px: number; py: number; programs: number; draws: number; audio: () => { state: string; rms: number }; fx: () => { live: number[]; resting: number[]; vy: number[]; y: number[] }; screen: () => string | null; state?: () => Record<string, unknown> } } }
 
@@ -248,10 +250,10 @@ async function runBiome(): Promise<() => void> {
   worldUniforms.uGlow.value = 0.6 + 1.2 * luminance; // embers and cracks flare as the world relights
   const { camera, scene } = world;
 
-  const FOG = biome === 'city' ? { ground: 0.011, haze: 0.0013 } : biome === 'caverns' ? { ground: 0.012, haze: 0.0016 } : biome === 'peaks' ? { ground: 0.005, haze: 0.0005 } : biome === 'core' ? { ground: 0.005, haze: 0.00018 } : { ground: 0.008, haze: 0.0009 };
+  const FOG = biome === 'city' ? { ground: 0.011, haze: 0.0013 } : biome === 'caverns' ? { ground: 0.012, haze: 0.0016, farMoon: 0.03 } : biome === 'peaks' ? { ground: 0.005, haze: 0.0005 } : biome === 'core' ? { ground: 0.005, haze: 0.00018 } : { ground: 0.008, haze: 0.0009 };
   const fogAmbient = biome === 'peaks' ? new THREE.Color(0.0014, 0.0017, 0.0024) : null, fogAmbient0 = fogAmbient?.clone();
   const volumetric = new VolumetricPass(camera, world.moon, world.player.light, world.player.leak, {
-    ...FOG, ambient: fogAmbient ?? (biome === 'city' ? new THREE.Color(0.0011, 0.0019, 0.002) : biome === 'caverns' ? new THREE.Color(0.0012, 0.0008, 0.0024) : biome === 'core' ? new THREE.Color(0.0012, 0.0005, 0.0002) : new THREE.Color(0.0016, 0.0016, 0.002)), marchDist: 140, moonScatter: biome === 'city' ? 1.6 : biome === 'caverns' ? 3 : biome === 'peaks' ? 0.7 : biome === 'core' ? 1.2 : 4,
+    ...FOG, ambient: fogAmbient ?? (biome === 'city' ? new THREE.Color(0.0011, 0.0019, 0.002) : biome === 'caverns' ? new THREE.Color(0.0012, 0.0008, 0.0024) : biome === 'core' ? new THREE.Color(0.0008, 0.00055, 0.0004) : new THREE.Color(0.0016, 0.0016, 0.002)), marchDist: 140, moonScatter: biome === 'city' ? 1.6 : biome === 'caverns' ? 3 : biome === 'peaks' ? 0.7 : biome === 'core' ? 1.2 : 4,
   }, worldUniforms.uSeedOffset.value, worldUniforms.uTime, quality.vol, quality.playerShadow);
   // SSAOEffect fills its noise texture with Math.random; seed it so the same seed gives the same frame.
   const mathRandom = Math.random;
@@ -588,13 +590,13 @@ async function runBiome(): Promise<() => void> {
   let shrinePlace = (_x: number) => {};
   const shrineXs = [...world.level.restSpots().map((r) => r - 2.4), world.level.arena.x0 - 3];
   const shrines = shrineXs.map((x) => {
-    const g = buildShrine(world.stone);
+    const g = buildShrine(world.stone, biome);
     g.position.set(x, world.ground.height(x) - 0.05, -0.6);
     scene.add(g);
     return { x, g, when: (): boolean => true };
   });
   { // the shrine the boss's death raises, where it fell (inside the arena, clear of the end wall)
-    const g = buildShrine(world.stone);
+    const g = buildShrine(world.stone, biome);
     const sh = { x: 0, g, when: () => bossDeadT > 1.5 };
     g.visible = false; scene.add(g); shrines.push(sh);
     shrinePlace = (x: number) => { sh.x = Math.min(arena.x1 - 5, Math.max(arena.x0 + 6, x)); g.position.set(sh.x, world.ground.height(sh.x) - 0.05, -0.6); };

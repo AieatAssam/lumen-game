@@ -140,7 +140,7 @@ function starMaterial(): THREE.ShaderMaterial {
     uniforms: { uTime: worldUniforms.uTime, uLum: { value: 0 } },
     vertexShader: /* glsl */ `
       varying vec3 vN; varying vec3 vV;
-      void main() { vN = normalize(normalMatrix * normal); vec4 v = modelViewMatrix * vec4(position, 1.0); vV = -v.xyz; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * v; }`,
+      void main() { vec4 w = modelMatrix * vec4(position, 1.0); vV = cameraPosition - w.xyz; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */ `
       ${noiseGLSL}
       uniform float uTime, uLum;
@@ -149,11 +149,12 @@ function starMaterial(): THREE.ShaderMaterial {
         vec3 p = vN * 3.0;
         float cells = fbm(p * 5.0 + vec3(0.0, uTime * 0.02, 0.0), 4);
         float spots = smoothstep(0.3, 0.6, fbm(p * 0.45 + vec3(uTime * 0.006, 4.0, 0.0), 3));
-        float mu = clamp(vN.z, 0.0, 1.0);
+        float mu = clamp(dot(vN, normalize(vV)), 0.0, 1.0); // toward the viewer: the limb darkens all round the disc
         float limb = pow(mu, 0.45);
-        vec3 c = mix(vec3(1.0, 0.32, 0.07), vec3(1.0, 0.72, 0.4), limb) * (0.88 + 0.24 * cells);
-        c *= mix(1.0, 0.08, spots) * (0.35 + 0.65 * limb);
-        gl_FragColor = vec4(c * (0.55 + 1.3 * uLum), 1.0);
+        // White-gold at the centre through gold to a deep ember limb; the granulation and the spots read at every radius.
+        vec3 c = mix(vec3(0.8, 0.14, 0.02), mix(vec3(1.0, 0.5, 0.12), vec3(1.0, 0.82, 0.5), limb * limb), limb) * (0.8 + 0.4 * cells);
+        c *= mix(1.0, 0.1, spots) * (0.25 + 0.75 * limb);
+        gl_FragColor = vec4(c * (0.2 + 0.6 * uLum), 1.0); // under the tone curve's shoulder: the limb and spots stay visible
       }`,
   });
 }
@@ -269,6 +270,14 @@ export function buildCore(seed: number): Core {
   const star = new THREE.Mesh(new THREE.SphereGeometry(120, 48, 24), starMaterial());
   star.position.copy(STAR_AT()); star.rotation.y = 0.3;
   scene.add(star);
+  // Its corona: a soft additive halo falling off past the limb, so the disc sits in its own light, not cut out of the sky.
+  const corona = new THREE.Mesh(new THREE.PlaneGeometry(560, 560), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */ `varying vec2 vP; void main() { vP = position.xy / 280.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */ `varying vec2 vP; void main() { float r = length(vP) * 2.333; float k = exp(-max(r - 1.0, 0.0) * 4.0) * (1.0 - smoothstep(0.7, 1.0, length(vP))); gl_FragColor = vec4(vec3(1.0, 0.7, 0.4) * k * 0.22, 1.0); }`,
+  }));
+  corona.position.copy(star.position).add(new THREE.Vector3(0, 0, 130)); corona.renderOrder = 2;
+  scene.add(corona);
 
   // Far ground (the sea floor, black shores), the megastructures, the molten sea over all of it.
   scene.add(farGround(ground, basaltFar, LAVA_Y - 0.05)); // what lies wholly under the lava is never seen

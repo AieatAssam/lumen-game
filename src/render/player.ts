@@ -167,7 +167,9 @@ export class Player {
     });
     // The lining faces the core from a hand's width away: keep it a dim warm glow, not a lamp shade.
     cloakMat.onBeforeCompile = (s) => {
-      s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight *= gl_FrontFacing ? 1.0 : 0.06;\n#include <opaque_fragment>');
+      s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight *= gl_FrontFacing ? 1.0 : 0.06;\n' +
+        // A cool rim where the cloth turns away from the eye: the shoulders, hood and folds hold their shape against the dark.
+        'if (gl_FrontFacing) { float rim = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 3.0); outgoingLight += vec3(0.55, 0.6, 0.7) * rim * 0.45; }\n#include <opaque_fragment>');
     };
     this.cloth = new Cloth(mulberry32(seed ^ 0xc10a));
     this.cloakMesh = new THREE.Mesh(this.cloth.geometry, cloakMat);
