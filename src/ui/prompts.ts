@@ -51,7 +51,7 @@ const nearWall = (c: PromptCtx) => Math.abs(c.x - LEVEL.wallX) < 9;
 const nearLedge = (c: PromptCtx) => c.x > LEVEL.ledgeX0 - 10 && c.x < LEVEL.ledgeX1 + 2;
 
 /** A label no wider than the screen: long lines shrink to fit a phone rather than run off its edges. */
-function fitLabel(text: string, px: number, style: ConstructorParameters<typeof FireLabel>[2], w: number): FireLabel {
+export function fitLabel(text: string, px: number, style: ConstructorParameters<typeof FireLabel>[2], w: number): FireLabel {
   const l = new FireLabel(text, px, style);
   if (l.width <= w * 0.94) return l;
   const k = (w * 0.94) / l.width; l.dispose();

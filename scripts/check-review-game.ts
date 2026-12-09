@@ -100,3 +100,29 @@ console.log('check-review-game: 19 kills, Overcharge, drops banked; 7 respawn cl
   assert.ok(ys.size >= 3, `Prism splits the dash into three heights: ${[...ys]}`);
 }
 console.log('check-review-game: Overcharge on the Heart, Prism on the dash');
+
+// Review 2, minor 7: a respawn leaves nothing of the death's moment: no Well, burn, shield, Dilation, afterimages, or
+// wall contact from where the body fell.
+{
+  const g = make();
+  g.well = { x: g.x, y: g.y, t: 0.1, r: 3 }; g.burn = { x: g.x, y: g.y, t: 0, next: 0 }; g.shield = 2; g.shieldT = 1;
+  g.dilateLevel = 3; run(g, 1, { time: true }); run(g, 30);
+  assert.ok(g.worldScale < 1 && g.echoes.length > 0, 'Dilation running with afterimages before the death');
+  g.phys.contacts = { grounded: false, wall: 1 };
+  g.die(); // as a pit would (a hit would meet the shield first)
+  assert.ok(!g.well && !g.burn && g.shield === 0 && g.echoes.length === 0 && g.phys.contacts.wall === 0, 'transients cleared ' + JSON.stringify([!!g.well, !!g.burn, g.shield, g.echoes.length, g.phys.contacts, g.combat.hp]));
+  run(g, 20); assert.ok(g.worldScale > 0.99, `the world runs at full speed after the respawn: ${g.worldScale}`);
+  console.log('check-review-game: a respawn clears Well, burn, shield, Dilation and wall contact');
+}
+
+// Review 2, minors 8 and 9: a menu opening lets a full Nova charge go without a burst and drops buffered presses.
+{
+  const g = make(); g.novaLevel = 1;
+  run(g, Math.ceil(novaCharge(1) * 60) + 5, { nova: true });
+  let burst = false; g.onNova = (e) => { if (e === 'burst') burst = true; };
+  (g as unknown as { held: { dash: boolean } }).held.dash = true;
+  g.interrupt();
+  run(g, 10); // Resume: the gate feeds nova: false (a release)
+  assert.ok(!burst && !(g as unknown as { held: { dash: boolean } }).held.dash, 'no burst and no buffered dash after a menu');
+  console.log('check-review-game: a menu cancels a held Nova and buffered presses');
+}

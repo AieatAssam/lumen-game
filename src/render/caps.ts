@@ -16,6 +16,7 @@ function renderable(gl: WebGL2RenderingContext, internal: number, type: number):
 
 export function probeCaps(gl: WebGL2RenderingContext): Caps {
   if (new URLSearchParams(location.search).get('nofloat') === '1') return { float32: false, half: false };
+  if (new URLSearchParams(location.search).get('nofloat') === 'half') return { float32: false, half: true }; // a half-float-only GPU
   gl.getExtension('EXT_color_buffer_float'); gl.getExtension('EXT_color_buffer_half_float');
   return { float32: renderable(gl, gl.RGBA32F, gl.FLOAT), half: renderable(gl, gl.RGBA16F, gl.HALF_FLOAT) };
 }

@@ -31,6 +31,7 @@ export class TouchControls {
   move = 0;
   private readonly held = new Set<Btn>();
   private readonly tapped = new Set<Btn>();
+  private readonly releasers: (() => void)[] = [];
   private pausePressed = false;
   /** Kindle taps, latched apart from the per-tick taps (the shrine check reads it once a frame, after the ticks). */
   private interactTap = false;
@@ -70,15 +71,23 @@ export class TouchControls {
 
   private addButton(b: Btn | 'pause', text: string): void {
     const d = document.createElement('div'); d.className = 'lt-btn'; d.textContent = text; d.setAttribute('role', 'button'); d.setAttribute('aria-label', b);
-    const up = (e: PointerEvent) => { if (!d.hasPointerCapture(e.pointerId) && e.type !== 'pointercancel') return; d.classList.remove('down'); if (b !== 'pause') this.held.delete(b); };
+    // Held while any finger on it is down: each pointer owns its press (lifting one of two fingers keeps it held). A
+    // cancelled touch (the system took it) takes back the tap it made, so it fires nothing.
+    const fingers = new Set<number>();
+    const lift = (e: PointerEvent) => {
+      if (!fingers.delete(e.pointerId)) return;
+      if (e.type === 'pointercancel' && b !== 'pause') { this.tapped.delete(b); if (b === 'interact') this.interactTap = false; }
+      if (fingers.size) return;
+      d.classList.remove('down'); if (b !== 'pause') this.held.delete(b);
+    };
     d.addEventListener('pointerdown', (e) => {
-      d.setPointerCapture(e.pointerId); d.classList.add('down'); e.preventDefault(); this.onTouch?.();
+      d.setPointerCapture(e.pointerId); fingers.add(e.pointerId); d.classList.add('down'); e.preventDefault(); this.onTouch?.();
       if (b === 'pause') { this.pausePressed = true; return; }
       if (b === 'interact') { this.interactTap = true; return; }
       this.held.add(b); this.tapped.add(b);
     });
-    d.addEventListener('pointerup', up); d.addEventListener('pointercancel', up);
-    d.addEventListener('lostpointercapture', () => { d.classList.remove('down'); if (b !== 'pause') this.held.delete(b); });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) d.addEventListener(ev, lift);
+    this.releasers.push(() => { fingers.clear(); d.classList.remove('down'); });
     this.root.appendChild(d); this.btn.set(b, d);
   }
 
@@ -118,7 +127,7 @@ export class TouchControls {
     const on = this.active && playing;
     if (on !== this.shown) {
       this.shown = on; this.root.classList.toggle('on', on);
-      if (!on) { this.held.clear(); this.move = 0; this.stickId = -1; this.ring.style.display = this.knob.style.display = 'none'; for (const el of this.btn.values()) el.classList.remove('down'); }
+      if (!on) { for (const r of this.releasers) r(); this.held.clear(); this.move = 0; this.stickId = -1; this.ring.style.display = this.knob.style.display = 'none'; for (const el of this.btn.values()) el.classList.remove('down'); }
     }
     if (!on) return;
     for (const b of ['dash', 'arc', 'well', 'time', 'nova', 'interact'] as Btn[]) {

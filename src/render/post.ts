@@ -1,4 +1,4 @@
-import { hdrType } from './quality';
+import { hdrType, runtime } from './quality';
 import * as THREE from 'three';
 import { QUALITY, type Quality } from './quality';
 import {
@@ -421,7 +421,9 @@ export function createPost(
   });
   const ssaoPass = new EffectPass(camera, ssao);
   composer.addPass(ssaoPass);
-  normalPass.enabled = ssaoPass.enabled = quality.ssao;
+  // SSAO's normal-depth target is 32-bit float in the dependency, whatever extension it checks: without float32
+  // targets it would render incomplete, so it stays off (the volumetric shadowing carries the contact darkening).
+  normalPass.enabled = ssaoPass.enabled = quality.ssao && runtime.caps.float32;
 
   // 2. Volumetric light composite
   composer.addPass(volumetric);

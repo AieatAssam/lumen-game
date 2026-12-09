@@ -420,7 +420,19 @@ export class Game {
     this.struck = true; this.hitStop = 0; this.hurtT = 0;
     const h = this.held; h.jumpPressed = h.attack = h.dash = h.arc = h.well = h.time = false;
     if (this.nova.t >= 0) { this.nova.t = -1; this.onNova?.('cancel', x, y); }
+    // Nothing of the death's moment follows to the checkpoint: no live Well, burning field, shield, Dilation or its
+    // afterimages, and no wall or ground contact from where the body fell (a jump there took the wall-kick branch).
+    this.well = null; this.burn = null; this.shield = 0; this.shieldT = 0; this.arcBolts = null;
+    if (this.dilation.t >= 0) { const { level, cd } = this.dilation; Object.assign(this.dilation, newDilation(), { level, cd }); this.onDilate?.('end'); }
+    this.dilation.echoes.length = 0;
+    this.phys.contacts = { grounded: true, wall: 0 };
     this.onRespawn?.();
+  }
+  /** A menu opened (pause, shrine, a hidden tab): a gathering Nova is let go without bursting and presses buffered
+   * during hit-stop are dropped, so nothing fires on Resume that was not pressed after it. */
+  interrupt(): void {
+    const h = this.held; h.jumpPressed = h.attack = h.dash = h.arc = h.well = h.time = false;
+    if (this.nova.t >= 0) { this.nova.t = -1; this.onNova?.('cancel', this.x, this.y); }
   }
   /** After a respawn (the boss goes back to sleep). */
   onRespawn?: () => void;
