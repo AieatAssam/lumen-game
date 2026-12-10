@@ -121,21 +121,23 @@ export class TempestActor {
   constructor(scene: THREE.Scene, private readonly fx: Particles, private readonly arena: Arena & { floor: number }, readonly homeX: number, seed: number) {
     this.s = newTempest(homeX, seed);
     this.rig = new LimbRig(LEGS, () => (this.grounded ? arena.floor : this.bodyY - 2.1));
-    const plumage = new THREE.MeshStandardMaterial({ color: 0x6a7282, roughness: 0.6, metalness: 0.35, flatShading: true });
+    // Storm-dark plumage, smooth-shaded and barely metallic: faceted metal caught the sky facet by facet, a checkerboard.
+    const plumage = new THREE.MeshStandardMaterial({ color: 0x4a515e, roughness: 0.78, metalness: 0.12 });
     const iron = new THREE.MeshStandardMaterial({ color: 0x8a92a0, roughness: 0.35, metalness: 0.9 });
     this.mesh = new THREE.Mesh(hawkBody(), plumage);
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     const crest = new THREE.Mesh(crestGeometry(), iron); crest.castShadow = true; this.mesh.add(crest);
     this.tipMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 1.3, 2), toneMapped: false });
     this.tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), this.tipMat); this.tip.position.copy(CREST_TIP); this.mesh.add(this.tip);
-    const wingGeo = wingGeometry(), wingMat = new THREE.MeshStandardMaterial({ color: 0x7a8392, roughness: 0.55, metalness: 0.35, flatShading: true, side: THREE.DoubleSide });
+    const wingGeo = wingGeometry(), wingMat = new THREE.MeshStandardMaterial({ color: 0x565e6c, roughness: 0.75, metalness: 0.12, side: THREE.DoubleSide });
     for (const side of [1, -1]) {
       const pivot = new THREE.Group(); pivot.position.set(0.2, 0.45, 0.35 * side);
       const w = new THREE.Mesh(wingGeo, wingMat); w.castShadow = true; w.scale.z = side; pivot.add(w);
       this.mesh.add(pivot); this.wings.push(pivot);
     }
     this.heartMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2, 3, 5), toneMapped: false });
-    this.heart = new THREE.Mesh(new THREE.IcosahedronGeometry(0.32, 0), this.heartMat);
+    this.heart = new THREE.Mesh(new THREE.IcosahedronGeometry(0.32, 1), this.heartMat);
+    this.heart.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.15, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(8, 8, 9), toneMapped: false }))); // a white-hot spark in the cage
     this.legs = new THREE.InstancedMesh(segmentGeometry(), new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.6, metalness: 0.5 }), SEGS);
     this.legs.frustumCulled = false; this.legs.castShadow = true;
     const ballMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 1.8, 4), toneMapped: false });
