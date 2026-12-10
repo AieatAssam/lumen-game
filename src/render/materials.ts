@@ -368,12 +368,10 @@ const CAUSTIC = /* glsl */ `
       vec3 dir = cd / max(cdist, 1e-3);
       float facing = max(0.0, -dot(N, dir)) * 0.8 + 0.2;
       vec3 q = dir * 6.5 + vec3(0.0, uTime * 0.06, uTime * 0.045);
-      vec3 cc;
-      for (int k = 0; k < 3; k++) {
-        vec3 qk = q * (1.0 + 0.014 * float(k));
-        float a = max(0.0, 1.0 - abs(snoise(qk))), b = max(0.0, 1.0 - abs(snoise(qk * 1.9 + 4.1)));
-        cc[k] = pow(a, 16.0) * 1.8 + pow(b, 22.0) * 1.2;
-      }
+      // One value for all three channels: a per-channel split, through pow(.., 16), turned into rainbow stripes on
+      // dark stone up close. The light's colour comes from uCausticColor.
+      float a = max(0.0, 1.0 - abs(snoise(q))), b = max(0.0, 1.0 - abs(snoise(q * 1.9 + 4.1)));
+      vec3 cc = vec3(pow(a, 16.0) * 1.8 + pow(b, 22.0) * 1.2);
       float fall = uCaustic.w * facing / (1.0 + cdist * cdist * 0.3) * (1.0 - smoothstep(3.5, 11.0, cdist));
       lEmit += (lAlbedo * 3.0 + 0.01) * cc * uCausticColor * fall;
     }

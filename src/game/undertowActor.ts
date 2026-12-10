@@ -50,7 +50,11 @@ export class UndertowActor {
     this.mesh = new THREE.Mesh(bodyGeometry(), proceduralMaterial('char', 0.05, { roughness: 0.55 }, true, this.u));
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 4.5, 4.0) });
-    this.core = new THREE.Mesh(new THREE.SphereGeometry(0.34, 20, 14), this.coreMat);
+    // Not one flat teal disc: a white-hot centre burns inside the teal core, so it reads as a light with depth (the bloom
+    // gives it its halo).
+    this.core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34, 1), this.coreMat);
+    const hot = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 7, 7), transparent: true, opacity: 0.6, depthTest: false }));
+    hot.renderOrder = 2; this.core.add(hot);
     const mat = proceduralMaterial('char', 0.03, { roughness: 0.55 }, true, { uHeat: this.u.uHeat, uDissolve: this.u.uDissolve, uDissolveY: { value: 0 }, uBend: { value: 0 } });
     this.limbs = new THREE.InstancedMesh(segmentGeometry(), mat, SEGS);
     this.limbs.frustumCulled = false;
