@@ -44,15 +44,19 @@ varying vec3 vN; varying vec3 vP;
 float h(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 vec3 h3(vec3 p) { return vec3(h(p), h(p + 17.3), h(p + 41.9)); }
 void main() {
-  vec3 p = normalize(vP) * 3.2 + vec3(0.0, uT * 0.02, 0.0);
+  vec3 q = normalize(vP);
+  // Plate size varies over the shell (big slabs on one flank, shards on the other); two great fissures run round it.
+  float sc = 2.2 + 2.4 * (0.5 + 0.5 * sin(q.x * 2.3 + q.y * 1.7 + 0.8));
+  vec3 p = q * sc + vec3(0.0, uT * 0.02, 0.0) + 0.25 * vec3(sin(q.y * 5.0), sin(q.z * 4.0), sin(q.x * 6.0));
+  float fis = min(abs(q.y - 0.35 * sin(q.x * 3.0 + 0.5)), abs(q.x + 0.4 * q.z - 0.2 * sin(q.y * 4.0)));
   vec3 i = floor(p); float d1 = 9.0, d2 = 9.0;
   for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
     vec3 c = i + vec3(x, y, z); float d = length(p - c - h3(c));
     if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
   }
   float seam = d2 - d1, w = mix(0.06, 0.42, uFill);
-  if (seam < w) discard; // the star shows through
-  float lip = 1.0 - smoothstep(w, w + 0.12, seam), rim = pow(1.0 - abs(vN.z), 3.0);
+  if (seam < w || fis < 0.03 + 0.12 * uFill) discard; // the star shows through the seams and the fissures
+  float lip = max(1.0 - smoothstep(w, w + 0.12, seam), 1.0 - smoothstep(0.0, 0.1, fis - 0.03 - 0.12 * uFill)), rim = pow(1.0 - abs(vN.z), 3.0);
   vec3 rock = vec3(0.05, 0.035, 0.03) * (0.6 + 0.8 * h(i + floor(p * 4.0) * 0.01)) + vec3(0.25, 0.08, 0.02) * rim;
   vec3 hot = mix(vec3(2.4, 0.5, 0.06), vec3(4.0, 2.8, 1.4), uFill);
   gl_FragColor = vec4(rock + hot * lip * lip * (1.0 + uFlash), 1.0);
