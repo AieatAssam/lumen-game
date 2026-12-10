@@ -209,7 +209,7 @@ export class Player {
   private footRest = 0.08; private minFoot = 0; private readonly frame = new THREE.Object3D(); private readonly frameInv = new THREE.Matrix4();
   private readonly neckY = { value: 1.5 }; private readonly form = { value: 1 };
   /** Pose layers over the clips, each eased 0..1: the dash's streak, the look's pitch and turn, the hurt flinch. */
-  private dashK = 0; private lookP = new Spring(); private lookY = new Spring(); private lookAt: V2 | null = null; private hurtT = 0;
+  private breath = 0; private dashK = 0; private lookP = new Spring(); private lookY = new Spring(); private lookAt: V2 | null = null; private hurtT = 0;
   private procedural: THREE.Object3D[] = [];
   /** Hero bones that stand in for the skeleton's joints, so the cloak hangs from and collides with the model. */
   private bones: Record<string, THREE.Object3D> = {};
@@ -497,6 +497,15 @@ export class Player {
       const dx = (t.x - p.rx) * this.facing, dy = t.y - (p.ry - CHAR_FOOT + 1.6);
       pitch = THREE.MathUtils.clamp(Math.atan2(dy, Math.abs(dx)), -0.5, 0.45);
       yaw = dx < 0 ? -0.9 : 0;
+    }
+    // At rest: a slow breath lifts the chest and shoulders, and now and then the head glances back over the shoulder.
+    this.breath += dt;
+    const rest = p.idle * (1 - p.air) * (1 - dk);
+    if (rest > 0.01 && !t) {
+      const b = Math.sin(this.breath * 1.6) * rest;
+      this.turn('DEF-spine003', Z, -0.035 * b); this.turn('DEF-neck', Z, 0.02 * b);
+      for (const sd of ['L', 'R']) this.turn(`DEF-shoulder${sd}`, Z, 0.03 * b);
+      yaw += -0.7 * rest * sstep(Math.sin(this.breath * 0.37), 0.85, 0.97);
     }
     this.lookP.step(pitch, 60, 13, dt); this.lookY.step(yaw, 60, 13, dt);
     this.turn('DEF-neck', Y, this.lookY.v * 0.4); this.turn('DEF-head', Y, this.lookY.v * 0.6);
