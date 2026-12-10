@@ -1,3 +1,4 @@
+import { runtime } from './quality';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -280,7 +281,8 @@ export class Player {
     this.procedural = [this.cloakMesh, this.torso, this.neck, this.head, ...this.thigh, ...this.shin, ...this.footM, ...this.upper, ...this.lower];
     this.setLuminance(0.5);
     this.reset(0);
-    if (typeof window !== 'undefined') this.loadHero(core);
+    // ponytail: Low keeps the procedural figure (no 13.7k-tri skinned hero, no mixer or IK); a tier drop mid-run keeps the hero already loaded.
+    if (typeof window !== 'undefined' && runtime.tier !== 'low') this.loadHero(core);
   }
 
   private loadHero(core: THREE.ShaderMaterial): void {
