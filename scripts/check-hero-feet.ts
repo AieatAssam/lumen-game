@@ -2,13 +2,16 @@
 // ground and slopes, sampled between ticks (render alpha 0.5) as well as on them. Contact means the foot lock's planted
 // window; guards keep that from being circular:
 //   drift   - while a foot is planted its position along the ground (world x, z) moves under 2 cm, on and between ticks;
-//   duty    - each foot is planted a fair share of the time (two stances at least at a crawl), so a lock that never
-//             engages fails;
+//   duty    - each foot is planted at least 15% of the time (the sprint clip's own contact share is about 20%), two
+//             stances at least at a crawl, so a lock that never engages fails;
 //   ground  - in every stance the ankle comes within 10 cm of the gait's low point (a peeled heel lifts it about 8 cm on a
 //             planted toe; a swing lifts it 30-50 cm): no foot is held in the air;
 //   snap    - while the foot is near the ground (at plant, and after release until it lifts) it steps no further than the
 //             body plus 3 cm in a tick;
 //   squat   - on flat ground the pelvis sinks under 5 cm to keep a foot planted.
+// Transitions (flat ground): a run reversal, a ground dash, and the Low tier's lighter hero at a creep. Between
+// consecutive renders (alpha 0.5 and 1 of each tick) a foot near the ground moves no more than the body plus 3 cm, and
+// the pelvis sinks under 5 cm.
 // Run via `npm run check`.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -19,10 +22,13 @@ import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { Player } from '../src/render/player.ts';
 import { CHAR_FOOT } from '../src/game/physics.ts';
 import { TUNING } from '../src/game/controller.ts';
+import { COMBAT } from '../src/game/combat.ts';
+import { runtime } from '../src/render/quality.ts';
 
-const buf = readFileSync(new URL('../public/models/hero.glb', import.meta.url));
-const gltf = await new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((res, rej) =>
-  new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '', res as never, rej));
+const load = (file: string) => { const buf = readFileSync(new URL(`../public/models/${file}`, import.meta.url));
+  return new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((res, rej) =>
+    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '', res as never, rej)); };
+const gltf = await load('hero.glb'), gltfLow = await load('hero-low.glb');
 
 type Internals = { bones: Record<string, THREE.Object3D>; lock: { on: boolean }[]; model: THREE.Object3D; modelY: number };
 const bad: string[] = [];
@@ -64,6 +70,43 @@ for (const slope of [0, 0.3, -0.3]) for (const v of [0.2, 1, 2.5, 4.3]) {
   const duty = Math.min(on[0], on[1]) / (ticks - 60), n = Math.min(stances[0], stances[1]);
   const line = `${v} m/s slope ${slope}: drift ${(drift * 100).toFixed(1)} cm, duty ${(duty * 100).toFixed(0)}%, ${n} stances/foot, stance low ${(airPlant * 100).toFixed(1)} cm up, snap ${(snap * 100).toFixed(1)} cm` + (slope === 0 ? `, squat ${(squat * 100).toFixed(1)} cm` : '');
   console.log(`check-hero-feet: ${line}`);
-  if (drift >= 0.02 || (v >= 1 ? duty < 0.2 : n < 2) || airPlant > 0.1 || snap > 0.03 || squat > 0.05) bad.push(line);
+  if (drift >= 0.02 || (v >= 1 ? duty < 0.15 : n < 2) || airPlant > 0.1 || snap > 0.03 || squat > 0.05) bad.push(line);
 }
+
+// Transitions: vx(t) per scenario, and an optional dash at a tick.
+const dashLen = COMBAT.dashTime;
+const scenarios: { name: string; low?: boolean; ticks: number; vx: (t: number) => number; dashAt?: number }[] = [
+  { name: 'run reversal', ticks: 240, vx: (t) => t < 2 ? 4.3 : Math.max(-4.3, 4.3 - (t - 2) * 40) },
+  { name: 'ground dash', ticks: 240, vx: (t) => t >= 2 && t < 2 + dashLen ? (t - 2 < COMBAT.dashWindup ? 1.5 : COMBAT.dashSpeed) : 2.5, dashAt: 120 },
+  { name: 'Low creep', low: true, ticks: 1200, vx: () => 0.22 },
+];
+for (const sc of scenarios) {
+  runtime.tier = sc.low ? 'low' : 'high';
+  const player = new Player(1, { height: () => 0, groundY: () => 0, killY: () => -1e9, boxes: [] } as never);
+  const g = sc.low ? gltfLow : gltf;
+  player.attachHero({ scene: clone(g.scene) as THREE.Group, animations: g.animations });
+  const P = player as unknown as Internals, dt = 1 / 60;
+  const foot = (k: number) => { player.group.updateMatrixWorld(true); return new THREE.Vector3().setFromMatrixPosition(P.bones[k ? 'DEF-footR' : 'DEF-footL'].matrixWorld); };
+  let x = 0, px = 0, jump = 0, squat = 0, last: THREE.Vector3[] | null = null, lastX = 0;
+  player.reset(0);
+  for (let i = 0; i < sc.ticks; i++) {
+    const v = sc.vx(i * dt); px = x; x += v * dt;
+    if (i === sc.dashAt) player.dash(1, dashLen);
+    player.tick(dt, { x, y: CHAR_FOOT, vx: v, vy: 0, grounded: true, wall: 0, wallSliding: false, jumped: false, landed: false, maxSpeed: TUNING.maxSpeed });
+    for (const a of [0.5, 1]) {
+      player.render(a);
+      const bx = px + (x - px) * a, f = [foot(0), foot(1)];
+      if (i >= 60) {
+        squat = Math.max(squat, P.modelY - P.model.position.y);
+        if (last) for (const k of [0, 1]) if (Math.min(f[k].y, last[k].y) < 0.15)
+          jump = Math.max(jump, Math.hypot(f[k].x - last[k].x, f[k].z - last[k].z) - Math.abs(bx - lastX));
+      }
+      last = f; lastX = bx;
+    }
+  }
+  const line = `${sc.name}: near-ground foot jump ${(jump * 100).toFixed(1)} cm over the body, squat ${(squat * 100).toFixed(1)} cm`;
+  console.log(`check-hero-feet: ${line}`);
+  if (jump > 0.03 || squat > 0.05) bad.push(line);
+}
+runtime.tier = 'high';
 assert.deepEqual(bad, [], 'hero feet');

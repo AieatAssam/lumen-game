@@ -1,3 +1,4 @@
+import { TUNING } from '../game/controller';
 import { runtime } from './quality';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -198,7 +199,7 @@ export class Player {
   /** Clip weights, eased towards their targets (the crossfade). */
   private weights = new Map<Clip, number>();
   /** Locomotion: one phase shared by walk and run, advanced by ground distance; metres per cycle of each clip. */
-  private phase = 0; private walkDist = 1; private runDist = 1;
+  private runK = 0; private phase = 0; private walkDist = 1; private runDist = 1;
   private model: THREE.Object3D | null = null; private modelY = 0;
   /** Foot locks: on while the foot is planted, its world position, and the offset left to ease out after release. */
   private lock = [0, 1].map(() => ({ on: false, w: new THREE.Vector3(), off: new THREE.Vector3() }));
@@ -388,8 +389,11 @@ export class Player {
     else want = v > 0.04 ? 'loco' : 'idle'; // the walk steps down to a crawl: its phase follows the ground covered
     const dashing = this.dashAge >= 0 && this.dashAge < this.dashLen;
     if (dashing) want = 'loco'; // the dash is a full sprint, stretched by the squash
-    const runK = dashing ? 1 : sstep(v, 1.6, 3.8);
-    if (s.grounded) this.phase = frac(this.phase + v / (mix(this.walkDist, this.runDist, runK) * Math.cos(TURN)) * dt);
+    // Walk and run share the phase but not the foot placement at it: the blend between them eases (a dash or a sudden
+    // stop would otherwise swing a planted foot across in a tick).
+    const runK = this.runK = approach(this.runK, dashing ? 1 : sstep(v, 1.6, 3.8), dt / 0.4);
+    // Cadence tops out at a sprint, and the stride holds through a dash streak: the body glides, the feet skim with it.
+    if (s.grounded) this.phase = frac(this.phase + (1 - this.dashK) * Math.min(v, TUNING.maxSpeed * 1.05) / (mix(this.walkDist, this.runDist, runK) * Math.cos(TURN)) * dt);
     for (const c of ['walk', 'run'] as Clip[]) { const a = this.actions.get(c)!; a.time = this.phase * a.getClip().duration; }
     const clip: Clip = want === 'loco' ? (runK > 0.5 ? 'run' : 'walk') : want;
     if (clip !== this.clip && (clip === 'jump' || clip === 'land' || clip === 'strike' || clip === 'hurt')) {
@@ -404,7 +408,9 @@ export class Player {
       const w = approach(this.weights.get(c)!, target, dt / (fast ? 0.05 : 0.15));
       this.weights.set(c, w); a.setEffectiveWeight(w);
     }
-    for (const [o, q, v] of this.rest) { o.quaternion.copy(q); o.position.copy(v); }
+    // Start from last tick's clip pose, not rest: the mixer only writes a channel whose value changed, so a held
+    // channel must already hold its value (from rest it would show the bind pose for a tick).
+    this.rest.forEach(([o], i) => { o.quaternion.copy(this.clipPose[i][0]); o.position.copy(this.clipPose[i][1]); });
     this.mixer!.update(dt);
     this.rest.forEach(([o], i) => { this.clipPose[i][0].copy(o.quaternion); this.clipPose[i][1].copy(o.position); });
   }
@@ -428,15 +434,19 @@ export class Player {
     const dip = Math.max(0, p.crouch) * 0.8 * k;
     const base = Math.max(0, -Math.min(d[0], d[1])) * k + dip;
     let drop = base;
-    // A held foot (locked, or released and still easing back) the leg cannot reach pulls the pelvis down until it can (the leg never straightens past 99%).
+    // A held foot (locked, or released and still easing back) the leg cannot reach pulls the pelvis down until it can (the
+    // leg never straightens past 99%), but only a few cm past what the terrain needs: a lock that wants more lets go.
+    const SAG = 0.04;
     (['L', 'R'] as const).forEach((side, i) => {
       const L = this.lock[i];
       if (!L.on && L.off.lengthSq() < 1e-6) return;
       const want = L.on ? this.held(L.w, f[i], d[i] * k, G, Gi) : f[i].clone().add(L.off), hip = this.rel(`DEF-thigh${side}`, new THREE.Vector3()), knee = this.rel(`DEF-shin${side}`, new THREE.Vector3());
       const len = (hip.distanceTo(knee) + knee.distanceTo(f[i])) * 0.99, dx = want.x - hip.x, dz = want.z - hip.z;
-      drop = Math.max(drop, (hip.y - want.y) - Math.sqrt(Math.max(0, len * len - dx * dx - dz * dz)));
+      const need = (hip.y - want.y) - Math.sqrt(Math.max(0, len * len - dx * dx - dz * dz));
+      if (commit && L.on && need > base + SAG * 0.5) this.release(L, want.sub(f[i])); // the tick lets go early, so frames between ticks still reach
+      else drop = Math.max(drop, need);
     });
-    drop = Math.min(drop, base + 0.3); // never more than a deep knee bend's worth: past that the foot lets go (below)
+    drop = Math.min(drop, base + SAG);
     model.position.y = this.modelY - drop;
     root.updateMatrixWorld(true);
     (['L', 'R'] as const).forEach((side, i) => {
@@ -446,11 +456,15 @@ export class Player {
       if (!L.on) delta.add(L.off);
       const shown = cur.y + delta.y - d[i] * k; // the shown foot's height over its own ground
       // Down when the shown foot reaches the ground; up only once the clip's foot is well clear (the heel peels in between).
-      const contact = k > 0.5 && (L.on ? f[i].y < this.footRest + 0.08 : shown < this.footRest + 0.05);
+      // Mid-turn a low foot plants sooner, so the body pivots over it instead of sweeping it round.
+      const contact = k > 0.5 && this.dashK < 0.5 && (L.on ? f[i].y < this.footRest + 0.08 : shown < this.footRest + (Math.abs(p.turn) < 0.95 ? 0.12 : 0.05));
       if (commit && contact && !L.on) { L.on = true; L.off.set(0, 0, 0); L.w.copy(cur).add(delta).applyMatrix4(G); } // locked where it is shown
       if (L.on) {
         delta.subVectors(this.held(L.w, cur, d[i] * k + drop, G, Gi), cur);
-        if (commit && (!contact || Math.hypot(delta.x, delta.z) > 0.5)) { L.on = false; L.off.set(delta.x, 0, delta.z); } // height is the clip's already (held() follows it)
+        // Let go once the clip lifts the foot, or once the held spot is half a metre from the clip's foot along the ground in
+        // world space (the root frame squeezes depth during a turn).
+        const gap = cur.clone().add(delta).applyMatrix4(G).sub(cur.clone().applyMatrix4(G));
+        if (commit && (!contact || Math.hypot(gap.x, gap.z) > 0.5)) this.release(L, delta);
       }
       if (commit && !L.on) { // height first, so the heel peels with the clip; along the ground only once the clip's foot is in its swing
         const clear = sstep(f[i].y, this.footRest + 0.08, this.footRest + 0.16);
@@ -459,6 +473,9 @@ export class Player {
       if (delta.lengthSq() > 2.5e-5) this.twoBoneIK(this.bones[`DEF-thigh${side}`], this.bones[`DEF-shin${side}`], this.bones[`DEF-foot${side}`], delta);
     });
   }
+
+  /** Unlocks a foot where it is shown: its offset from the clip then eases out over the next ticks (height is the clip's). */
+  private release(L: { on: boolean; off: THREE.Vector3 }, delta: THREE.Vector3): void { L.on = false; L.off.set(delta.x, 0, delta.z); }
 
   /** Root-frame target for a locked foot: its locked world x and z (the turn mixes depth into world x), its height
    *  from the clip plus `lift`, so the heel still peels while the foot holds its place. */
