@@ -213,6 +213,9 @@ export class Player {
   private ghost: { root: THREE.Group; form: { value: number }; bones: THREE.Object3D[] } | null = null; private onGround = true;
   /** Each foot as last drawn (world): a foot that plants is held there, not where this tick would put it. */
   private drawn: (THREE.Vector3 | null)[] = [null, null];
+  /** Offset inertialisation per foot: the offset that keeps the drawn foot continuous through a jump in its target, which then decays. */
+  private off = [new THREE.Vector3(), new THREE.Vector3()]; private prevT: (THREE.Vector3 | null)[] = [null, null];
+  private bodySpeed = 0; private prevRoot = new THREE.Vector2(NaN, NaN);
   private footRest = 0.08; private minFoot = 0; private readonly frame = new THREE.Object3D(); private readonly frameInv = new THREE.Matrix4();
   private readonly neckY = { value: 1.5 }; private readonly form = { value: 1 };
   /** Pose layers over the clips, each eased 0..1: the dash's streak, the look's pitch and turn, the hurt flinch. */
@@ -498,6 +501,19 @@ export class Player {
         const n = L.off.length(), cut = Math.min(0.25 * clear * n, 0.06); // eased out, a few cm a tick at most
         if (n > 0) L.off.multiplyScalar((n - cut) / n);
       }
+      // Offset inertialisation: a target that jumps further than the body's motion allows is absorbed into an offset that
+      // decays over about 60 ms, so the drawn foot never pops. A locked foot's target moves with the body, so it is never clipped.
+      if (commit) {
+        const target = cur.clone().add(delta), pt = this.prevT[i];
+        if (pt && !L.on) {
+          const dl = target.clone().sub(pt), cap = (2.5 + this.bodySpeed) / 60, n = dl.length();
+          if (n > cap) this.off[i].sub(dl.multiplyScalar(1 - cap / n));
+        }
+        if (L.on) this.off[i].set(0, 0, 0); // a planted foot is held in world space: no offset, so it never drifts
+        else this.off[i].multiplyScalar(Math.exp(-(1 / 60) / 0.06));
+        this.prevT[i] = target;
+      }
+      if (!L.on) delta.add(this.off[i]);
       if (delta.lengthSq() > 2.5e-5) this.twoBoneIK(this.bones[`DEF-thigh${side}`], this.bones[`DEF-shin${side}`], this.bones[`DEF-foot${side}`], delta);
       // A foot let go keeps where the leg actually put it (not a spot it could not reach), as an offset from the clip.
       if (letGo[i]) { root.updateMatrixWorld(true); this.release(L, toWorld(this.rel(`DEF-foot${side}`, new THREE.Vector3()).sub(cur))); }
@@ -610,7 +626,7 @@ export class Player {
       g.root.visible = true; g.form.value = 1;
     }
     for (const L of this.lock) { L.on = false; L.wait = false; L.off.set(0, 0, 0); }
-    this.drawn = [null, null];
+    this.drawn = [null, null]; this.off = [new THREE.Vector3(), new THREE.Vector3()]; this.prevT = [null, null]; this.prevRoot.set(NaN, NaN);
     this.facing = 1; this.form.value = 0; this.hurtT = 0; this.dashK = 0;
     if (!this.mixer) this.solve(p, this.skel);
     this.cloth.reset(this.clothBody(p), { ox: p.rx, oy: p.ry - CHAR_FOOT, facing: 1, turn: TURN });
@@ -628,8 +644,9 @@ export class Player {
     // Facing: the way the figure moves; on a wall, its back to the wall. Turning takes about a seventh of a second.
     if (s.wallSliding) this.facing = -s.wall;
     else if (v > 0.02) this.facing = Math.sign(s.vx); // even a creep faces where it goes (the feet lock along it)
+    const rootNow = new THREE.Vector2(p.rx, p.ry); this.bodySpeed = Number.isNaN(this.prevRoot.x) ? 0 : this.prevRoot.distanceTo(rootNow) / dt; this.prevRoot.copy(rootNow);
     const lastTurn = p.turn;
-    p.turn = approach(p.turn, this.facing, dt * 13);
+    p.turn = THREE.MathUtils.clamp(p.turn + Math.sign(this.facing - p.turn) * Math.min(Math.abs(this.facing - p.turn), dt * 2 / 0.12), -1, 1); // 180 degrees in 120 ms
     if (Math.sign(p.turn) !== Math.sign(lastTurn) && p.turn !== 0) this.cloth.flip();
 
     // Gait parameters from ground speed: a walk (long stance, low feet) blends into a run (short stance, flight

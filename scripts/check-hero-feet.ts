@@ -11,7 +11,7 @@
 //   squat   - on flat ground the pelvis sinks under 5 cm to keep a foot planted.
 // Transitions (flat ground, both heroes, 60 and 30 Hz displays): a run reversal, a ground dash back into a run, a
 // landing, and a creep either way. Between consecutive frames a foot near the ground moves no more than the body plus
-// 3 cm while planted, or 3 cm per 60 Hz tick while unplanted (a let-go foot travels during a turn); planted feet drift
+// 3 cm while planted, or the inertialisation cap while unplanted (2.5 m/s plus the body's speed, plus 1 cm); planted feet drift
 // under 2 cm; the pelvis sinks under 5 cm. Not measured: frames with the body airborne, a foot rising, and an unplanted
 // foot the clip holds 2 cm or more above its rest height (its swing).
 // Run via `npm run check`.
@@ -123,7 +123,10 @@ for (const sc of scenarios) for (const hz of [60, 30]) {
   }
   const line = `${sc.name}${sc.low ? ' (Low)' : ''} ${hz} Hz: planted foot step ${(jump * 100).toFixed(1)} cm, unplanted ${(swing * 100).toFixed(1)} cm over the body, squat ${(squat * 100).toFixed(1)} cm, planted drift ${(drift * 100).toFixed(1)} cm`;
   console.log(`check-hero-feet: ${line}`);
-  if (jump > 0.03 || swing > 0.03 * 60 / hz || squat > 0.05 || drift >= 0.02) bad.push(line);
+  // An unplanted foot moves at most the offset-inertialisation cap per frame: 2.5 m/s plus the body's ground speed (at most the
+  // run speed, 4.5 m/s), plus 1 cm.
+  const cap = (2.5 + TUNING.maxSpeed * 1.05) / hz + 0.01;
+  if (jump > 0.03 || swing > cap || squat > 0.05 || drift >= 0.02) bad.push(line);
 }
 runtime.tier = 'high';
 assert.deepEqual(bad, [], 'hero feet');
