@@ -88,7 +88,7 @@ const ARC_FRAG = /* glsl */ `
     float head = exp(-behind * 9.0) * step(0.0, behind);
     gl_FragColor = vec4(uColor * trail * (band * 0.12 + core * (1.6 + 3.0 * head)) * uFade, 1.0);
   }`;
-const ARC_A0 = 2.0, ARC_A1 = -0.95; // world angles of the swing's start (up and behind) and end (forward, low)
+const ARC_A0 = 2.0, ARC_A1 = -0.45; // world angles of the swing's start (up and behind) and end (forward, low)
 
 export const CLOAK_LAYER = 1;
 const TURN = 0.35; // three-quarter turn of the figure towards its direction of travel
@@ -710,7 +710,7 @@ export class Player {
       this.arcU.uHead.value = mix(ARC_A0, ARC_A1, sstep(t, 0, 0.075));
       this.arcU.uFade.value = this.atkAge < COMBAT.attackTime + 0.1 ? sstep(t, -0.02, 0.01) * Math.exp(-Math.max(0, t - 0.05) * 22) : 0;
       this.arcPrevX = this.arcX; this.arcPrevY = this.arcY;
-      this.arcX = p.rx + this.facing * 0.05; this.arcY = p.ry - CHAR_FOOT + 1.3;
+      this.arcX = p.rx + this.facing * 0.05; this.arcY = p.ry - CHAR_FOOT + 1.05; // pivot at the chest of the lunge; the sweep ends forward at knee height
       this.arcFace = this.facing;
     }
 
