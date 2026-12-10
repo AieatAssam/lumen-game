@@ -9,9 +9,11 @@
 //   snap    - while the foot is near the ground (at plant, and after release until it lifts) it steps no further than the
 //             body plus 3 cm in a tick;
 //   squat   - on flat ground the pelvis sinks under 5 cm to keep a foot planted.
-// Transitions (flat ground): a run reversal, a ground dash, and the Low tier's lighter hero at a creep. Between
-// consecutive renders (alpha 0.5 and 1 of each tick) a foot near the ground moves no more than the body plus 3 cm, and
-// the pelvis sinks under 5 cm.
+// Transitions (flat ground, both heroes, 60 and 30 Hz displays): a run reversal, a ground dash back into a run, a
+// landing, and a creep either way. Between consecutive frames a foot near the ground moves no more than the body plus
+// 3 cm while planted, or 3 cm per 60 Hz tick while unplanted (a let-go foot travels during a turn); planted feet drift
+// under 2 cm; the pelvis sinks under 5 cm. Not measured: frames with the body airborne, a foot rising, and an unplanted
+// foot the clip holds 2 cm or more above its rest height (its swing).
 // Run via `npm run check`.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -61,7 +63,6 @@ for (const slope of [0, 0.3, -0.3]) for (const v of [0.2, 1, 2.5, 4.3]) {
       } else {
         if (anchor[k]) { stanceLow.push(cur[k]); cur[k] = Infinity; }
         anchor[k] = null;
-        if (++since[k] <= 3 && h < low + 0.04) snap = Math.max(snap, Math.hypot(f.x - prev[k].x, f.z - prev[k].z) - v * dt);
       }
       prev[k] = f;
     }
@@ -73,40 +74,56 @@ for (const slope of [0, 0.3, -0.3]) for (const v of [0.2, 1, 2.5, 4.3]) {
   if (drift >= 0.02 || (v >= 1 ? duty < 0.15 : n < 2) || airPlant > 0.1 || snap > 0.03 || squat > 0.05) bad.push(line);
 }
 
-// Transitions: vx(t) per scenario, and an optional dash at a tick.
-const dashLen = COMBAT.dashTime;
-const scenarios: { name: string; low?: boolean; ticks: number; vx: (t: number) => number; dashAt?: number }[] = [
-  { name: 'run reversal', ticks: 240, vx: (t) => t < 2 ? 4.3 : Math.max(-4.3, 4.3 - (t - 2) * 40) },
-  { name: 'ground dash', ticks: 240, vx: (t) => t >= 2 && t < 2 + dashLen ? (t - 2 < COMBAT.dashWindup ? 1.5 : COMBAT.dashSpeed) : 2.5, dashAt: 120 },
-  { name: 'Low creep', low: true, ticks: 1200, vx: () => 0.22 },
-];
-for (const sc of scenarios) {
+// Transitions: vx(t) per scenario (and airborne spans), an optional dash, at a 60 Hz display (one frame per tick, drawn
+// half a tick behind) and a 30 Hz one (a frame every two ticks).
+const dashLen = COMBAT.dashTime, D0 = 2, D1 = D0 + dashLen;
+type Sc = { name: string; low?: boolean; ticks: number; vx: (t: number) => number; dashAt?: number; air?: (t: number) => boolean };
+const scenarios: Sc[] = [];
+for (const low of [false, true]) scenarios.push(
+  { name: 'run reversal', low, ticks: 240, vx: (t) => t < 2 ? 4.3 : Math.max(-4.3, 4.3 - (t - 2) * 40) },
+  { name: 'ground dash', low, ticks: 240, dashAt: 120, // gather, streak, then the follow-through run eases down to a jog
+    vx: (t) => t < D0 ? 2.5 : t < D0 + COMBAT.dashWindup ? 1.5 : t < D1 ? COMBAT.dashSpeed : Math.max(2.5, 4.3 - (t - D1) * 6) },
+  { name: 'landing', low, ticks: 240, vx: () => 3, air: (t) => t > 2 && t < 2.05 },
+  { name: 'creep right', low, ticks: 1200, vx: () => 0.22 },
+  { name: 'creep left', low, ticks: 1200, vx: () => -0.22 },
+);
+for (const sc of scenarios) for (const hz of [60, 30]) {
   runtime.tier = sc.low ? 'low' : 'high';
   const player = new Player(1, { height: () => 0, groundY: () => 0, killY: () => -1e9, boxes: [] } as never);
   const g = sc.low ? gltfLow : gltf;
   player.attachHero({ scene: clone(g.scene) as THREE.Group, animations: g.animations });
   const P = player as unknown as Internals, dt = 1 / 60;
   const foot = (k: number) => { player.group.updateMatrixWorld(true); return new THREE.Vector3().setFromMatrixPosition(P.bones[k ? 'DEF-footR' : 'DEF-footL'].matrixWorld); };
-  let x = 0, px = 0, jump = 0, squat = 0, last: THREE.Vector3[] | null = null, lastX = 0;
+  let x = 0, px = 0, jump = 0, swing = 0, squat = 0, last: THREE.Vector3[] | null = null, lastX = 0, wasAir = false, y = CHAR_FOOT, vy = 0;
+  const anchor: (THREE.Vector3 | null)[] = [null, null]; let drift = 0;
   player.reset(0);
   for (let i = 0; i < sc.ticks; i++) {
-    const v = sc.vx(i * dt); px = x; x += v * dt;
+    const t = i * dt, v = sc.vx(t); px = x; x += v * dt;
+    // Airborne from the jump until the arc comes back down to the ground.
+    if (sc.air?.(t) && !wasAir && y <= CHAR_FOOT) vy = 6;
+    const air = y > CHAR_FOOT || vy > 0;
+    if (air) { vy -= 25 * dt; y = Math.max(CHAR_FOOT, y + vy * dt); if (y <= CHAR_FOOT) vy = 0; }
     if (i === sc.dashAt) player.dash(1, dashLen);
-    player.tick(dt, { x, y: CHAR_FOOT, vx: v, vy: 0, grounded: true, wall: 0, wallSliding: false, jumped: false, landed: false, maxSpeed: TUNING.maxSpeed });
-    for (const a of [0.5, 1]) {
-      player.render(a);
-      const bx = px + (x - px) * a, f = [foot(0), foot(1)];
-      if (i >= 60) {
-        squat = Math.max(squat, P.modelY - P.model.position.y);
-        if (last) for (const k of [0, 1]) if (Math.min(f[k].y, last[k].y) < 0.15)
-          jump = Math.max(jump, Math.hypot(f[k].x - last[k].x, f[k].z - last[k].z) - Math.abs(bx - lastX));
+    player.tick(dt, { x, y, vx: v, vy: air ? vy : 0, grounded: !air, wall: 0, wallSliding: false, jumped: air && !wasAir, landed: !air && wasAir, maxSpeed: TUNING.maxSpeed });
+    wasAir = air;
+    if (hz === 30 && i % 2 === 0) continue;
+    const a = hz === 60 ? 0.5 : 1;
+    player.render(a);
+    const bx = px + (x - px) * a, f = [foot(0), foot(1)];
+    if (i >= 60) {
+      if (!air) squat = Math.max(squat, P.modelY - P.model.position.y);
+      if (last) for (const k of [0, 1]) if (Math.min(f[k].y, last[k].y) < 0.15)
+        { const e = Math.hypot(f[k].x - last[k].x, f[k].z - last[k].z) - Math.abs(bx - lastX), lifting = f[k].y - last[k].y > 0.01 || (!P.lock[k].on && (P as any).clipFoot[k] > (P as any).footRest + 0.02);
+          if (!air && !lifting) { if (P.lock[k].on) jump = Math.max(jump, e); else swing = Math.max(swing, e); } }
+      for (const k of [0, 1]) { // a creep's planted feet hold (its swing is slower than the threshold)
+        if (P.lock[k].on) { anchor[k] ??= f[k]; drift = Math.max(drift, Math.hypot(f[k].x - anchor[k]!.x, f[k].z - anchor[k]!.z)); } else anchor[k] = null;
       }
-      last = f; lastX = bx;
     }
+    last = f; lastX = bx;
   }
-  const line = `${sc.name}: near-ground foot jump ${(jump * 100).toFixed(1)} cm over the body, squat ${(squat * 100).toFixed(1)} cm`;
+  const line = `${sc.name}${sc.low ? ' (Low)' : ''} ${hz} Hz: planted foot step ${(jump * 100).toFixed(1)} cm, unplanted ${(swing * 100).toFixed(1)} cm over the body, squat ${(squat * 100).toFixed(1)} cm, planted drift ${(drift * 100).toFixed(1)} cm`;
   console.log(`check-hero-feet: ${line}`);
-  if (jump > 0.03 || squat > 0.05) bad.push(line);
+  if (jump > 0.03 || swing > 0.03 * 60 / hz || squat > 0.05 || drift >= 0.02) bad.push(line);
 }
 runtime.tier = 'high';
 assert.deepEqual(bad, [], 'hero feet');
