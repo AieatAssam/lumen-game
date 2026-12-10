@@ -10,6 +10,7 @@ export const worldUniforms = {
   uWetness: { value: 0.6 },
   uSoot: { value: 0.85 },
   uGlow: { value: 1.0 },
+  uFar: { value: 0.0 }, // the caverns' far sheets set this to 1 (depth fade into the dark); everything else is 0
   uEmberColor: { value: new THREE.Color(1.0, 0.28, 0.04).multiplyScalar(6) },
   /** Relit landmarks near the camera: xyz the fire, w its strength 0..1 (0: unused). See render/relight.ts. */
   uRelit: { value: Array.from({ length: RELIT_SLOTS }, () => new THREE.Vector4()) },
@@ -100,8 +101,11 @@ const SURFACES: Record<SurfaceKind, string> = {
     vec3 lamp = h2 < 0.55 ? uSodium * vec3(1.0, 1.15, 1.4) * 0.8 : vec3(0.16, 0.3, 0.28);
     float roomDepth = 0.45 + 0.55 * smoothstep(0.25, 0.8, cf.y) * (0.6 + 0.4 * snoise(vec3(ci * 3.0, 1.0)));
     float blind = step(0.6, fract(h2 * 3.0)) * (1.0 - smoothstep(0.6, 0.62, cf.y - h * 0.3));
-    lH = n * 0.25 + fine * 0.04 - win * 0.9 + frame * 0.5 + mull * 0.4 + band * 0.5 + pil * 0.35;
+    // Recesses deeper and sills, cornice bands and pilasters in more relief: the windows sit in the wall, not painted on it.
+    lH = n * 0.25 + fine * 0.04 - win * 1.6 + frame * 0.9 + mull * 0.6 + band * 0.9 + pil * 0.6 + grime * 0.12;
     vec3 wall = render * (1.0 - 0.45 * grime) * (1.0 + 0.25 * band);
+    // Teal ambient fill in the shadowed facade: the lamps warm the lit faces, the sky and water cool the rest.
+    wall += vec3(0.008, 0.024, 0.026) * (1.0 - smoothstep(0.1, 0.5, n)) * (1.0 - facing * 0.5);
     vec3 glassC = mix(vec3(0.012, 0.014, 0.016), vec3(0.002), broken);
     lAlbedo = mix(wall, mix(glassC, render * 0.7, frame + mull), win);
     lRough = mix(mix(0.9, 0.45, uWetness * smoothstep(-0.2, 0.6, streak)), mix(mix(0.05, 1.0, broken), 0.6, frame + mull), win);
@@ -194,6 +198,7 @@ const SURFACES: Record<SurfaceKind, string> = {
     lAlbedo = mix(lAlbedo, vc * 0.25, vein * 0.6);
     lRough = mix(lRough, 0.1, vein);
     lEmit = vc * vein * uGlow * 0.12;
+    lAlbedo = mix(lAlbedo, vec3(0.012, 0.01, 0.024), uFar * smoothstep(90.0, 340.0, length(vLWorld - cameraPosition)) * 0.5); // far rock falls into the cave's dark
   `,
   // Crystal: refraction of this frame's opaque copy through the facet (bent by the facet normal, absorbed with the
   // thickness behind it), split per channel (dispersion), a Fresnel rim, and internal glow: a cloudy core and veins.
@@ -311,7 +316,7 @@ const SURFACES: Record<SurfaceKind, string> = {
 const HEADER = /* glsl */ `
 ${noiseGLSL}
 uniform vec3 uSeedOffset;
-uniform float uTime, uWetness, uSoot, uGlow, uBump;
+uniform float uTime, uWetness, uSoot, uGlow, uBump, uFar;
 uniform vec3 uEmberColor, uSodium;
 uniform float uWindows;
 uniform vec4 uRelit[${RELIT_SLOTS}];

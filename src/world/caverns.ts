@@ -179,6 +179,8 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
 
   const cave = proceduralMaterial('cave', 0.035);
   const caveBlock = proceduralMaterial('cave', 0.045);
+  // Far rock: the cave material, but fading by depth into the cave's own dark blue-violet, never a flat pale fill.
+  const farCave = proceduralMaterial('cave', 0.035, {}, false, undefined, { uFar: { value: 1 } });
   const crystalMat = proceduralMaterial('crystal', 0, { roughness: 0.05 }, false, undefined, { ...waterUniforms, uDormant: { value: 0 } });
   const dormantMat = proceduralMaterial('crystal', 0, { roughness: 0.05 }, false, undefined, { ...waterUniforms, uDormant: { value: 1 } });
 
@@ -236,8 +238,11 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
   };
   const farZs: number[] = []; for (let z = -38; z > -430; z -= 3 + (-38 - z) * 0.06) farZs.push(z);
   farZs.push(-430);
-  const farVault = new THREE.Mesh(sheet(farZs, 5, vaultY, true, hole), cave);
-  const farFloor = new THREE.Mesh(sheet(farZs, 5, (x, z) => ground.groundY(x, z), false), cave);
+  // Far rock is curved, not stepped planes: each height is warped by noise on its own position, so the masses bulge and
+  // fold as they recede, and the material's far fade takes them into the dark.
+  const warp = (x: number, z: number) => (fbm2(n2, x * 0.02 + 9, z * 0.03, 3) - 0.5) * (6 + Math.min(40, -z * 0.12));
+  const farVault = new THREE.Mesh(sheet(farZs, 5, (x, z) => vaultY(x, z) + warp(x, z), true, hole), farCave);
+  const farFloor = new THREE.Mesh(sheet(farZs, 5, (x, z) => ground.groundY(x, z) + warp(x, z) * 0.4, false), farCave);
   for (const m of [farVault, farFloor]) { m.visible = !dbg.includes('nofar'); m.frustumCulled = false; m.receiveShadow = true; m.layers.set(FAR_LAYER); scene.add(m); }
   farVault.castShadow = true;
 
