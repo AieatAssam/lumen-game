@@ -48,6 +48,9 @@ export function padName(i: number): string { return PAD_NAMES[i] ?? `button ${i}
 /** What LiveInput needs from the touch controls (kept as an interface: this module stays DOM-free for the checks). */
 export interface TouchSource { move: number; isHeld(a: GameAction): boolean; tappedNow?(a: GameAction): boolean; sampled(): void; takePause(): boolean; clear(): void }
 
+/** The first connected controller in any slot (one unplugged from slot 0 leaves the other at index 1). */
+export function activePad(): Gamepad | null { for (const p of navigator.getGamepads?.() ?? []) if (p?.connected) return p; return null; }
+
 export class LiveInput {
   touch: TouchSource | null = null;
   private readonly down = new Set<string>();
@@ -81,7 +84,7 @@ export class LiveInput {
 
   /** Held game actions, read each simulation tick. */
   sample(): RawInput {
-    const pad = navigator.getGamepads?.()[0];
+    const pad = activePad();
     const t = this.touch;
     const held = (a: GameAction) => !!t?.isHeld(a) || BINDINGS[a].keys.some((k) => this.down.has(k) || this.tapped.has(k)) || (!!pad && BINDINGS[a].pad.some((b) => !!pad.buttons[b]?.pressed));
     let move = (held('left') ? -1 : 0) + (held('right') ? 1 : 0);
@@ -98,7 +101,7 @@ export class LiveInput {
 
   /** Presses since the last call (keyboard events and gamepad edges), in order. Also records the device in use. */
   presses(): Press[] {
-    const pad = navigator.getGamepads?.()[0];
+    const pad = activePad();
     if (pad) {
       for (const b of PAD_TRACK) {
         const now = !!pad.buttons[b]?.pressed;

@@ -12,6 +12,7 @@ const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} 
 const run = (o) => JSON.stringify({ v: 2, seed: 1, bossDown: false, rev: 1, biome: 'forest', motes: 0, total: 0, upgrades: {}, powers: [], relit: [], taken: [], ...o });
 
 async function scenario(name, { blocked = false, stored } = {}, body) {
+  if (process.env.ONLY && !name.includes(process.env.ONLY)) return; // ONLY=<text>: run the scenarios whose name holds it
   const ctx = await browser.newContext({ viewport: { width: 640, height: 360 } });
   if (stored) await ctx.addInitScript(([k, v]) => { if (!sessionStorage.getItem('planted')) { localStorage.setItem(k, v); sessionStorage.setItem('planted', '1'); } }, [KEY, stored]);
   if (blocked) await ctx.addInitScript(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'lumen.progress') throw new Error('QuotaExceededError'); return set.call(this, k, v); }; });
@@ -368,6 +369,36 @@ await scenario('r17 major 3: a storage write that throws (quota full) while chan
     return { err, music: p.music.getSettings().music, advanced: +(t1 - t0).toFixed(2) };
   });
   check('r17 major 3: the volume applies in memory, nothing throws, and the simulation keeps running', r.err === null && r.music === 0.37 && r.advanced > 0.5, JSON.stringify(r));
+});
+
+await scenario('r18 major: at 0 % music and effects no audio path reaches the output, in every biome', {}, async ({ page, ready, pt }) => {
+  await page.addInitScript(() => { // record the real graph: every node-to-node connection made
+    const E = (window.__edges = []), c = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (to, ...a) { if (to instanceof AudioNode) E.push([this, to]); return c.call(this, to, ...a); };
+  });
+  for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core']) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&r=mute`); await ready(); await page.waitForTimeout(600);
+    await page.keyboard.press('ArrowRight'); await page.waitForTimeout(2500); // a gesture starts sound; the bed and score build
+    const r = await pt(async () => {
+      const p = window.__lumen.pt; p.music.setSettings({ music: 0, effects: 0 });
+      p.music.tick(); await new Promise((r) => setTimeout(r, 4000)); // thunder, gale, menu ticks: sources made while muted too
+      const E = window.__edges, dest = E.find(([, t]) => t instanceof AudioDestinationNode)?.[1];
+      if (!dest) return { state: window.__lumen.audio().state, edges: E.length };
+      const muted = (n) => n instanceof GainNode && n.gain.value < 1e-3, out = new Map();
+      for (const [a, b] of E) (out.get(a) ?? out.set(a, []).get(a)).push(b);
+      const hasIn = new Set(E.map(([, b]) => b)), sources = [...out.keys()].filter((n) => !hasIn.has(n));
+      const seen = new Set(), stack = sources.filter((n) => !muted(n)); let leak = null;
+      while (stack.length && !leak) { const n = stack.pop(); if (seen.has(n)) continue; seen.add(n); if (n === dest) { leak = true; break; } for (const m of out.get(n) ?? []) if (!muted(m)) stack.push(m); }
+      return { state: window.__lumen.audio().state, edges: E.length, sources: sources.length, leak: !!leak };
+    });
+    check(`r18 major ${biome}: with music and effects at 0, no source reaches the output (${r.sources} sources, ${r.edges} connections)`, r.state === 'running' && r.edges > 20 && r.leak === false, JSON.stringify(r));
+  }
+});
+
+await scenario('r18 minor: a damaged #run= fragment falls back to the save and the game starts', {}, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low&r=frag#run=%`); await ready(); await page.waitForTimeout(1500);
+  const r = await pt(() => ({ t: window.__lumen.time, shell: [...document.querySelectorAll('div[data-shell]')].filter((e) => /graphics device/.test(e.textContent) && getComputedStyle(e).display !== 'none').length }));
+  check('r18 minor: the game runs and no graphics-reset notice shows', r.t > 0.5 && r.shell === 0, JSON.stringify(r));
 });
 
 await scenario('r13 major 2: a fresh run that walks into the first foes without ever jumping sees Strike before first contact', {}, async ({ page, ready, pt }) => {

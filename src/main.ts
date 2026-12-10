@@ -18,7 +18,7 @@ import { worldUniforms } from './render/materials';
 import { VolumetricPass } from './render/volumetric';
 import { createPost, setEyeKey } from './render/post';
 import { mulberry32 } from './rng';
-import { DEMOS, LiveInput, demoInput, type RawInput } from './game/input';
+import { DEMOS, LiveInput, activePad, demoInput, type RawInput } from './game/input';
 import { DT, Game } from './game/game';
 import { CHAR_FOOT, initRapier } from './game/physics';
 import { LEVEL } from './world/terrain';
@@ -172,7 +172,8 @@ async function runBiome(): Promise<() => void> {
   const storedRun = (): Progression | null => { try { return parseRun(localStorage.getItem(SAVE_KEY)); } catch { return null; } };
   function loadSave(): Progression | null {
     const h = /#run=(.+)$/.exec(location.hash)?.[1];
-    const a = h ? parseRun(decodeURIComponent(h)) : null, b = storedRun();
+    let a: ReturnType<typeof parseRun> = null; try { a = h ? parseRun(decodeURIComponent(h)) : null; } catch { /* a damaged fragment: the stored save */ }
+    const b = storedRun();
     return a && (!b || a.rev > b.rev) ? a : b;
   }
   // ?fresh=1: a New Game. The old run stays stored until this one's first save replaces it (a reload before then can still
@@ -1121,7 +1122,7 @@ async function runBiome(): Promise<() => void> {
       if (applied < 0 || Math.abs(next - applied) > 0.002 || world.player.radiusK !== radiusApplied) applyLuminance(next);
     }
     // Shrine: near one, interact opens its menu (the simulation pauses while the menu is open).
-    const padPressed = navigator.getGamepads?.()[0]?.buttons[3]?.pressed ?? false;
+    const padPressed = activePad()?.buttons[3]?.pressed ?? false;
     const wantInteract = touch.takeInteract() || interactKey || (padPressed && !padY);
     padY = padPressed; interactKey = false;
     let near = false;

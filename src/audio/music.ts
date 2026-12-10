@@ -57,7 +57,7 @@ export class Music {
   private get peaks(): boolean { return this.biome === 'peaks'; }
   private get core(): boolean { return this.biome === 'core'; }
   private heartHum?: { o: OscillatorNode; g: GainNode };
-  private verb?: ConvolverNode;
+  private verb?: AudioNode; // the music bus's send into the room
   private noise?: AudioBuffer;
   private gale?: { gain: GainNode; bp: BiquadFilterNode[] };
 
@@ -115,13 +115,18 @@ export class Music {
     verb.connect(verbSend);
     verbSend.connect(this.master);
 
-    this.verbNode = verb;
+    // Every source that feeds the room goes through its bus's send, set to that bus's volume: at 0 % nothing reaches
+    // the room (or the output) from that bus, wind, gale and thunder included.
+    this.musicSend = ctx.createGain(); this.musicSend.gain.value = this.settings.music; this.musicSend.connect(verb);
+    this.fxSend = ctx.createGain(); this.fxSend.gain.value = this.settings.effects; this.fxSend.connect(verb);
+    this.verbNode = this.musicSend;
     // The bed and score are built only on a running clock (a bed started while suspended would be dropped by the gate).
     ctx.addEventListener('statechange', () => { if (ctx.state === 'running' && !this.built) this.build(ctx); });
     if (ctx.state === 'running') this.build(ctx);
   }
 
-  private verbNode!: ConvolverNode;
+  private verbNode!: AudioNode;
+  private musicSend!: GainNode; private fxSend!: GainNode;
   private build(ctx: AudioContext): void {
     this.built = true;
     this.buildBed(ctx, this.verbNode);
@@ -129,7 +134,7 @@ export class Music {
     this.setLuminance(this.lum);
   }
 
-  private buildBed(ctx: AudioContext, verb: ConvolverNode): void {
+  private buildBed(ctx: AudioContext, verb: AudioNode): void {
     const gen = this.gen; // a later rebuild retires this bed's loops
     // Drone: two detuned saws through a dark low-pass, with a very slow detune drift.
     const lp = ctx.createBiquadFilter();
@@ -378,7 +383,7 @@ export class Music {
     if (near > 0.5 && bolt) { // the crack of a close strike
       const c = ctx.createBufferSource(); c.buffer = this.noise; const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1800;
       const cg = ctx.createGain(); cg.gain.setValueAtTime(0.0001, t); cg.gain.exponentialRampToValueAtTime(0.4 * near, t + 0.005); cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
-      c.connect(hp); hp.connect(cg); cg.connect(this.fx); cg.connect(this.verb); c.start(t); c.stop(t + 0.4);
+      c.connect(hp); hp.connect(cg); cg.connect(this.fx); cg.connect(this.fxSend); c.start(t); c.stop(t + 0.4);
     }
   }
 
@@ -409,6 +414,7 @@ export class Music {
     const t = this.ctx.currentTime;
     this.musicBus.gain.setTargetAtTime(this.settings.music, t, 0.05);
     this.fx.gain.setTargetAtTime(this.settings.effects, t, 0.05);
+    this.musicSend.gain.setTargetAtTime(this.settings.music, t, 0.05); this.fxSend.gain.setTargetAtTime(this.settings.effects, t, 0.05);
   }
   getSettings(): Settings { return { ...this.settings }; }
 
