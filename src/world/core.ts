@@ -102,7 +102,10 @@ function fallMaterial(): THREE.ShaderMaterial {
         float edge = (1.0 - smoothstep(width * 0.55, width, abs(x)));
         float s = fbm(vec3(vUv.x * 9.0, vUv.y * 5.0 + uTime * 1.6, vSeed), 4);
         float streak = smoothstep(-0.2, 0.5, s + 0.25 * snoise(vec3(vUv.x * 30.0, vUv.y * 2.0 + uTime * 3.0, vSeed)));
-        float heat = 0.45 + 0.75 * streak * (1.0 - abs(x) * 1.4);
+        // A round column, not a strip: hot down the middle, cooling to the limbs; dark crust rafts ride down it.
+        float u = clamp(abs(x) / width, 0.0, 1.0), round = sqrt(max(0.0, 1.0 - u * u));
+        float crust = smoothstep(0.15, 0.45, fbm(vec3(vUv.x * 4.0, vUv.y * 3.0 + uTime * 0.9, vSeed + 5.0), 3)) * smoothstep(0.2, 0.8, u + 0.3);
+        float heat = (0.3 + 0.9 * streak * round) * (1.0 - 0.85 * crust);
         float a = edge * smoothstep(0.0, 0.04, vUv.y) * (0.55 + 0.45 * streak);
         gl_FragColor = vec4(molten(heat * 1.2) * heat * heat * 1.5 * a, 1.0);
       }`,
