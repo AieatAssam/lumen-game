@@ -297,6 +297,12 @@ export class Game {
     if (this.respawns === lives) this.boss?.step(wdt, this.x, this.y - CHAR_FOOT, this.combat.hp > 0, this.hurtFn);
     this.worldTime += wdt;
     if (this.respawns !== lives) { this.tick++; return; }
+    if (this.tick % 6 === 0) { // the figure's head follows the nearest enemy within 6 m
+      const T: ArcTarget[] = []; let best: ArcTarget | null = null, bd = 36;
+      this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
+      for (const t of T) { const d = (t.x - this.x) ** 2 + (t.y - this.y) ** 2; if (d < bd) { bd = d; best = t; } }
+      this.player.look(best ? best.x : null, best?.y);
+    }
     this.player.tick(DT, {
       x: this.x, y: this.y, vx: this.move.vx, vy: this.move.vy, grounded: this.move.grounded,
       wall: this.move.wall, wallSliding: this.move.wallSliding, jumped: ev.jump || ev.wallJump, landed: ev.land,
@@ -423,7 +429,7 @@ export class Game {
     this.impact(this.x, this.y + 0.3, 0.8, 'hurt');
     this.knock = (this.x >= fromX ? 1 : -1) * COMBAT.hurtKnock;
     this.move.vy = 4;
-    this.hurtT = 0.35;
+    this.hurtT = 0.35; this.player.hurt(fromX);
     this.onHurt?.();
     if (this.combat.hp <= 0) {
       logEvent('death', { x: +this.x.toFixed(1), y: +this.y.toFixed(1), hp: 0, boss: this.boss?.s.mode, by: 'hit' }); // a lethal hit is a death too

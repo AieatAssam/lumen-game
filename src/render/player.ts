@@ -67,7 +67,7 @@ const HERO_VERT = /* glsl */ `
     gl_Position = projectionMatrix * mv;
   }`;
 const HERO_H = 1.98; // standing height of the model, feet to crown
-type Clip = 'idle' | 'walk' | 'run' | 'jump' | 'fall' | 'land' | 'strike' | 'dash' | 'wallslide';
+type Clip = 'idle' | 'walk' | 'run' | 'jump' | 'fall' | 'land' | 'strike' | 'dash' | 'wallslide' | 'hurt';
 
 // The swing's arc of light: a ring sector whose brightness trails behind a moving head, fading to nothing.
 const ARC_VERT = /* glsl */ `varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
@@ -197,7 +197,9 @@ export class Player {
   /** Locomotion: one phase shared by walk and run, advanced by ground distance; metres per cycle of each clip. */
   private phase = 0; private walkDist = 1; private runDist = 1;
   private model: THREE.Object3D | null = null; private modelY = 0;
-  private readonly neckY = { value: 1.5 };
+  private readonly neckY = { value: 1.5 }; private readonly form = { value: 1 };
+  /** Pose layers over the clips, each eased 0..1: the dash's streak, the look's pitch and turn, the hurt flinch. */
+  private dashK = 0; private lookP = new Spring(); private lookY = new Spring(); private lookAt: V2 | null = null; private hurtT = 0;
   private procedural: THREE.Object3D[] = [];
   /** Hero bones that stand in for the skeleton's joints, so the cloak hangs from and collides with the model. */
   private bones: Record<string, THREE.Object3D> = {};
@@ -211,6 +213,8 @@ export class Player {
     // The lining faces the core from a hand's width away: keep it a dim warm glow, not a lamp shade.
     cloakMat.onBeforeCompile = (s) => {
       s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight *= gl_FrontFacing ? 1.0 : 0.06;\n' +
+        // The lining's turning edge catches the core: a thin warm line traces the cloak's open front and hem.
+        'if (!gl_FrontFacing) { float lr = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 4.0); outgoingLight += vec3(1.0, 0.72, 0.42) * lr * 0.9; }\n' +
         // A cool rim where the cloth turns away from the eye: the shoulders, hood and folds hold their shape against the dark.
         'if (gl_FrontFacing) { float rim = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 3.0); outgoingLight += vec3(0.55, 0.6, 0.7) * rim * 0.45; }\n#include <opaque_fragment>');
     };
@@ -273,9 +277,14 @@ export class Player {
 
   private loadHero(core: THREE.ShaderMaterial): void {
     // The head glows far less than the body: under the hood it reads as a face in shadow, not a bloom blob.
-    const frag = core.fragmentShader.replace('uniform vec3 uHot', 'uniform float uNeckY; uniform vec3 uHot')
-      .replace('gl_FragColor = vec4(c * e * edge', 'e *= 1.0 - 0.8 * smoothstep(uNeckY - 0.02, uNeckY + 0.1, vL.y);\n    gl_FragColor = vec4(c * e * edge');
-    const mat = new THREE.ShaderMaterial({ uniforms: { ...this.coreUniforms, uNeckY: this.neckY }, vertexShader: HERO_VERT, fragmentShader: frag });
+    // On a respawn the body gathers out of light from the feet up: unformed parts are discarded, the forming front burns.
+    const frag = core.fragmentShader.replace('uniform vec3 uHot', 'uniform float uNeckY, uForm; uniform vec3 uHot')
+      .replace('gl_FragColor = vec4(c * e * edge', `e *= 1.0 - 0.8 * smoothstep(uNeckY - 0.02, uNeckY + 0.1, vL.y);
+    float front = uForm * 2.6 - vL.y - 0.35 * snoise(vL * 7.0);
+    if (front < 0.0) discard;
+    e += 6.0 * (1.0 - smoothstep(0.0, 0.12, front)) * step(uForm, 0.999);
+    gl_FragColor = vec4(c * e * edge`);
+    const mat = new THREE.ShaderMaterial({ uniforms: { ...this.coreUniforms, uNeckY: this.neckY, uForm: this.form }, vertexShader: HERO_VERT, fragmentShader: frag });
     new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(new URL('models/hero.glb', document.baseURI).href, (gltf) => {
       const model = gltf.scene;
       model.traverse((o) => { if ((o as THREE.Mesh).isMesh) { const m = o as THREE.Mesh; m.material = mat; m.frustumCulled = false; m.renderOrder = 2; } });
@@ -346,8 +355,9 @@ export class Player {
   private animate(dt: number, s: { vx: number; vy: number; grounded: boolean; wallSliding: boolean }): void {
     const v = Math.abs(s.vx);
     let want: Clip | 'loco';
-    if (this.atkT > 0) want = 'strike';
-    else if (s.wallSliding) want = 'wallslide';
+    if (this.hurtT > 0) want = 'hurt';
+    else if (this.atkT > 0) want = 'strike';
+    else if (s.wallSliding) want = 'fall'; // the airborne clip, with the back arm reaching up the wall (see layers)
     else if (!s.grounded) want = s.vy > 0.5 && this.clip !== 'fall' ? 'jump' : 'fall';
     else if (this.seqKind === 'land' && this.seqT >= 0 && this.seqT < 0.2 && v < 1) want = 'land';
     else want = v > 0.25 ? 'loco' : 'idle';
@@ -357,13 +367,13 @@ export class Player {
     if (s.grounded) this.phase = frac(this.phase + v / (mix(this.walkDist, this.runDist, runK) * Math.cos(TURN)) * dt);
     for (const c of ['walk', 'run'] as Clip[]) { const a = this.actions.get(c)!; a.time = this.phase * a.getClip().duration; }
     const clip: Clip = want === 'loco' ? (runK > 0.5 ? 'run' : 'walk') : want;
-    if (clip !== this.clip && (clip === 'jump' || clip === 'land' || clip === 'strike')) {
+    if (clip !== this.clip && (clip === 'jump' || clip === 'land' || clip === 'strike' || clip === 'hurt')) {
       const a = this.actions.get(clip)!;
       a.reset();
       if (clip === 'strike') a.timeScale = a.getClip().duration / COMBAT.attackTime;
     }
     this.clip = clip;
-    const fast = clip === 'strike' || dashing;
+    const fast = clip === 'strike' || clip === 'hurt' || dashing;
     for (const [c, a] of this.actions) {
       const target = want === 'loco' ? (c === 'run' ? runK : c === 'walk' ? 1 - runK : 0) : c === want ? 1 : 0;
       const w = approach(this.weights.get(c)!, target, dt / (fast ? 0.05 : 0.15));
@@ -378,6 +388,7 @@ export class Player {
     const model = this.model!, root = this.hero!;
     model.position.y = this.modelY;
     if (k <= 0.001) return;
+    const dip = Math.max(0, p.crouch) * 0.8; // a landing sinks into the knees
     root.updateMatrixWorld(true);
     this.invRoot.copy(root.matrixWorld).invert();
     const originY = p.ry - CHAR_FOOT, tau = Math.sign(p.turn) || 1;
@@ -385,12 +396,55 @@ export class Player {
     const f = [this.rel('DEF-footL', new THREE.Vector3()), this.rel('DEF-footR', new THREE.Vector3())];
     const d = f.map((v) => THREE.MathUtils.clamp(groundAt(v.x), -0.4, 0.4));
     const drop = Math.max(0, -Math.min(d[0], d[1])) * k;
-    model.position.y = this.modelY - drop;
+    model.position.y = this.modelY - drop - dip * k;
     root.updateMatrixWorld(true);
     (['L', 'R'] as const).forEach((side, i) => {
-      const lift = (d[i] + Math.max(0, -Math.min(d[0], d[1]))) * k;
+      const lift = (d[i] + Math.max(0, -Math.min(d[0], d[1])) + dip) * k;
       if (lift > 0.005) this.twoBoneIK(this.bones[`DEF-thigh${side}`], this.bones[`DEF-shin${side}`], this.bones[`DEF-foot${side}`], lift);
     });
+  }
+
+  /** Rotates a bone by `angle` about a root-frame axis (z: in the figure's plane, + tips +x up; y: turns +x away from the eye). */
+  private turn(name: string, axis: THREE.Vector3, angle: number): void {
+    const o = this.bones[name]; if (!o || Math.abs(angle) < 1e-4) return;
+    const g = new THREE.Quaternion(); new THREE.Matrix4().multiplyMatrices(this.invRoot, o.matrixWorld).decompose(this.tv, g, new THREE.Vector3());
+    o.quaternion.multiply(g.clone().invert().multiply(new THREE.Quaternion().setFromAxisAngle(axis, angle)).multiply(g));
+    o.updateMatrixWorld(true);
+  }
+
+  /** Pose layers the clips lack: the dash's streak (body pitched into it, arms swept back), the back hand reaching up
+   *  a wall, and the head turning towards whatever is nearest. */
+  private layers(dt: number, p: Pose): void {
+    const root = this.hero!;
+    root.updateMatrixWorld(true); this.invRoot.copy(root.matrixWorld).invert();
+    const Z = new THREE.Vector3(0, 0, 1), Y = new THREE.Vector3(0, 1, 0);
+    const streak = this.dashAge >= COMBAT.dashWindup && this.dashAge < COMBAT.dashTime;
+    this.dashK = approach(this.dashK, streak ? 1 : 0, dt / 0.06);
+    const dk = this.dashK * this.dashK * (3 - 2 * this.dashK);
+    if (dk > 0) {
+      this.turn('DEF-spine001', Z, -0.3 * dk); this.turn('DEF-spine003', Z, -0.25 * dk);
+      for (const sd of ['L', 'R']) { this.turn(`DEF-upper_arm${sd}`, Z, -1.3 * dk); this.turn(`DEF-forearm${sd}`, Z, 0.3 * dk); }
+    }
+    if (p.wallK > 0.01) { this.turn('DEF-upper_armR', Z, 2.6 * p.wallK); this.turn('DEF-forearmR', Z, 0.4 * p.wallK); this.turn('DEF-spine003', Z, 0.12 * p.wallK); }
+    // Look: pitch towards the target; one behind turns the head over the shoulder, towards the eye.
+    let pitch = 0, yaw = 0;
+    const t = this.lookAt;
+    if (t && this.dashK < 0.5 && this.atkT <= 0) {
+      const dx = (t.x - p.rx) * this.facing, dy = t.y - (p.ry - CHAR_FOOT + 1.6);
+      pitch = THREE.MathUtils.clamp(Math.atan2(dy, Math.abs(dx)), -0.5, 0.45);
+      yaw = dx < 0 ? -0.9 : 0;
+    }
+    this.lookP.step(pitch, 60, 13, dt); this.lookY.step(yaw, 60, 13, dt);
+    this.turn('DEF-neck', Y, this.lookY.v * 0.4); this.turn('DEF-head', Y, this.lookY.v * 0.6);
+    this.turn('DEF-head', Z, this.lookP.v);
+  }
+
+  /** The nearest enemy, for the head to follow (null: look ahead). Set by Game every few ticks. */
+  look(x: number | null, y = 0): void { this.lookAt = x === null ? null : { x, y }; }
+
+  /** A hit: the flinch clip and a recoil away from the blow. */
+  hurt(fromX: number): void {
+    this.hurtT = 0.3; this.sp.lean.vel -= 2.5 * Math.sign((this.cur.rx - fromX) * this.facing || 1); this.sp.crouch.vel += 0.4;
   }
 
   /** Raises the foot of a thigh-shin-foot chain by `lift` (root-local up), keeping the knee in its plane. */
@@ -422,7 +476,7 @@ export class Player {
   reset(x: number): void {
     const p = this.cur;
     Object.assign(p, newPose(), { rx: x, ry: this.ground.height(x) + CHAR_FOOT, squash: 1, idle: 1, turn: 1, S: 0.3, D: 0.6, armL: 0.06, armR: -0.04, elbowL: 0.15, elbowR: 0.15 });
-    this.facing = 1;
+    this.facing = 1; this.form.value = 0; this.hurtT = 0; this.dashK = 0;
     this.solve(p, this.skel);
     this.cloth.reset(this.clothBody(p), { ox: p.rx, oy: p.ry - CHAR_FOOT, facing: 1, turn: TURN });
     Object.assign(this.prev, p); Object.assign(this.view, p);
@@ -534,7 +588,10 @@ export class Player {
 
     // Cloak hangs from this tick's skeleton, collides with it, the ground and the walls.
     this.solve(p, this.skel);
-    if (this.mixer) { this.animate(dt, s); this.legIK(p, (1 - p.air)); this.boneSkeleton(); }
+    if (this.mixer) {
+      this.hurtT = Math.max(0, this.hurtT - dt); this.form.value = Math.min(1, this.form.value + dt / 0.7);
+      this.animate(dt, s); this.legIK(p, (1 - p.air)); this.layers(dt, p); this.boneSkeleton();
+    }
     this.cloth.step(dt, this.clothBody(p), { ox: p.rx, oy: p.ry - CHAR_FOOT, facing: Math.sign(p.turn) || 1, turn: TURN }, this.ground, this.boxes);
   }
 
