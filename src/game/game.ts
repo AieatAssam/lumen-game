@@ -221,6 +221,7 @@ export class Game {
       dashMotion(this.move, this.dashDir, c.dashLen - c.dashT, DT, TUNING.maxSpeed, c.dashFall ? tuningFor(this.gravityK).gravity * tuningFor(this.gravityK).fallMul : 0, c.dashLen);
       this.move.grounded = this.phys.contacts.grounded; // a real ground test every tick, a dash's too (a ground dash leaves the ground over a pit)
       this.move.coyote = this.move.grounded ? TUNING.coyoteTime : Math.max(0, this.move.coyote - DT); // coyote runs out off a lip mid-dash too
+      this.move.wallCoyote = Math.max(0, this.move.wallCoyote - DT); // and so does the wall's grace: no wall kick metres from the wall
       ev = NO_EVENTS;
     } else ev = stepController(this.move, this.novaT >= 0 ? { ...input, move: input.move * NOVA.slow } : input, this.phys.contacts, DT, tuningFor(this.gravityK = this.ground.level.gravityAt(this.x)));
     this.pending.jump ||= ev.jump;
@@ -416,7 +417,7 @@ export class Game {
     this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit);
     if (this.boss && !('nova' in this.boss)) this.boss.arcTargets(T, this.onEnemyHit);
     for (const t of T) if (Math.hypot(t.x - w.x, t.y - w.y) <= w.r) t.hit(dmg, Math.sign(t.x - w.x) || this.facing, id);
-    this.bossArea(w.x, w.y, w.r, dmg, id, false); // a closed, high Heart is out of it; one id, so a boss in both is hit once
+    if (this.boss && 'nova' in this.boss) this.bossArea(w.x, w.y, w.r, dmg, id, false); // the Heart by its own rule; every other boss by the circle above (a swing across x±r reached past it)
     if (this.wellLevel >= 3) { this.shield = WELL.shield; this.shieldT = WELL.shieldTime; }
     this.hitStop = Math.max(this.hitStop, 0.07); this.trauma = Math.min(1, this.trauma + 0.6);
     this.onWell?.('boom', w.x, w.y);

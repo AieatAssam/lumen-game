@@ -9,7 +9,7 @@ globalThis.routeBot = function routeBot(g, lv, A, o, rnd) {
   const foot = g.y - 0.62; // CHAR_FOOT (half height 0.42 + radius 0.2): lifts are timed on the real foot
   let jumpNeed = false, longJ = false;
   for (const ch of [lv.chunk(lv.constructor.indexAt(x)), c]) {
-    for (const b of ch.boxes) if (b.cx - b.hx > x && b.cx - b.hx - x < 1.4 && b.cy + b.hy > feet + 0.25 && b.cy - b.hy < feet + 1.6) jumpNeed = true;
+    for (const b of ch.boxes) if (b.cx - b.hx > x && b.cx - b.hx - x < 1.4 && b.cy + b.hy > feet + 0.25 && b.cy - b.hy < feet + 1.6) { jumpNeed = true; if (b.cy + b.hy > feet + 1.6) longJ = true; } // a tall step: the held jump
     // Pits: take off near the rim; under a low ceiling (a short flat hop) right at it.
     const low = ch.boxes.some((b) => b.kind === 'ceiling' && Math.abs(b.cx - x) < b.hx + 1 && b.cy - b.hy - feet < 3.2);
     for (const p of ch.pits) { if (ch.lifts.some((l) => l.cx > p.x0 && l.cx < p.x1)) continue; /* a lift crossing: the lift logic times it */ const wide = p.x1 - p.x0 > 3; if (!p.shallow && p.x0 > x && p.x0 - x < (low || wide ? 0.35 : 1.2) + A.jit) { jumpNeed = true; longJ = true; if (A.retry > 1 || wide) A.dashPit = true; } } // wide: from the rim, with a dash, as a player would
@@ -34,7 +34,7 @@ globalThis.routeBot = function routeBot(g, lv, A, o, rnd) {
   if (A.stallT > 1.5) { jumpNeed = true; longJ = true; }
   if (A.stallT > 3 && A.stallT < 3.4) { o.right = false; o.left = true; }
   if (A.stallT > 5 && g.dashUnlocked && mv.vy > 0 && rnd() < 0.2) o.dash = true;
-  if (mv.wall !== 0 && !mv.grounded) jumpNeed = true; // climb: press again on every wall
+  if (mv.wall !== 0 && !mv.grounded && mv.vy < 1) jumpNeed = true; // climb: press again on every wall, once the rise is spent (a held jump still rising clears a low ledge; a kick would throw it off)
   // Jump: press, hold for a long one.
   if (jumpNeed && A.jumpT <= 0 && (mv.grounded || mv.wall !== 0 || mv.coyote > 0)) A.jumpT = longJ || A.stallT > 1.5 ? 22 : 12;
   // A new wall in the air (the other side of a shaft): let go one tick so the next press is a fresh wall kick.

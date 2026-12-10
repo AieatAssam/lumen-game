@@ -110,7 +110,8 @@ export class Music {
     const verb = ctx.createConvolver();
     verb.buffer = ir;
     const verbSend = ctx.createGain();
-    verbSend.gain.value = 0.7;
+    verbSend.gain.value = 0.7 * Math.max(this.settings.music, this.settings.effects); // the room's tail goes silent with both buses
+    this.verbOut = verbSend;
     this.musicBus.connect(verb);
     verb.connect(verbSend);
     verbSend.connect(this.master);
@@ -126,7 +127,7 @@ export class Music {
   }
 
   private verbNode!: AudioNode;
-  private musicSend!: GainNode; private fxSend!: GainNode;
+  private musicSend!: GainNode; private fxSend!: GainNode; private verbOut!: GainNode;
   private build(ctx: AudioContext): void {
     this.built = true;
     this.buildBed(ctx, this.verbNode);
@@ -415,6 +416,7 @@ export class Music {
     this.musicBus.gain.setTargetAtTime(this.settings.music, t, 0.05);
     this.fx.gain.setTargetAtTime(this.settings.effects, t, 0.05);
     this.musicSend.gain.setTargetAtTime(this.settings.music, t, 0.05); this.fxSend.gain.setTargetAtTime(this.settings.effects, t, 0.05);
+    this.verbOut.gain.setTargetAtTime(0.7 * Math.max(this.settings.music, this.settings.effects), t, 0.05);
   }
   getSettings(): Settings { return { ...this.settings }; }
 
