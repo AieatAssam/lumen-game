@@ -1083,7 +1083,7 @@ async function runBiome(): Promise<() => void> {
         if (!a) { post.impacts.grav(k, 0, 0, 0, 0); continue; }
         const c = tmpV.set(a.x, a.y, a.z).project(camera), u = c.x * 0.5 + 0.5, v = c.y * 0.5 + 0.5;
         const up = tmpV.set(a.x, a.y + 1, a.z).project(camera).y * 0.5 + 0.5 - v;
-        post.impacts.grav(k, u, v, up * a.r * 0.35, Math.abs(c.x) < 1.6 ? 0.5 : 0);
+        post.impacts.grav(k, u, v, up * a.r * 0.35, Math.abs(c.x) < 1.6 ? 0.15 : 0); // a gentle bend: stronger pinched the dark core into radial streaks
       }
     }
     // After the kill: the shrine rises where it fell, then the level's closing line, held a while and let go.
