@@ -26,6 +26,8 @@ export const COMBAT = {
 };
 /** Seconds after a chained dash's streak in which the next dash may start. */
 export const CHAIN_WINDOW = 0.3;
+/** A chained air dash runs this fraction of a dash (and falls). */
+export const AIR_CHAIN_K = 0.6;
 
 export interface CombatState {
   hp: number;
@@ -35,11 +37,14 @@ export interface CombatState {
   dashCd: number;
   dashT: number;    // seconds left in the current dash (0 = not dashing)
   dashUses: number; // dashes in the current chain (0 when the chain has ended)
-  airDash: boolean; // a dash began since the body last stood: one per airtime, so no chain spans a lift section
+  airDash: boolean; // a dash began since the body last stood
+  airDashes: number; // dashes begun since the body last stood (the chain's count at most)
+  dashLen: number; // seconds this dash runs
+  dashFall: boolean; // this dash is a chained air dash: shorter, and it falls (no chain hovers across a lift section)
 }
 
 export function newCombatState(): CombatState {
-  return { hp: COMBAT.maxHealth, invuln: 0, attackCd: 0, attackT: 0, dashCd: 0, dashT: 0, dashUses: 0, airDash: false };
+  return { hp: COMBAT.maxHealth, invuln: 0, attackCd: 0, attackT: 0, dashCd: 0, dashT: 0, dashUses: 0, airDash: false, airDashes: 0, dashLen: 0, dashFall: false };
 }
 
 export function resetCombat(s: CombatState): void {
@@ -66,16 +71,19 @@ export function tryAttack(s: CombatState): boolean {
 
 /** Starts a dash if unlocked, off cooldown and not already dashing. Invulnerable while dashing. */
 export function tryDash(s: CombatState, unlocked = DASH_UNLOCKED, grounded = true): boolean {
-  if (grounded) s.airDash = false;
-  if (!unlocked || s.dashT > 0 || (!grounded && s.airDash)) return false;
+  if (grounded) { s.airDash = false; s.airDashes = 0; }
+  if (!unlocked || s.dashT > 0 || (!grounded && s.airDashes >= COMBAT.dashChain)) return false;
   // A chain continues in the window just after a streak; otherwise a dash waits out the full cooldown.
   const chaining = s.dashUses > 0 && s.dashUses < COMBAT.dashChain && s.dashCd <= CHAIN_WINDOW;
   if (s.dashCd > 0 && !chaining) return false;
-  s.dashT = COMBAT.dashTime; s.airDash = true; // set on the ground too: a ground dash that leaves a lip is this airtime's
-  s.invuln = Math.max(s.invuln, COMBAT.dashTime);
+  // The first dash of an airtime (or any on the ground) is the full flat streak; a chained one in the air is 60 %
+  // as long, falls under gravity and moves at running speed: a strike and a turn in the air, never extra reach. A ground dash that leaves a lip counts as this airtime's first.
+  s.dashFall = !grounded && s.airDashes >= 1; s.airDash = true; s.airDashes++;
+  s.dashT = s.dashLen = COMBAT.dashTime * (s.dashFall ? AIR_CHAIN_K : 1);
+  s.invuln = Math.max(s.invuln, s.dashT);
   s.dashUses++;
-  if (s.dashUses < COMBAT.dashChain) s.dashCd = COMBAT.dashTime + CHAIN_WINDOW;
-  else { s.dashCd = COMBAT.dashTime + COMBAT.dashCooldown; s.dashUses = 0; } // recovery starts when the last dash ends (else a long dash outlasts it and chains repeat)
+  if (s.dashUses < COMBAT.dashChain) s.dashCd = s.dashT + CHAIN_WINDOW;
+  else { s.dashCd = s.dashT + COMBAT.dashCooldown; s.dashUses = 0; } // recovery starts when the last dash ends (else a long dash outlasts it and chains repeat)
   return true;
 }
 
@@ -84,10 +92,10 @@ export function tryDash(s: CombatState, unlocked = DASH_UNLOCKED, grounded = tru
  * at dash speed; on its last tick the body leaves at running speed (follow-through). The game, the movement envelope
  * and the level verifier all move a dash with this, so the levels are checked against the dash the player has.
  */
-export function dashMotion(s: { vx: number; vy: number }, dir: number, t: number, dt: number, runSpeed: number): void {
-  s.vx = dir * (t < COMBAT.dashWindup ? 1.5 : COMBAT.dashSpeed);
-  s.vy = t < COMBAT.dashWindup ? Math.max(0, s.vy) * 0.5 : 0;
-  if (t + dt >= COMBAT.dashTime - 1e-9) s.vx = dir * runSpeed;
+export function dashMotion(s: { vx: number; vy: number }, dir: number, t: number, dt: number, runSpeed: number, fall = 0, len = COMBAT.dashTime): void {
+  if (fall > 0) { s.vx = dir * runSpeed; s.vy = Math.min(s.vy, 0) - fall * dt; } // a chained air dash: a falling turn and strike at running speed, no extra reach
+  else { s.vx = dir * (t < COMBAT.dashWindup ? 1.5 : COMBAT.dashSpeed); s.vy = t < COMBAT.dashWindup ? Math.max(0, s.vy) * 0.5 : 0; }
+  if (t + dt >= len - 1e-9) s.vx = dir * runSpeed;
 }
 
 /**

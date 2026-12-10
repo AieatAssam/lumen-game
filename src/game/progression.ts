@@ -31,7 +31,7 @@ export const UPGRADES: UpgradeDef[] = [
   { id: 'energy', name: 'Energy', costs: [3, 6, 10] },
   { id: 'cooldown', name: 'Quick recovery', costs: [3, 6, 10] },
   { id: 'dashLong', name: 'Flare Dash: longer', costs: [6], power: 'dash' },
-  { id: 'dashChain', name: 'Flare Dash: chain of 3', costs: [12], power: 'dash', requires: 'dashLong' },
+  { id: 'dashChain', name: 'Flare Dash: chain of 3, turns in the air', costs: [12], power: 'dash', requires: 'dashLong' },
   { id: 'arcChain', name: 'Arc: chain of 8', costs: [10], power: 'arc' },
   { id: 'arcFork', name: 'Arc: forks', costs: [16], power: 'arc', requires: 'arcChain' },
   { id: 'wellRadius', name: 'Gravity Well: wider pull', costs: [12], power: 'well' },

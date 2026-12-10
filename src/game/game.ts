@@ -217,12 +217,12 @@ export class Game {
     const dashing = this.combat.dashT > 0;
     let ev: Events;
     if (dashing) {
-      dashMotion(this.move, this.dashDir, COMBAT.dashTime - this.combat.dashT, DT, TUNING.maxSpeed);
+      const c = this.combat; dashMotion(this.move, this.dashDir, c.dashLen - c.dashT, DT, TUNING.maxSpeed, c.dashFall ? tuningFor(this.gravityK).gravity * tuningFor(this.gravityK).fallMul : 0, c.dashLen);
       this.move.grounded = this.phys.contacts.grounded; // a real ground test every tick, a dash's too (a ground dash leaves the ground over a pit)
       ev = NO_EVENTS;
     } else ev = stepController(this.move, this.novaT >= 0 ? { ...input, move: input.move * NOVA.slow } : input, this.phys.contacts, DT, tuningFor(this.gravityK = this.ground.level.gravityAt(this.x)));
     this.pending.jump ||= ev.jump;
-    if (this.phys.contacts.grounded && this.combat.dashT <= 0) this.combat.airDash = false; // standing again: the next airtime may dash once
+    if (this.phys.contacts.grounded && this.combat.dashT <= 0) { this.combat.airDash = false; this.combat.airDashes = 0; } // standing again: the next airtime may dash once
     if (ev.jump || ev.wallJump) this.jumpAir = true; else if (this.move.grounded) this.jumpAir = false; // this airborne phase began with a jump
     this.pending.wallJump ||= ev.wallJump;
     this.pending.wallSlide ||= this.move.wallSliding;
