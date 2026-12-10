@@ -9,8 +9,9 @@ import type { Box } from '../world/level';
 // world motion is fed back as inertia, so the cloth behaves as if simulated in world space: it trails a run,
 // lifts on a fall and swings after a stop, while staying exact under the body's own pose.
 
-const PROFILE: [number, number][] = [[0.44, 0.16], [0.39, 0.34], [0.32, 0.6], [0.27, 0.95], [0.27, 1.3], [0.25, 1.42], [0.14, 1.52], [0.18, 1.64], [0.14, 1.78], [0.03, 1.87]];
+const PROFILE: [number, number][] = [[0.44, 0.16], [0.39, 0.34], [0.32, 0.6], [0.27, 0.95], [0.27, 1.3], [0.25, 1.42], [0.17, 1.53], [0.21, 1.66], [0.22, 1.78], [0.18, 1.9], [0.08, 1.98]];
 const OPENING = 1.0; // radians of the front opening, centred on +z
+const FACE = 1.9; // the hood's opening round the face, wider than the cloak's front
 const PANELS = 9, U = 4; // cells across a panel
 const ROWS = 19;
 const PIN_Y = 1.36; // rest height from which the cloak is pinned to the shoulders and hood
@@ -24,7 +25,10 @@ const GRAVITY = 44;
 // along by it more than a free sheet would be; this keeps a wall jump from throwing the skirt into folds.
 const INERTIA = 0.65;
 const K_REL = 0.955; // damping of motion relative to the body (settles a swing within about a second)
-const K_AIR = 0.985, K_AIR_Y = 0.998; // air drag on world motion: how far the cloak trails a run, how much it lifts in a fall
+const K_AIR = 0.985, K_AIR_Y = 0.998;
+// Air flowing past the moving body pushes the free cloth against the motion, more the further down the cloak (per
+// tick, as a share of the body's own displacement): it streams back on a run, sags behind a rise and lifts in a fall.
+const FLOW = 0.35; // air drag on world motion: how far the cloak trails a run, how much it lifts in a fall
 
 export interface Capsule { ax: number; ay: number; az: number; bx: number; by: number; bz: number; r: number }
 /** Body pose the cloak hangs from, in the figure's local frame. */
@@ -39,6 +43,7 @@ export class Cloth {
   private readonly rest: Float32Array;
   private readonly pinned: Uint8Array;
   private readonly shape: Float32Array; // per-particle pull back towards the rest drape, per tick
+  private readonly hang: Float32Array; // 0 at the pins, 1 at the hem: how freely the air moves it
   private readonly mirror: Int32Array; // particle at the mirrored angle, for turning around
   private readonly ca: Int32Array; private readonly cb: Int32Array; private readonly cl: Float32Array; private readonly ck: Float32Array;
   /** Tick snapshots for render interpolation. */
@@ -52,7 +57,6 @@ export class Cloth {
     const cols = U + 1, perPanel = cols * ROWS;
     this.n = PANELS * perPanel;
     const rest = new Float32Array(this.n * 3);
-    const span = (Math.PI * 2 - OPENING) / PANELS;
     const id = (k: number, r: number, c: number) => k * perPanel + r * cols + c;
     for (let k = 0; k < PANELS; k++) {
       const hemLift = rng() * 0.12, phase = rng() * 6.28;
@@ -60,7 +64,8 @@ export class Cloth {
         const { x: r0, y: y0 } = prof[r];
         const low = Math.max(0, 1 - y0 / 1.3);
         const gap = 0.1 * Math.pow(low, 1.4) - 0.01 * (1 - low);
-        const a0 = OPENING / 2 + k * span + gap / 2, a1 = OPENING / 2 + (k + 1) * span - gap / 2;
+        const open = OPENING + (FACE - OPENING) * THREE.MathUtils.smoothstep(y0, 1.5, 1.66), sp = (Math.PI * 2 - open) / PANELS;
+        const a0 = open / 2 + k * sp + gap / 2, a1 = open / 2 + (k + 1) * sp - gap / 2;
         for (let c = 0; c < cols; c++) {
           const t = c / U, phi = a0 + (a1 - a0) * t;
           const bow = 1 + 0.06 * Math.sin(Math.PI * t) * low;
@@ -73,12 +78,13 @@ export class Cloth {
     this.rest = rest;
     this.x = Float32Array.from(rest); this.p = Float32Array.from(rest);
     this.snapPrev = Float32Array.from(rest); this.snapCur = Float32Array.from(rest);
-    this.pinned = new Uint8Array(this.n); this.shape = new Float32Array(this.n); this.mirror = new Int32Array(this.n);
+    this.pinned = new Uint8Array(this.n); this.shape = new Float32Array(this.n); this.hang = new Float32Array(this.n); this.mirror = new Int32Array(this.n);
     for (let k = 0; k < PANELS; k++) for (let r = 0; r < ROWS; r++) for (let c = 0; c < cols; c++) {
       const i = id(k, r, c), y = rest[i * 3 + 1];
       this.pinned[i] = y >= PIN_Y ? 1 : 0;
       // A weak memory of the drape: firm near the shoulders, nearly free at the hem.
       this.shape[i] = 0.01 + 0.05 * THREE.MathUtils.smoothstep(y, 0.3, PIN_Y);
+      this.hang[i] = THREE.MathUtils.clamp(1 - y / PIN_Y, 0, 1);
       this.mirror[i] = id(PANELS - 1 - k, r, U - c);
     }
 
@@ -172,7 +178,8 @@ export class Cloth {
       const vy = (X[o + 1] - P[o + 1]) * K_REL + this.dPrev.y * K_AIR_Y - dCur.y - g;
       const vz = (X[o + 2] - P[o + 2]) * K_REL + this.dPrev.z * K_AIR - dCur.z;
       P[o] = X[o]; P[o + 1] = X[o + 1]; P[o + 2] = X[o + 2];
-      X[o] += vx; X[o + 1] += vy; X[o + 2] += vz;
+      const h = this.hang[i] * FLOW / INERTIA; // dCur is the scaled displacement
+      X[o] += vx - dCur.x * h; X[o + 1] += vy - dCur.y * h; X[o + 2] += vz - dCur.z * h;
       const k = Math.min(0.5, this.shape[i] * body.shapeK);
       if (k > 0) {
         this.target(i, body, v);

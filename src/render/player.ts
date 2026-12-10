@@ -229,9 +229,13 @@ export class Player {
     });
     // The lining faces the core from a hand's width away: keep it a dim warm glow, not a lamp shade.
     cloakMat.onBeforeCompile = (s) => {
-      s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight *= gl_FrontFacing ? 1.0 : 0.06;\n' +
+      // Height on the figure (the cloth lives in the figure's frame): inside the hood the lining stays dark, so the face
+      // opening reads as a hollow.
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vClothY;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvClothY = position.y;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vClothY;');
+      s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight *= gl_FrontFacing ? 1.0 : 0.06 * (1.0 - smoothstep(1.48, 1.62, vClothY));\n' +
         // The lining's turning edge catches the core: a thin warm line traces the cloak's open front and hem.
-        'if (!gl_FrontFacing) { float lr = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 4.0); outgoingLight += vec3(1.0, 0.72, 0.42) * lr * 0.9; }\n' +
+        'if (!gl_FrontFacing) { float lr = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 4.0); outgoingLight += vec3(1.0, 0.72, 0.42) * lr * 0.9 * (1.0 - 0.85 * smoothstep(1.48, 1.62, vClothY)); }\n' +
         // A cool rim where the cloth turns away from the eye: the shoulders, hood and folds hold their shape against the dark.
         'if (gl_FrontFacing) { float rim = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 3.0); outgoingLight += vec3(0.55, 0.6, 0.7) * rim * 0.45; }\n#include <opaque_fragment>');
     };
@@ -824,7 +828,7 @@ export class Player {
     const cap = (a: V2, b: V2, z: number, r: number): Capsule => ({ ax: a.x, ay: a.y, az: z, bx: b.x, by: b.y, bz: z, r });
     return {
       hipX: k.hip.x, hipY: k.hip.y, lean: this.hero ? Math.atan2(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) : p.lean,
-      head: this.hero ? Math.atan2(k.headC.x - k.shoulder.x, k.headC.y - k.shoulder.y) - Math.atan2(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) : p.head, shapeK: 1 + 2.5 * p.air, torsoK: this.hero ? Math.hypot(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) / TORSO : 1,
+      head: this.hero ? Math.atan2(k.headC.x - k.shoulder.x, k.headC.y - k.shoulder.y) - Math.atan2(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) : p.head, shapeK: 1 - 0.6 * p.air, // looser in the air, so it bends and billows instead of holding the drape torsoK: this.hero ? Math.hypot(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) / TORSO : 1,
       colliders: [
         cap(k.hip, k.shoulder, 0, 0.2),
         cap(k.hip, k.knee[0], -LEG_Z, 0.1), cap(k.knee[0], k.foot[0], -LEG_Z, 0.085),
