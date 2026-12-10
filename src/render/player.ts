@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { noiseGLSL } from '../shaders/noise.glsl';
 import { mulberry32 } from '../rng';
 import { worldUniforms } from './materials';
@@ -45,6 +47,27 @@ const CORE_FRAG = /* glsl */ `
     float edge = smoothstep(0.0, 0.55, f);
     gl_FragColor = vec4(c * e * edge + uEdge * 0.05 * (1.0 - edge), 1.0);
   }`;
+
+// The same body of light on the skinned hero model (public/models/hero.glb).
+const HERO_VERT = /* glsl */ `
+  #include <common>
+  #include <skinning_pars_vertex>
+  uniform mat4 uInvGroup;
+  varying vec3 vN; varying vec3 vV; varying vec3 vL;
+  void main() {
+    #include <skinbase_vertex>
+    #include <begin_vertex>
+    #include <beginnormal_vertex>
+    #include <skinnormal_vertex>
+    #include <skinning_vertex>
+    vec4 w = modelMatrix * vec4(transformed, 1.0);
+    vec4 mv = viewMatrix * w;
+    vN = normalize(normalMatrix * objectNormal); vV = normalize(-mv.xyz);
+    vL = (uInvGroup * w).xyz;
+    gl_Position = projectionMatrix * mv;
+  }`;
+const HERO_H = 1.72; // standing height of the model, feet to crown
+type Clip = 'idle' | 'run' | 'jump' | 'fall' | 'land' | 'strike' | 'dash' | 'wallslide';
 
 // The swing's arc of light: a ring sector whose brightness trails behind a moving head, fading to nothing.
 const ARC_VERT = /* glsl */ `varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
@@ -163,6 +186,16 @@ export class Player {
     elbow: [{ x: 0, y: 0 }, { x: 0, y: 0 }], hand: [{ x: 0, y: 0 }, { x: 0, y: 0 }],
   };
 
+  /** The rigged hero, once loaded; until then (or if loading fails) the procedural figure is drawn. */
+  private hero: THREE.Object3D | null = null;
+  private mixer: THREE.AnimationMixer | null = null;
+  private actions = new Map<Clip, THREE.AnimationAction>();
+  private clip: Clip | null = null;
+  private procedural: THREE.Object3D[] = [];
+  /** Hero bones that stand in for the skeleton's joints, so the cloak hangs from and collides with the model. */
+  private bones: Record<string, THREE.Object3D> = {};
+  private readonly tv = new THREE.Vector3(); private readonly invRoot = new THREE.Matrix4();
+
   constructor(seed: number, private readonly ground: Ground) {
     const cloakMat = new THREE.MeshPhysicalMaterial({
       color: 0x15120f, roughness: 0.85, sheen: 1, sheenColor: new THREE.Color(0.45, 0.4, 0.36), sheenRoughness: 0.35,
@@ -225,8 +258,68 @@ export class Player {
     this.arc.renderOrder = 3; this.arc.frustumCulled = false;
     this.group.add(this.cloakMesh, this.torso, this.neck, this.head, ...this.thigh, ...this.shin, ...this.footM,
       ...this.upper, ...this.lower, this.light, this.leak);
+    this.procedural = [this.cloakMesh, this.torso, this.neck, this.head, ...this.thigh, ...this.shin, ...this.footM, ...this.upper, ...this.lower];
     this.setLuminance(0.5);
     this.reset(0);
+    if (typeof window !== 'undefined') this.loadHero(core);
+  }
+
+  private loadHero(core: THREE.ShaderMaterial): void {
+    const mat = new THREE.ShaderMaterial({ uniforms: this.coreUniforms, vertexShader: HERO_VERT, fragmentShader: core.fragmentShader });
+    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(new URL('models/hero.glb', document.baseURI).href, (gltf) => {
+      const model = gltf.scene;
+      model.traverse((o) => { if ((o as THREE.Mesh).isMesh) { const m = o as THREE.Mesh; m.material = mat; m.frustumCulled = false; m.renderOrder = 2; } });
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      const root = new THREE.Group();
+      model.scale.setScalar(HERO_H / (box.max.y - box.min.y));
+      model.position.y = -box.min.y * model.scale.y;
+      model.rotation.y = Math.PI / 2; // glTF faces +z; the figure faces +x
+      root.add(model);
+      this.mixer = new THREE.AnimationMixer(model);
+      for (const c of gltf.animations) this.actions.set(c.name as Clip, this.mixer.clipAction(c));
+      for (const c of ['jump', 'land', 'strike', 'dash'] as Clip[]) { const a = this.actions.get(c); if (a) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } }
+      model.traverse((o) => { this.bones[o.name] = o; });
+      for (const o of this.procedural) if (o !== this.cloakMesh) o.visible = false;
+      this.group.add(root);
+      this.hero = root;
+    }, undefined, (e) => console.warn('hero model failed to load; keeping the procedural figure', e));
+  }
+
+  /** Reads the skeleton's joints off the posed hero, in the figure's local frame (index 0 is the far side). */
+  private boneSkeleton(): void {
+    const root = this.hero!, k = this.skel;
+    root.updateMatrixWorld(true);
+    this.invRoot.copy(root.matrixWorld).invert();
+    const at = (name: string, out: V2) => { const b = this.bones[name]; if (!b) return; this.tv.setFromMatrixPosition(b.matrixWorld).applyMatrix4(this.invRoot); out.x = this.tv.x; out.y = this.tv.y; };
+    at('DEF-hips', k.hip); at('DEF-neck', k.shoulder); at('DEF-head', k.headC); k.headC.y += 0.1;
+    (['L', 'R'] as const).forEach((side, i) => {
+      at(`DEF-shin.${side}`, k.knee[i]); at(`DEF-foot.${side}`, k.foot[i]); at(`DEF-toe.${side}`, k.toe[i]);
+      at(`DEF-forearm.${side}`, k.elbow[i]); at(`DEF-hand.${side}`, k.hand[i]);
+    });
+  }
+
+  /** Picks the clip for this tick from the movement state and crossfades to it. */
+  private animate(dt: number, s: { vx: number; vy: number; grounded: boolean; wallSliding: boolean }): void {
+    const v = Math.abs(s.vx);
+    let want: Clip;
+    if (this.dashAge >= 0 && this.dashAge < COMBAT.dashTime) want = 'dash';
+    else if (this.atkT > 0) want = 'strike';
+    else if (s.wallSliding) want = 'wallslide';
+    else if (!s.grounded) want = s.vy > 0.5 && this.clip !== 'fall' ? 'jump' : 'fall';
+    else if (this.seqKind === 'land' && this.seqT >= 0 && this.seqT < 0.2 && v < 1) want = 'land';
+    else want = v > 0.25 ? 'run' : 'idle';
+    const run = this.actions.get('run');
+    if (run) run.timeScale = THREE.MathUtils.clamp(v / 5.5, 0.6, 1.4);
+    if (want !== this.clip) {
+      const next = this.actions.get(want) ?? this.actions.get('idle')!;
+      next.reset().fadeIn(want === 'strike' || want === 'dash' ? 0.05 : 0.15).play();
+      if (want === 'strike') next.timeScale = next.getClip().duration / COMBAT.attackTime;
+      if (want === 'dash') next.timeScale = next.getClip().duration / Math.max(0.1, COMBAT.dashTime);
+      if (this.clip) this.actions.get(this.clip)?.fadeOut(0.15);
+      this.clip = want;
+    }
+    this.mixer!.update(dt);
   }
 
   /** Places the figure standing at rest on the terrain at x, cloak hanging still. */
@@ -345,6 +438,7 @@ export class Player {
 
     // Cloak hangs from this tick's skeleton, collides with it, the ground and the walls.
     this.solve(p, this.skel);
+    if (this.mixer) { this.animate(dt, s); this.boneSkeleton(); }
     this.cloth.step(dt, this.clothBody(p), { ox: p.rx, oy: p.ry - CHAR_FOOT, facing: Math.sign(p.turn) || 1, turn: TURN }, this.ground, this.boxes);
   }
 
@@ -444,7 +538,7 @@ export class Player {
     const k = this.skel;
     const cap = (a: V2, b: V2, z: number, r: number): Capsule => ({ ax: a.x, ay: a.y, az: z, bx: b.x, by: b.y, bz: z, r });
     return {
-      hipX: k.hip.x, hipY: k.hip.y, lean: p.lean, head: p.head, shapeK: 1 + 2.5 * p.air,
+      hipX: k.hip.x, hipY: k.hip.y, lean: this.hero ? Math.atan2(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) : p.lean, head: p.head, shapeK: 1 + 2.5 * p.air,
       colliders: [
         cap(k.hip, k.shoulder, 0, 0.2),
         cap(k.hip, k.knee[0], -LEG_Z, 0.1), cap(k.knee[0], k.foot[0], -LEG_Z, 0.085),
@@ -462,7 +556,7 @@ export class Player {
     this.group.rotation.y = TURN * p.turn;
     this.group.scale.set(tau * sq, p.squash, sq); // squash about the feet; the turn flattens through the profile
     const k = this.skel;
-    this.solve(p, k);
+    if (!this.hero) this.solve(p, k);
     const setSeg = (m: THREE.Mesh, a: V2, b: V2, z: number) => {
       m.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, z);
       m.rotation.set(0, 0, Math.atan2(-(b.x - a.x), b.y - a.y));
