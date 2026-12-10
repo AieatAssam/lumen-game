@@ -24,7 +24,7 @@ const GRAVITY = 44;
 // along by it more than a free sheet would be; this keeps a wall jump from throwing the skirt into folds.
 const INERTIA = 0.65;
 const K_REL = 0.955; // damping of motion relative to the body (settles a swing within about a second)
-const K_AIR = 0.995, K_AIR_Y = 0.998; // air drag on world motion: how far the cloak trails a run, how much it lifts in a fall
+const K_AIR = 0.985, K_AIR_Y = 0.998; // air drag on world motion: how far the cloak trails a run, how much it lifts in a fall
 
 export interface Capsule { ax: number; ay: number; az: number; bx: number; by: number; bz: number; r: number }
 /** Body pose the cloak hangs from, in the figure's local frame. */

@@ -66,7 +66,7 @@ const HERO_VERT = /* glsl */ `
     vL = (uInvGroup * w).xyz;
     gl_Position = projectionMatrix * mv;
   }`;
-const HERO_H = 1.72; // standing height of the model, feet to crown
+const HERO_H = 1.98; // standing height of the model, feet to crown
 type Clip = 'idle' | 'walk' | 'run' | 'jump' | 'fall' | 'land' | 'strike' | 'dash' | 'wallslide';
 
 // The swing's arc of light: a ring sector whose brightness trails behind a moving head, fading to nothing.
@@ -197,6 +197,7 @@ export class Player {
   /** Locomotion: one phase shared by walk and run, advanced by ground distance; metres per cycle of each clip. */
   private phase = 0; private walkDist = 1; private runDist = 1;
   private model: THREE.Object3D | null = null; private modelY = 0;
+  private readonly neckY = { value: 1.5 };
   private procedural: THREE.Object3D[] = [];
   /** Hero bones that stand in for the skeleton's joints, so the cloak hangs from and collides with the model. */
   private bones: Record<string, THREE.Object3D> = {};
@@ -271,7 +272,10 @@ export class Player {
   }
 
   private loadHero(core: THREE.ShaderMaterial): void {
-    const mat = new THREE.ShaderMaterial({ uniforms: this.coreUniforms, vertexShader: HERO_VERT, fragmentShader: core.fragmentShader });
+    // The head glows far less than the body: under the hood it reads as a face in shadow, not a bloom blob.
+    const frag = core.fragmentShader.replace('uniform vec3 uHot', 'uniform float uNeckY; uniform vec3 uHot')
+      .replace('gl_FragColor = vec4(c * e * edge', 'e *= 1.0 - 0.8 * smoothstep(uNeckY - 0.02, uNeckY + 0.1, vL.y);\n    gl_FragColor = vec4(c * e * edge');
+    const mat = new THREE.ShaderMaterial({ uniforms: { ...this.coreUniforms, uNeckY: this.neckY }, vertexShader: HERO_VERT, fragmentShader: frag });
     new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(new URL('models/hero.glb', document.baseURI).href, (gltf) => {
       const model = gltf.scene;
       model.traverse((o) => { if ((o as THREE.Mesh).isMesh) { const m = o as THREE.Mesh; m.material = mat; m.frustumCulled = false; m.renderOrder = 2; } });
@@ -307,7 +311,7 @@ export class Player {
     this.invRoot.copy(root.matrixWorld).invert();
     const at = (name: string, out: V2) => { const b = this.bones[name]; if (!b) return; this.tv.setFromMatrixPosition(b.matrixWorld).applyMatrix4(this.invRoot); out.x = this.tv.x; out.y = this.tv.y; };
     this.rel('DEF-spine003', this.coreUniforms.uChest.value).z += 0.04;
-    at('DEF-hips', k.hip); at('DEF-neck', k.shoulder); at('DEF-head', k.headC); k.headC.y += 0.1;
+    at('DEF-hips', k.hip); this.neckY.value = this.rel('DEF-neck', this.tv).y; at('DEF-neck', k.shoulder); at('DEF-head', k.headC); k.headC.y += 0.1;
     (['L', 'R'] as const).forEach((side, i) => {
       at(`DEF-shin${side}`, k.knee[i]); at(`DEF-foot${side}`, k.foot[i]); at(`DEF-toe${side}`, k.toe[i]);
       at(`DEF-forearm${side}`, k.elbow[i]); at(`DEF-hand${side}`, k.hand[i]);
@@ -665,7 +669,8 @@ export class Player {
     setSeg(this.torso, k.hip, k.shoulder, 0.02);
     setSeg(this.neck, k.shoulder, k.headC, 0.03);
     this.head.position.set(k.headC.x, k.headC.y + 0.04, 0.05);
-    this.light.position.set(k.hip.x + Math.sin(p.lean) * 0.5, k.hip.y + 0.6, 0.02);
+    if (this.hero) this.light.position.copy(this.coreUniforms.uChest.value).setZ(0.02); // the light comes from the chest's core
+    else this.light.position.set(k.hip.x + Math.sin(p.lean) * 0.5, k.hip.y + 0.6, 0.02);
     this.leak.position.copy(this.light.position);
     this.cloth.render(alpha);
     this.arc.position.set(mix(this.arcPrevX, this.arcX, alpha), mix(this.arcPrevY, this.arcY, alpha), 0.25);
