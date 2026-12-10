@@ -69,7 +69,11 @@ function lavaMaterial(): THREE.ShaderMaterial {
         float heat = mix(0.8, 0.05, crust) + seam * 0.75 * crust + 0.12 * snoise(p * 6.0) + 0.6 * pow(max(0.0, snoise(p * 0.5 + 3.0)), 3.0) * (1.0 - crust);
         heat = max(heat, 0.0);
         float dist = length(vW - cameraPosition);
-        vec3 c = molten(heat) * heat * heat * 0.45 * uBright * (0.25 + 0.75 * exp(-dist * 0.0015));
+        // Atmospheric depth: near water glows; across the sea the light sinks into smoke, so the far band is dark haze
+        // with only the hottest seams still burning through, not a flat orange wall.
+        float near = exp(-dist * 0.018);
+        vec3 c = molten(heat) * heat * heat * 0.45 * uBright * (0.06 + 0.94 * near) * (1.0 + 1.5 * seam * (1.0 - near));
+        c = mix(vec3(0.012, 0.005, 0.003) * uBright, c, 0.25 + 0.75 * near);
         gl_FragColor = vec4(c, 1.0);
       }`,
   });
