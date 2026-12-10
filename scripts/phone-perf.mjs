@@ -33,9 +33,10 @@ const r = await page.evaluate(() => new Promise((res) => {
 clearInterval(jumper); await page.keyboard.up('ArrowRight');
 const moved = await page.evaluate(() => window.__lumen.state().x);
 const tier = await page.evaluate(() => localStorage.getItem('lumen.tier.auto'));
+const running = await page.evaluate(() => window.__lumen.pt?.tier ?? null); // the tier actually in use (a forced one skips Auto)
 const scale = await page.evaluate(() => window.__lumen.dbg?.renderer.getPixelRatio());
 const pct = (p) => r[Math.floor(r.length * p)].toFixed(1);
-console.log(`${DEV} CPU x${CPU}: auto tier ${tier}, scale ${scale}, frame p50 ${pct(0.5)} p90 ${pct(0.9)} p99 ${pct(0.99)} ms, >34 ms ${r.filter((x) => x > 34).length}/600 ${log.join(' ')}`);
-const ok = coarse && moved > 5 && r[Math.floor(r.length * 0.5)] <= 34 && r.filter((x) => x > 34).length / r.length < 0.1;
-console.log(`${ok ? 'PASS' : 'FAIL'}: coarse pointer ${coarse} (phone target), moved to x ${moved.toFixed(1)}, p50 <= 34 ms and under 10% of frames slower`);
+console.log(`${DEV} CPU x${CPU}: running tier ${running} (auto pick ${tier}), scale ${scale}, frame p50 ${pct(0.5)} p90 ${pct(0.9)} p99 ${pct(0.99)} ms, >34 ms ${r.filter((x) => x > 34).length}/600 ${log.join(' ')}`);
+const ok = coarse && running !== null && (!process.env.TIER || running === process.env.TIER) && moved > 5 && r[Math.floor(r.length * 0.5)] <= 34 && r.filter((x) => x > 34).length / r.length < 0.1;
+console.log(`${ok ? 'PASS' : 'FAIL'}: coarse pointer ${coarse} (phone target), running tier ${running}${process.env.TIER ? ` = forced ${process.env.TIER}` : ''}, moved to x ${moved.toFixed(1)}, p50 <= 34 ms and under 10% of frames slower`);
 await browser.close(); server.kill(); process.exit(ok ? 0 : 1);

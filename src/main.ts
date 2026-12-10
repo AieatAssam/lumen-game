@@ -828,7 +828,7 @@ async function runBiome(): Promise<() => void> {
   const ptPx = new Uint8Array(4); let ptLum = -1;
   // Playtest API: what the in-page agent and the harness read (game state, level data, this biome's boss fighter).
   (window.__lumen as unknown as Record<string, unknown>).pt = {
-    game, level: world.level, arena, biome, boss, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
+    game, level: world.level, arena, biome, tier, boss, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
     drop, save, load: playtest.load, events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
     music, get leaving() { return leaving; }, get techs() { return [...progression.techs]; }, get promptText() { return promptHUD.text; }, get promptRect() { return promptHUD.rect; }, get promptPx() { return promptHUD.px; }, get tierDue() { return tierDue; }, needMissed: () => [...needTimer.missed], crawlerXs: () => crawlers.list.filter((k) => k.s.mode !== 'dead').map((k) => k.x),
     forcePrompt: (t: string) => { promptHUD.forced = t; },
