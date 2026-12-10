@@ -829,7 +829,7 @@ async function runBiome(): Promise<() => void> {
   (window.__lumen as unknown as Record<string, unknown>).pt = {
     game, level: world.level, arena, biome, boss, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
     drop, save, load: playtest.load, events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
-    get leaving() { return leaving; }, get techs() { return [...progression.techs]; }, get promptText() { return promptHUD.text; }, get promptRect() { return promptHUD.rect; }, get promptPx() { return promptHUD.px; }, get tierDue() { return tierDue; }, needMissed: () => [...needTimer.missed], crawlerXs: () => crawlers.list.filter((k) => k.s.mode !== 'dead').map((k) => k.x),
+    music, get leaving() { return leaving; }, get techs() { return [...progression.techs]; }, get promptText() { return promptHUD.text; }, get promptRect() { return promptHUD.rect; }, get promptPx() { return promptHUD.px; }, get tierDue() { return tierDue; }, needMissed: () => [...needTimer.missed], crawlerXs: () => crawlers.list.filter((k) => k.s.mode !== 'dead').map((k) => k.x),
     forcePrompt: (t: string) => { promptHUD.forced = t; },
     /** Every line the prompts can show on a phone in this biome: the lessons, each boss need and each miss line. */
     promptStrings: () => {
@@ -918,8 +918,9 @@ async function runBiome(): Promise<() => void> {
   }
   function frame(): void {
     if (!alive) return;
+    requestAnimationFrame(frame); // first: a throw below (a failed storage write, anything) never stops the loop
     if (pauseOnStart && started && !menu.open) { pauseOnStart = false; menu.show('pause'); }
-    if (contextLost) { requestAnimationFrame(frame); return; }
+    if (contextLost) return;
     const f0 = performance.now();
     timer.update();
     const dt = stepMode ? Math.max(0, window.__lumen.target - game.simTime + 1e-6) : timer.getDelta() * speed;
@@ -1249,7 +1250,6 @@ async function runBiome(): Promise<() => void> {
     }
     if (q.get('bench') === 'stream' && glide >= 0 && frames > 20) benchStreamFrame(f0);
     if (++frames === 20) benchmark();
-    requestAnimationFrame(frame);
   }
 
   // GPU time of fn (ms, mean of 30 runs) via EXT_disjoint_timer_query_webgl2; -1 when unavailable.

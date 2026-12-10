@@ -12,7 +12,7 @@ export function loadSettings(): Settings {
     return { music: clamp01(s.music ?? 0.6), effects: clamp01(s.effects ?? 0.6) };
   } catch { return { music: 0.6, effects: 0.6 }; }
 }
-export function saveSettings(s: Settings): void { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); }
+export function saveSettings(s: Settings): void { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* full or blocked: the setting still applies in memory */ } }
 const clamp01 = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0));
 
 const D2 = 73.42;

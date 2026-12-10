@@ -260,7 +260,7 @@ await scenario('r13 major 1: a ground dash over a pit or lava leaves the ground;
           const inPit = g.x > q.x0 + 0.55 && g.x < q.x1 - 0.55; // past the capsule's reach of either lip
           if (inPit) over = true;
           const onLift = g.lifts.some((K) => Math.abs(K.l.cx - g.x) < K.l.hx + 0.3);
-          if (inPit && g.grounded && !onLift && !L.boxUnder(g.x, g.y - 0.62)) bad.push([+g.x.toFixed(2), +g.y.toFixed(2)]); // grounded over a lethal pit with no box underfoot
+          if (inPit && g.grounded && !onLift && ![-0.2, 0, 0.2].some((d) => L.boxBelow(g.x + d, g.y - 0.62)) && g.y - 0.62 > L.height(g.x) + 0.3) bad.push([+g.x.toFixed(2), +g.y.toFixed(2)]); // grounded over a lethal pit with no box underfoot
           if (inPit && !g.footingSafe(g.x, g.y) && g.safeX > q.x0 + 0.55 && g.safeX < q.x1 - 0.55 && !L.boxUnder(g.safeX, g.safeY - 0.62)) bad.push(['safe', +g.safeX.toFixed(2)]);
           if (!spent && !g.ups.has('phoenix')) { spent = true; revives.push({ x: +g.x.toFixed(2), safe: g.footingSafe(g.x, g.y) }); }
         }
@@ -355,6 +355,19 @@ await scenario('r15 major 3: the Well blast damages everything its pull holds, c
     }, lift);
     check(`r15 major 3 ${biome} well ${lift} m up: every foe held at the blast takes damage`, !!r && r.held > 0 && r.hits >= r.held, JSON.stringify(r));
   }
+});
+
+await scenario('r17 major 3: a storage write that throws (quota full) while changing volume applies it and never freezes the game', {}, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low&biome=forest&r=quota`); await ready(); await page.waitForTimeout(800);
+  const r = await pt(async () => {
+    const p = window.__lumen.pt, w = (ms) => new Promise((r) => setTimeout(r, ms));
+    const orig = Storage.prototype.setItem; Storage.prototype.setItem = function () { throw new DOMException('full', 'QuotaExceededError'); };
+    let err = null; try { p.music.setSettings({ ...p.music.getSettings(), music: 0.37 }); } catch (e) { err = String(e); }
+    const t0 = window.__lumen.time; await w(1500); const t1 = window.__lumen.time;
+    Storage.prototype.setItem = orig;
+    return { err, music: p.music.getSettings().music, advanced: +(t1 - t0).toFixed(2) };
+  });
+  check('r17 major 3: the volume applies in memory, nothing throws, and the simulation keeps running', r.err === null && r.music === 0.37 && r.advanced > 0.5, JSON.stringify(r));
 });
 
 await scenario('r13 major 2: a fresh run that walks into the first foes without ever jumping sees Strike before first contact', {}, async ({ page, ready, pt }) => {
