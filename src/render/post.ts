@@ -208,12 +208,13 @@ function coreLUT(saturation: number, size = 32): LookupTexture {
     let c = [r / (size - 1), g / (size - 1), b / (size - 1)];
     const l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     const warm = Math.max(0, c[0] - c[2]) / Math.max(1e-3, Math.max(c[0], c[1], c[2]));
-    c = c.map((v) => l + (v - l) * saturation * (0.45 + 0.75 * warm));
     const sh = Math.max(0, 1 - l * 3), hi = Math.min(1, Math.max(0, (l - 0.3) / 0.7));
+    // Black and white-gold, orange the accent: colour is kept in the mids only; the brights bleach toward pale gold.
+    c = c.map((v) => l + (v - l) * saturation * (0.45 + 0.75 * warm) * (1 - 0.6 * hi) * (1 - 0.5 * sh));
     const shadowTint = [0.0, 0.0, 0.004], highTint = [0.05, 0.025, -0.045];
     c = c.map((v, k) => v + shadowTint[k] * sh + highTint[k] * hi);
     c = c.map((v) => { const x = Math.min(1, Math.max(0, v)); return x + 0.32 * x * (1 - x) * (2 * x - 1); });
-    c = c.map((v) => Math.max(0, v * 1.01 - 0.004));
+    c = c.map((v) => Math.max(0, v * 1.03 - 0.012)); // a deeper black floor
     data[i++] = c[0]; data[i++] = c[1]; data[i++] = c[2]; data[i++] = 1;
   }
   return new LookupTexture(data, size);
