@@ -206,8 +206,11 @@ export function buildPeaks(seed: number): Peaks {
   // Far ground: valley floor and the mountains beyond it; then ridgelines receding to the far band.
   scene.add(farGround(ground, slateFar));
   const mid = (LEVEL_X0 + LEVEL_X1) / 2;
-  for (const [salt, z, halfW, peak] of [[0x1a1a, -1500, 2000, 150], [0x2b2b, -2400, 2800, 260], [0x3c3c, -3900, 4000, 420]] as const) {
-    const m = new THREE.Mesh(ridgeGeometry(seed ^ salt, z, halfW, peak), slateFar);
+  // Each range is a flat silhouette one step paler and bluer than the one before it (aerial perspective), so the
+  // layers separate against the storm sky instead of merging into one black field.
+  for (const [salt, z, halfW, peak, tone] of [[0x1a1a, -1500, 2000, 150, 0.035], [0x2b2b, -2400, 2800, 260, 0.06], [0x3c3c, -3900, 4000, 420, 0.095]] as const) {
+    const sil = new THREE.MeshBasicMaterial({ color: new THREE.Color(tone * 0.8, tone * 0.9, tone * 1.25), fog: false });
+    const m = new THREE.Mesh(ridgeGeometry(seed ^ salt, z, halfW, peak), sil);
     m.position.set(mid, -55, 0);
     m.frustumCulled = false;
     scene.add(m);
