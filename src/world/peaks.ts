@@ -24,6 +24,8 @@ import { CAMERA_DISTANCE, ridgeGeometry, rockGeometry, type World } from './ashF
 
 export interface Peaks extends World {
   lightning: Lightning;
+  /** The far ranges' silhouettes (unlit): a flash brightens them toward the sky's white. */
+  ranges: { mat: THREE.MeshBasicMaterial; base: THREE.Color }[];
   /** Base key-light intensity and hemisphere, the flash adds to them. */
   hemi: THREE.HemisphereLight;
   /** Cloud sea layers' material uniforms. */
@@ -206,10 +208,12 @@ export function buildPeaks(seed: number): Peaks {
   // Far ground: valley floor and the mountains beyond it; then ridgelines receding to the far band.
   scene.add(farGround(ground, slateFar));
   const mid = (LEVEL_X0 + LEVEL_X1) / 2;
+  const ranges: Peaks['ranges'] = [];
   // Each range is a flat silhouette one step paler and bluer than the one before it (aerial perspective), so the
   // layers separate against the storm sky instead of merging into one black field.
   for (const [salt, z, halfW, peak, tone] of [[0x1a1a, -1500, 2000, 150, 0.035], [0x2b2b, -2400, 2800, 260, 0.06], [0x3c3c, -3900, 4000, 420, 0.095]] as const) {
     const sil = new THREE.MeshBasicMaterial({ color: new THREE.Color(tone * 0.8, tone * 0.9, tone * 1.25), fog: false });
+    ranges.push({ mat: sil, base: sil.color.clone() });
     const m = new THREE.Mesh(ridgeGeometry(seed ^ salt, z, halfW, peak), sil);
     m.position.set(mid, -55, 0);
     m.frustumCulled = false;
@@ -325,7 +329,7 @@ export function buildPeaks(seed: number): Peaks {
   const player = new Player(seed, ground);
   player.updateMatrices();
   scene.add(player.group);
-  return { scene, camera, moon, player, ground, level, dressing, stone: slateBlock, lightning, hemi, clouds };
+  return { scene, camera, moon, player, ground, level, dressing, stone: slateBlock, lightning, hemi, clouds, ranges };
 }
 
 /** Peak particles: driven snow (a camera-following volume, a few flakes in front of the lens), spindrift streaming
@@ -373,6 +377,7 @@ export function peaksFx(fx: Particles, world: Peaks, stream: LevelStream, clock:
     world.moon.intensity = key + f * 4;
     world.moon.color.copy(keyC).lerp(white, Math.min(1, f));
     world.hemi.intensity = hemiI + f * 0.5;
+    for (const r of world.ranges) r.mat.color.copy(r.base).multiplyScalar(1 + f * 5); // each flash lights the far faces too
     world.clouds.uniforms.uFlash.value = f;
     (world.clouds.uniforms.uKey.value as THREE.Color).copy(world.moon.color).multiplyScalar(world.moon.intensity);
     wind.sample(camX, camY, 0, tmp);

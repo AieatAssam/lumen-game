@@ -414,7 +414,7 @@ await scenario('r19 major: stopping at any shrine makes it the checkpoint; quit 
       got.push(await pt(() => { const p = window.__lumen.pt; return { x: p.game.x, cp: p.progression.checkpoint, sx: 0 }; }));
       got.at(-1).sx = sx;
     }
-    const bad = got.filter((g) => g.cp < g.sx - 2.5);
+    const bad = got.filter((g) => g.sx > 20 && !(g.cp >= g.sx - 2.5)); // an unset checkpoint fails too (the start shrine is the start)
     check(`r19 major ${biome}: each of ${xs.length} shrines is the checkpoint once reached`, xs.length > 0 && bad.length === 0, JSON.stringify(bad.length ? bad : got).slice(0, 300));
     // Quit at the first shrine and Continue: the run resumes there, not back at the biome's start.
     const sx = xs.find((x) => x > 20); // the first shrine ahead, on a fresh run: walk up to it, quit, continue
@@ -423,8 +423,10 @@ await scenario('r19 major: stopping at any shrine makes it the checkpoint; quit 
     await page.keyboard.down('ArrowRight');
     await page.waitForFunction((sx) => window.__lumen.pt.game.x >= sx - 1.2, sx, { timeout: 8000 }).catch(() => {});
     await page.keyboard.up('ArrowRight'); await page.waitForTimeout(400);
-    await pt(() => { const p = window.__lumen.pt; p.progression.checkpoint = p.game.quitPoint(); p.save(); });
-    await page.goto(`${base}?menu=0&tier=low&seed=1&r=cont`); await ready(); await page.waitForTimeout(500);
+    await pt(() => { window.__lumen.pt.menu.hooks.quit(); }); // the menu's own Quit (it saves and goes to the title)
+    await page.waitForURL((u) => !String(u).includes('r=shq'), { timeout: 30000 }); await ready(); await page.waitForTimeout(600);
+    await pt(() => { window.__lumen.pt.menu.hooks.continueGame(); }); // and its Continue
+    await page.waitForFunction(() => window.__lumen?.ready && window.__lumen.pt?.game && !window.__lumen.pt.menu.open, null, { timeout: 60000 }).catch(() => {}); await page.waitForTimeout(800);
     const back = await pt(() => ({ x: window.__lumen.pt.game.x, biome: window.__lumen.pt.biome }));
     check(`r19 major ${biome}: quit at the shrine (x=${sx.toFixed(1)}) continues there`, back.biome === biome && Math.abs(back.x - sx) < 3, JSON.stringify(back));
   }

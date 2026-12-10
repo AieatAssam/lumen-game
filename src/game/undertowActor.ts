@@ -29,6 +29,7 @@ export class UndertowActor {
   readonly limbs: THREE.InstancedMesh;
   private readonly u: CharUniforms = { uHeat: { value: 0.15 }, uDissolve: { value: 0 }, uDissolveY: { value: 0.6 }, uBend: { value: 0 } };
   private readonly coreMat: THREE.MeshBasicMaterial;
+  private readonly hotMat: THREE.MeshBasicMaterial; // the white centre: dims with the core (closed, dying)
   private readonly arms: LimbRig;
   private readonly fences: [LimbRig, LimbRig];
   private readonly tips = ARMS.map(() => ({ x: new Spring(), y: new Spring() }));
@@ -53,7 +54,7 @@ export class UndertowActor {
     // Not one flat teal disc: a white-hot centre burns inside the teal core, so it reads as a light with depth (the bloom
     // gives it its halo).
     this.core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34, 1), this.coreMat);
-    const hot = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 7, 7), transparent: true, opacity: 0.6, depthTest: false }));
+    const hot = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 1), this.hotMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 7, 7), transparent: true, opacity: 0.6 }));
     hot.renderOrder = 2; this.core.add(hot);
     const mat = proceduralMaterial('char', 0.03, { roughness: 0.55 }, true, { uHeat: this.u.uHeat, uDissolve: this.u.uDissolve, uDissolveY: { value: 0 }, uBend: { value: 0 } });
     this.limbs = new THREE.InstancedMesh(segmentGeometry(), mat, SEGS);
@@ -143,7 +144,7 @@ export class UndertowActor {
     this.coreP.set(this.coreS.x.step(cx, 120, 20, dt), this.coreS.y.step(cy, 120, 20, dt));
     this.hitFlash *= Math.exp(-7 * dt);
     const pulse = open ? 1.6 + 0.5 * Math.sin(this.age * 9) : 0.35;
-    this.coreMat.color.setRGB(1.2, 4.5, 4.0).multiplyScalar(pulse + this.hitFlash);
+    this.coreMat.color.setRGB(1.2, 4.5, 4.0).multiplyScalar(pulse + this.hitFlash); this.hotMat.opacity = 0.6 * Math.min(1, pulse + this.hitFlash);
     // Seams glow and breathe; every wind-up (a *Tele mode) flares them: the tell reads on the whole body.
     this.u.uHeat.value = 1.6 + 0.5 * Math.sin(this.age * 2.1) + (this.s.mode.endsWith('Tele') ? 3 : 0) + 2 * this.hitFlash;
     if (s.mode === 'dead') this.dying(dt);
@@ -158,7 +159,7 @@ export class UndertowActor {
     this.deathT += dt;
     this.u.uDissolve.value = 1.1 * sstep(this.deathT, 0.4, UNDERTOW.deathTime - 0.3);
     this.arms.legScale = 1 - sstep(this.deathT, 0.6, UNDERTOW.deathTime - 0.4);
-    this.coreMat.color.setRGB(1.5, 5, 4.5).multiplyScalar(3 * Math.exp(-this.deathT * 1.2));
+    this.coreMat.color.setRGB(1.5, 5, 4.5).multiplyScalar(3 * Math.exp(-this.deathT * 1.2)); this.hotMat.opacity = 0.6 * Math.min(1, 3 * Math.exp(-this.deathT * 1.2));
     if (this.deathT > UNDERTOW.deathTime) for (const o of [this.mesh, this.core, this.limbs]) o.visible = false;
   }
 

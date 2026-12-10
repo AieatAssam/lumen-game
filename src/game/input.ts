@@ -49,7 +49,12 @@ export function padName(i: number): string { return PAD_NAMES[i] ?? `button ${i}
 export interface TouchSource { move: number; isHeld(a: GameAction): boolean; tappedNow?(a: GameAction): boolean; sampled(): void; takePause(): boolean; clear(): void }
 
 /** The first connected controller in any slot (one unplugged from slot 0 leaves the other at index 1). */
-export function activePad(): Gamepad | null { for (const p of navigator.getGamepads?.() ?? []) if (p?.connected) return p; return null; }
+export function activePad(): Gamepad | null {
+  let pads: (Gamepad | null)[] = [];
+  try { pads = navigator.getGamepads?.() ?? []; } catch { /* an embed that denies the gamepad permission throws: keyboard and touch still play */ }
+  for (const p of pads) if (p?.connected) return p;
+  return null;
+}
 
 export class LiveInput {
   touch: TouchSource | null = null;

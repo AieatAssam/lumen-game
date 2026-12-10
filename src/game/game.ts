@@ -221,7 +221,7 @@ export class Game {
       dashMotion(this.move, this.dashDir, c.dashLen - c.dashT, DT, TUNING.maxSpeed, c.dashFall ? tuningFor(this.gravityK).gravity * tuningFor(this.gravityK).fallMul : 0, c.dashLen);
       this.move.grounded = this.phys.contacts.grounded; // a real ground test every tick, a dash's too (a ground dash leaves the ground over a pit)
       this.move.coyote = this.move.grounded ? TUNING.coyoteTime : Math.max(0, this.move.coyote - DT); // coyote runs out off a lip mid-dash too
-      this.move.wallCoyote = Math.max(0, this.move.wallCoyote - DT); // and so does the wall's grace: no wall kick metres from the wall
+      this.move.wallCoyote = Math.max(0, this.move.wallCoyote - DT); this.move.buffer = Math.max(0, this.move.buffer - DT); // a buffered jump expires too // and so does the wall's grace: no wall kick metres from the wall
       ev = NO_EVENTS;
     } else ev = stepController(this.move, this.novaT >= 0 ? { ...input, move: input.move * NOVA.slow } : input, this.phys.contacts, DT, tuningFor(this.gravityK = this.ground.level.gravityAt(this.x)));
     this.pending.jump ||= ev.jump;
@@ -490,7 +490,10 @@ export class Game {
   }
 
   /** On quit: the nearest safe ground already passed, if it is past the checkpoint (never an earlier section). */
-  quitPoint(): number { return Math.max(this.checkpoint, this.safeAt?.(this.safeX) ?? this.safeX); }
+  quitPoint(): number {
+    const q = this.safeAt?.(this.safeX) ?? this.safeX;
+    return q - this.safeX <= 1.5 ? Math.max(this.checkpoint, q) : this.checkpoint; // a search that jumped a channel ahead: not crossed yet
+  }
 
   respawn(at = this.checkpoint, onY?: number): void {
     this.respawns++;
