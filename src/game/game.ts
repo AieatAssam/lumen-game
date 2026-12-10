@@ -212,13 +212,15 @@ export class Game {
     if (input.dash && tryDash(this.combat, this.dashUnlocked, this.phys.contacts.grounded)) {
       this.dashDir = input.move !== 0 ? Math.sign(input.move) : this.facing;
       this.dashId = ++this.strikeId; this.pending.dash = true;
-      this.player.dash(this.dashDir);
+      this.player.dash(this.dashDir, this.combat.dashLen);
     }
     const dashing = this.combat.dashT > 0;
     let ev: Events;
     if (dashing) {
-      const c = this.combat; dashMotion(this.move, this.dashDir, c.dashLen - c.dashT, DT, TUNING.maxSpeed, c.dashFall ? tuningFor(this.gravityK).gravity * tuningFor(this.gravityK).fallMul : 0, c.dashLen);
+      const c = this.combat; this.gravityK = this.ground.level.gravityAt(this.x); // the zone it is in now, not where the dash began
+      dashMotion(this.move, this.dashDir, c.dashLen - c.dashT, DT, TUNING.maxSpeed, c.dashFall ? tuningFor(this.gravityK).gravity * tuningFor(this.gravityK).fallMul : 0, c.dashLen);
       this.move.grounded = this.phys.contacts.grounded; // a real ground test every tick, a dash's too (a ground dash leaves the ground over a pit)
+      this.move.coyote = this.move.grounded ? TUNING.coyoteTime : Math.max(0, this.move.coyote - DT); // coyote runs out off a lip mid-dash too
       ev = NO_EVENTS;
     } else ev = stepController(this.move, this.novaT >= 0 ? { ...input, move: input.move * NOVA.slow } : input, this.phys.contacts, DT, tuningFor(this.gravityK = this.ground.level.gravityAt(this.x)));
     this.pending.jump ||= ev.jump;
@@ -266,7 +268,7 @@ export class Game {
     // Crossed, on the ground or not (a jump-dash spends a whole checkpoint window in the air): the checkpoint holds,
     // and where it puts the figure back is resolved to safe ground.
     for (const rx of this.rests) if (rx > this.restPassed && rx > this.checkpoint && this.x >= rx - 1.5) { this.restPassed = rx; this.checkpoint = this.safeAt?.(rx) ?? rx; this.onCheckpoint?.(this.checkpoint); }
-    if (dashing && COMBAT.dashTime - this.combat.dashT >= COMBAT.dashWindup)
+    if (dashing && this.combat.dashLen - this.combat.dashT >= COMBAT.dashWindup)
       for (const dy of prismBeams(this.ups.has('prism'))) { // Prism splits the dash's streak too (one id: each foe once)
         const y = this.y + 0.2 + dy;
         this.enemies?.strike(this.prevX, this.x, y, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit, true);

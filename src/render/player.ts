@@ -383,7 +383,7 @@ export class Player {
     else if (!s.grounded) want = s.vy > 0.5 && this.clip !== 'fall' ? 'jump' : 'fall';
     else if (this.seqKind === 'land' && this.seqT >= 0 && this.seqT < 0.2 && v < 1) want = 'land';
     else want = v > 0.04 ? 'loco' : 'idle'; // the walk steps down to a crawl: its phase follows the ground covered
-    const dashing = this.dashAge >= 0 && this.dashAge < COMBAT.dashTime;
+    const dashing = this.dashAge >= 0 && this.dashAge < this.dashLen;
     if (dashing) want = 'loco'; // the dash is a full sprint, stretched by the squash
     const runK = dashing ? 1 : sstep(v, 1.6, 3.8);
     if (s.grounded) this.phase = frac(this.phase + v / (mix(this.walkDist, this.runDist, runK) * Math.cos(TURN)) * dt);
@@ -479,7 +479,7 @@ export class Player {
     const root = this.hero!;
     root.updateMatrixWorld(true); this.invRoot.copy(root.matrixWorld).invert();
     const Z = new THREE.Vector3(0, 0, 1), Y = new THREE.Vector3(0, 1, 0);
-    const streak = this.dashAge >= COMBAT.dashWindup && this.dashAge < COMBAT.dashTime;
+    const streak = this.dashAge >= COMBAT.dashWindup && this.dashAge < this.dashLen;
     this.dashK = approach(this.dashK, streak ? 1 : 0, dt / 0.06);
     const dk = this.dashK * this.dashK * (3 - 2 * this.dashK);
     if (dk > 0) {
@@ -586,7 +586,7 @@ export class Player {
       sq = this.seqKind === 'jump' ? (this.seqT < 0.08 ? 1.07 : 1) : this.seqT < 0.06 ? 0.93 : 1;
       if (this.seqT > 0.3) this.seqT = -1;
     }
-    if (this.dashAge >= 0) sq = this.dashAge < COMBAT.dashWindup ? 0.8 : this.dashAge < COMBAT.dashTime ? 0.62 : 1;
+    if (this.dashAge >= 0) sq = this.dashAge < COMBAT.dashWindup ? 0.8 : this.dashAge < this.dashLen ? 0.62 : 1;
     p.squash = sp.squash.step(sq, 260, 18, dt);
 
     // Lean: into the run, into acceleration, back on take-off, forward when dropping; flat against a wall.
@@ -598,7 +598,7 @@ export class Player {
     let leanTarget = leanT;
     if (this.atkT > 0 && COMBAT.attackTime - this.atkT < COMBAT.attackStrike) leanTarget -= 0.22; // coil back before the strike
     if (this.dashAge >= 0 && this.dashAge < COMBAT.dashWindup) leanTarget -= 0.3;
-    else if (this.dashAge >= 0 && this.dashAge < COMBAT.dashTime) leanTarget = 0.75;
+    else if (this.dashAge >= 0 && this.dashAge < this.dashLen) leanTarget = 0.75;
     p.lean = sp.lean.step(leanTarget, 70, 11, dt);
     p.head = sp.head.step(-0.7 * p.lean, 90, 12, dt); // the head stays near level
 
@@ -630,11 +630,11 @@ export class Player {
     // Flare Dash: gather low and back, then stretch flat into the streak, arms swept behind; the springs overshoot on exit.
     if (this.dashAge >= 0) {
       this.dashAge += dt;
-      const streak = this.dashAge >= COMBAT.dashWindup && this.dashAge < COMBAT.dashTime;
+      const streak = this.dashAge >= COMBAT.dashWindup && this.dashAge < this.dashLen;
       if (streak) { aL = aR = -1.9; eL = eR = 0.3; }
-      if (this.dashAge > COMBAT.dashTime + 0.3) this.dashAge = -1;
+      if (this.dashAge > this.dashLen + 0.3) this.dashAge = -1;
     }
-    const dashing = this.dashAge >= 0 && this.dashAge < COMBAT.dashTime;
+    const dashing = this.dashAge >= 0 && this.dashAge < this.dashLen;
     const glow = dashing && this.dashAge >= COMBAT.dashWindup ? 1.4 : 1;
     this.light.intensity = this.lightBase * this.dimK * glow; this.leak.intensity = this.light.intensity * 0.5;
     p.armL = sp.armL.step(aL, armK, armC, dt); p.armR = sp.armR.step(aR, armK, armC, dt);
@@ -671,7 +671,8 @@ export class Player {
   }
 
   /** Starts the Flare Dash pose. dir is the dash direction. */
-  dash(dir: number): void { this.dashAge = 0; this.facing = dir; this.sp.crouch.vel += 0.6; }
+  private dashLen: number = COMBAT.dashTime;
+  dash(dir: number, len: number = COMBAT.dashTime): void { this.dashLen = len; this.dashAge = 0; this.facing = dir; this.sp.crouch.vel += 0.6; }
 
   /** Freezes the pose for hit-stop: the next render shows exactly this tick. */
   freeze(): void { Object.assign(this.prev, this.cur); this.arcPrevX = this.arcX; this.arcPrevY = this.arcY; }
