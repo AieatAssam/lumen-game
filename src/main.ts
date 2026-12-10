@@ -579,7 +579,7 @@ async function runBiome(): Promise<() => void> {
     newGamePlus: () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(saved!.newGamePlus().toJSON())); } catch { /* blocked */ } go(`${location.pathname}?${carry}seed=${seed}&menu=0`); },
     canContinue: () => !!saved,
     resume: () => { menu.close(); gate = true; },
-    quit: () => { save(); go(`${location.pathname}?${carry}seed=${seed}`); }, // the main menu, never straight back into play
+    quit: () => { progression.checkpoint = game.quitPoint(); save(); go(`${location.pathname}?${carry}seed=${seed}`); }, // the main menu, never straight back into play
   }, () => live.device);
   const needTimer = new NeedTimer(); let needShown: Need | null = null, needHp = Infinity, ptNeed: Need | null = null, needPrev: Need | null = null;
   let needUsedAct: GameAction = 'attack', needArcCd = 0, needUsed = false, needHurt = false, needWon = false, needWellWas = false, needPHp = 0;
@@ -1128,6 +1128,7 @@ async function runBiome(): Promise<() => void> {
     let near = false;
     for (const sh of shrines) {
       sh.g.visible = Math.abs(sh.x - game.x) < 90 && sh.when();
+      if (running && !leaving && sh.g.visible && Math.abs(sh.x - game.x) < 1.8) game.reachShrine(sh.x); // reaching it is enough
       if (running && !leaving && wantInteract && !near && sh.g.visible && Math.abs(sh.x - game.x) < 1.8) { near = true; seen.add('shrine'); menu.show('shrine'); }
     }
     const nearSh = shrines.some((sh) => sh.g.visible && Math.abs(sh.x - game.x) < 1.8);

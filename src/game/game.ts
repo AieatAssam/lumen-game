@@ -480,6 +480,16 @@ export class Game {
    * swing, a Nova charge, wall contact, buffered presses, hit-stop) ends here: nothing crosses the death. */
   /** Respawns so far (a tick that caused one ends early). */
   respawns = 0;
+  /** Standing at a shrine makes it the checkpoint (its rest spot, a little past it, counts as crossed). */
+  reachShrine(x: number): void {
+    if (x <= this.checkpoint) return;
+    for (const rx of this.rests) if (rx > this.restPassed && Math.abs(rx - x) < 4) this.restPassed = rx;
+    this.checkpoint = this.safeAt?.(x) ?? x; this.onCheckpoint?.(this.checkpoint);
+  }
+
+  /** On quit: the nearest safe ground already passed, if it is past the checkpoint (never an earlier section). */
+  quitPoint(): number { return Math.max(this.checkpoint, this.safeAt?.(this.safeX) ?? this.safeX); }
+
   respawn(at = this.checkpoint, onY?: number): void {
     this.respawns++;
     const x = at, y = onY ?? this.ground.height(x) + CHAR_FOOT;

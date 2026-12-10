@@ -401,6 +401,35 @@ await scenario('r18 minor: a damaged #run= fragment falls back to the save and t
   check('r18 minor: the game runs and no graphics-reset notice shows', r.t > 0.5 && r.shell === 0, JSON.stringify(r));
 });
 
+await scenario('r19 major: stopping at any shrine makes it the checkpoint; quit and continue resume there', {}, async ({ page, ready, pt }) => {
+  for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core']) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=1&r=shr`); await ready(); await page.waitForTimeout(500);
+    const xs = await pt(() => window.__lumen.pt.shrines.map((s) => s.x));
+    const got = [];
+    for (const sx of xs) { // walk up to it from 6 m back, stop 1.2 m short (inside the 1.8 m the menu opens at)
+      await pt((sx) => { const g = window.__lumen.pt.game; g.respawn(sx - 6); }, sx); await page.waitForTimeout(300);
+      await page.keyboard.down('ArrowRight');
+      await page.waitForFunction((sx) => window.__lumen.pt.game.x >= sx - 1.2, sx, { timeout: 8000 }).catch(() => {});
+      await page.keyboard.up('ArrowRight'); await page.waitForTimeout(400);
+      got.push(await pt(() => { const p = window.__lumen.pt; return { x: p.game.x, cp: p.progression.checkpoint, sx: 0 }; }));
+      got.at(-1).sx = sx;
+    }
+    const bad = got.filter((g) => g.cp < g.sx - 2.5);
+    check(`r19 major ${biome}: each of ${xs.length} shrines is the checkpoint once reached`, xs.length > 0 && bad.length === 0, JSON.stringify(bad.length ? bad : got).slice(0, 300));
+    // Quit at the first shrine and Continue: the run resumes there, not back at the biome's start.
+    const sx = xs.find((x) => x > 20); // the first shrine ahead, on a fresh run: walk up to it, quit, continue
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=1&r=shq`); await ready(); await page.waitForTimeout(500);
+    await pt((sx) => { window.__lumen.pt.game.respawn(sx - 6); }, sx); await page.waitForTimeout(300);
+    await page.keyboard.down('ArrowRight');
+    await page.waitForFunction((sx) => window.__lumen.pt.game.x >= sx - 1.2, sx, { timeout: 8000 }).catch(() => {});
+    await page.keyboard.up('ArrowRight'); await page.waitForTimeout(400);
+    await pt(() => { const p = window.__lumen.pt; p.progression.checkpoint = p.game.quitPoint(); p.save(); });
+    await page.goto(`${base}?menu=0&tier=low&seed=1&r=cont`); await ready(); await page.waitForTimeout(500);
+    const back = await pt(() => ({ x: window.__lumen.pt.game.x, biome: window.__lumen.pt.biome }));
+    check(`r19 major ${biome}: quit at the shrine (x=${sx.toFixed(1)}) continues there`, back.biome === biome && Math.abs(back.x - sx) < 3, JSON.stringify(back));
+  }
+});
+
 await scenario('r13 major 2: a fresh run that walks into the first foes without ever jumping sees Strike before first contact', {}, async ({ page, ready, pt }) => {
   await page.goto(`${base}?menu=0&tier=low&biome=forest&r=nojump`); await ready(); await page.waitForTimeout(800);
   const r = await pt(async () => {
