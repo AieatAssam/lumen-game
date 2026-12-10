@@ -432,6 +432,41 @@ await scenario('r19 major: stopping at any shrine makes it the checkpoint; quit 
   }
 });
 
+await scenario('r21 major 1: Enter on the title never deletes a save without confirmation', { stored: run({ biome: 'core', done: true, bossDown: true, rev: 9, powers: ['dash', 'arc', 'well'] }) }, async ({ page, ready, pt, storedRun }) => {
+  await page.goto(`${base}?tier=low`); await ready();
+  // The finished save: Enter (New Game's position) must open the confirmation, not begin anew.
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+  const raw = await page.evaluate((k) => localStorage.getItem(k), KEY);
+  const confirm = await page.getByRole('button', { name: /Begin anew/ }).count();
+  check('r21 major 1: a finished save survives Enter on the title (the confirm screen opens)', confirm > 0 && raw && raw.includes('"done":true'), JSON.stringify({ confirm, kept: raw?.slice(0, 80) }));
+});
+await scenario('r21 major 1b: an unfinished save survives Enter on the title', { stored: run({ biome: 'peaks', rev: 4 }) }, async ({ page, ready, pt, storedRun }) => {
+  await page.goto(`${base}?tier=low`); await ready();
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+  const raw = await page.evaluate((k) => localStorage.getItem(k), KEY);
+  const confirm = await page.getByRole('button', { name: /Begin anew/ }).count();
+  check('r21 major 1b: an unfinished save survives Enter on the title (Continue is first, confirm one step away)', confirm === 0 && raw && raw.includes('"rev":4'), JSON.stringify({ confirm, kept: raw?.slice(0, 60) }));
+});
+
+await scenario('r21 major 2: a quit while grounded resumes within 5 m, every 5 m in every biome', {}, async ({ page, ready, pt }) => {
+  for (const [biome, seed] of [['city', 2], ['forest', 1], ['city', 1], ['caverns', 1], ['peaks', 1], ['core', 1]]) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=${seed}&r=q5`); await ready(); await page.waitForTimeout(400);
+    const res = await pt(() => {
+      const p = window.__lumen.pt, g = p.game, L = p.level, out = { n: 0, bad: [] };
+      const end = Math.min(L.constructor.indexAt ? 1300 : 1300, 1280);
+      for (let x = 10; x <= end; x += 5) {
+        g.respawn(x); g.x = x; g.phys.teleport(x, L.height(x) + 0.62); g.y = L.height(x) + 0.62; g.phys.contacts = { ...g.phys.contacts, grounded: true };
+        const q = g.quitPoint(), r = p.resumeX(q), dist = Math.abs(r - x);
+        out.n++; if (dist > 5) out.bad.push([x, q, r]);
+      }
+      return out;
+    });
+    check(`r21 major 2 ${biome} seed ${seed}: quit every 5 m (${res.n} samples) resumes within 5 m`, res.n > 20 && res.bad.length === 0, JSON.stringify(res.bad.slice(0, 4)));
+  }
+});
+
 await scenario('r13 major 2: a fresh run that walks into the first foes without ever jumping sees Strike before first contact', {}, async ({ page, ready, pt }) => {
   await page.goto(`${base}?menu=0&tier=low&biome=forest&r=nojump`); await ready(); await page.waitForTimeout(800);
   const r = await pt(async () => {

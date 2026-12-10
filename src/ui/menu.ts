@@ -75,8 +75,12 @@ export class Menu {
       case 'main': return [
         // With a run saved, Continue comes first (the default), and New Game asks before it replaces that run.
         // A finished campaign has nothing to continue (it would replay the ending): New Game Plus is offered instead.
+        // Any New Game over an existing save asks first (its confirm screen's default is Back), finished run or not. A
+        // finished campaign has no Continue (it would replay the ending): New Game Plus is offered instead.
         ...(this.hooks.canContinue() && !this.hooks.canNewGamePlus?.() ? [
           { text: () => 'Continue', act: () => this.hooks.continueGame() },
+          { text: () => 'New Game', act: () => this.go('confirm') },
+        ] : this.hooks.canContinue() ? [
           { text: () => 'New Game', act: () => this.go('confirm') },
         ] : [
           { text: () => 'New Game', act: () => this.hooks.newGame() },

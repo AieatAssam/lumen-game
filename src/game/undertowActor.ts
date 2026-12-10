@@ -50,7 +50,7 @@ export class UndertowActor {
     this.fences = [new LimbRig(FENCE, floor), new LimbRig(FENCE, floor)];
     this.mesh = new THREE.Mesh(bodyGeometry(), proceduralMaterial('char', 0.05, { roughness: 0.55 }, true, this.u));
     this.mesh.castShadow = this.mesh.receiveShadow = true;
-    this.coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 4.5, 4.0) });
+    this.coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 4.5, 4.0), transparent: true, opacity: 0.72, depthWrite: false }); // translucent: the white centre inside it shows through
     // Not one flat teal disc: a white-hot centre burns inside the teal core, so it reads as a light with depth (the bloom
     // gives it its halo).
     this.core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34, 1), this.coreMat);

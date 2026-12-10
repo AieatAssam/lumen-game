@@ -278,7 +278,7 @@ async function runBiome(): Promise<() => void> {
 
   // Debug: ?zoom=<n> narrows the lens to inspect the figure up close (camera distance unchanged).
   const baseFov = camera.fov = 18 / Math.max(1, Number(q.get('zoom') ?? 1) || 1);
-  const startX = demo && q.get('at') === null ? DEMOS[demo].startX : q.get('at') === null && saved?.checkpoint !== undefined ? safeStart(saved.checkpoint) : safeStart(START_X + (Number(q.get('at')) || 0));
+  const startX = demo && q.get('at') === null ? DEMOS[demo].startX : q.get('at') === null && saved?.checkpoint !== undefined ? resumeX(saved.checkpoint) : safeStart(START_X + (Number(q.get('at')) || 0));
   const game = new Game(world.ground, world.player, camera, startX);
   game.speed = speed;
   playtest.clock = () => game.simTime;
@@ -539,6 +539,14 @@ async function runBiome(): Promise<() => void> {
   const ledgeBox = biome === 'forest' ? world.level.chunk(LevelData.indexAt(LEVEL.ledgeX0 + 1)).boxes.find((b) => b.kind === 'step') : undefined;
   const ledgeTop = ledgeBox ? ledgeBox.cy + ledgeBox.hy : Infinity;
   /** Nearest ground at or after x that is not in a pit or inside a block. */
+  // A saved point already on safe footing (a quit from a pool, a bridge's edge) is resumed exactly; only a checkpoint
+  // that is not safe is searched forward.
+  function resumeX(x: number): number {
+    if (!(x >= START_X - 30 && x <= LEVEL_X1 - 4)) return safeStart(x); // out of the level: the start, as safeStart does
+    const p = world.level.pitAt(x);
+    const safe = !p || !!p.shallow || world.level.boxUnder(x, world.level.height(x));
+    return safe ? x : safeStart(x);
+  }
   function safeStart(x: number): number {
     if (!(x >= START_X - 30 && x <= LEVEL_X1 - 4)) x = START_X; // a saved checkpoint outside the level (1e100): the start
     for (let t = x; t < x + 64; t += 0.25) {
@@ -828,7 +836,7 @@ async function runBiome(): Promise<() => void> {
   const ptPx = new Uint8Array(4); let ptLum = -1;
   // Playtest API: what the in-page agent and the harness read (game state, level data, this biome's boss fighter).
   (window.__lumen as unknown as Record<string, unknown>).pt = {
-    game, level: world.level, arena, biome, tier, boss, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
+    game, level: world.level, arena, biome, tier, boss, resumeX, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
     drop, save, load: playtest.load, events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
     music, get leaving() { return leaving; }, get techs() { return [...progression.techs]; }, get promptText() { return promptHUD.text; }, get promptRect() { return promptHUD.rect; }, get promptPx() { return promptHUD.px; }, get tierDue() { return tierDue; }, needMissed: () => [...needTimer.missed], crawlerXs: () => crawlers.list.filter((k) => k.s.mode !== 'dead').map((k) => k.x),
     forcePrompt: (t: string) => { promptHUD.forced = t; },

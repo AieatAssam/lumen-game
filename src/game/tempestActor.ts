@@ -135,7 +135,7 @@ export class TempestActor {
       const w = new THREE.Mesh(wingGeo, wingMat); w.castShadow = true; w.scale.z = side; pivot.add(w);
       this.mesh.add(pivot); this.wings.push(pivot);
     }
-    this.heartMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2, 3, 5), toneMapped: false });
+    this.heartMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2, 3, 5), toneMapped: false, transparent: true, opacity: 0.75, depthWrite: false }); // translucent: the spark inside shows through
     this.heart = new THREE.Mesh(new THREE.IcosahedronGeometry(0.32, 1), this.heartMat);
     this.heart.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.15, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(8, 8, 9), toneMapped: false }))); // a white-hot spark in the cage
     this.legs = new THREE.InstancedMesh(segmentGeometry(), new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.6, metalness: 0.5 }), SEGS);

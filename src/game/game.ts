@@ -491,9 +491,14 @@ export class Game {
 
   /** On quit: the nearest safe ground already passed, if it is past the checkpoint (never an earlier section). */
   quitPoint(): number {
-    const q = this.safeAt?.(this.safeX) ?? this.safeX;
-    return q - this.safeX <= 1.5 ? Math.max(this.checkpoint, q) : this.checkpoint; // a search that jumped a channel ahead: not crossed yet
+    // Grounded on footing recorded as safe: resume exactly there. Otherwise the nearest safe footing within 4 m, behind
+    // or ahead (a pool is ground; a lethal pit is not). Only when neither exists, the checkpoint.
+    const ok = (t: number) => this.footingSafe(t, this.ground.level.height(t) + CHAR_FOOT) && !this.lifts.some((L) => Math.abs(L.l.cx - t) < L.l.hx + 0.3);
+    if (this.phys.contacts.grounded && ok(this.x)) return this.x;
+    for (let d = 0.25; d <= 4; d += 0.25) for (const t of [this.x - d, this.x + d]) if (ok(t)) return t;
+    return this.checkpoint;
   }
+
 
   respawn(at = this.checkpoint, onY?: number): void {
     this.respawns++;
