@@ -205,6 +205,7 @@ export class Player {
   /** Bone transforms at rest, and as this tick's clips left them: every pass of IK and layers starts from one of these,
    *  so nothing accumulates on bones that no clip animates. */
   private rest: [THREE.Object3D, THREE.Quaternion, THREE.Vector3][] = []; private clipPose: [THREE.Quaternion, THREE.Vector3][] = [];
+  private readonly low = runtime.tier === 'low';
   private footRest = 0.08; private minFoot = 0; private readonly frame = new THREE.Object3D(); private readonly frameInv = new THREE.Matrix4();
   private readonly neckY = { value: 1.5 }; private readonly form = { value: 1 };
   /** Pose layers over the clips, each eased 0..1: the dash's streak, the look's pitch and turn, the hurt flinch. */
@@ -281,8 +282,8 @@ export class Player {
     this.procedural = [this.cloakMesh, this.torso, this.neck, this.head, ...this.thigh, ...this.shin, ...this.footM, ...this.upper, ...this.lower];
     this.setLuminance(0.5);
     this.reset(0);
-    // ponytail: Low keeps the procedural figure (no 13.7k-tri skinned hero, no mixer or IK); a tier drop mid-run keeps the hero already loaded.
-    if (typeof window !== 'undefined' && runtime.tier !== 'low') this.loadHero(core);
+    // Low loads a lighter hero (2.5k triangles, two influences) and solves its feet per tick only; a tier change mid-run keeps the model already loaded.
+    if (typeof window !== 'undefined') this.loadHero(core);
   }
 
   private loadHero(core: THREE.ShaderMaterial): void {
@@ -295,7 +296,7 @@ export class Player {
     e += 6.0 * (1.0 - smoothstep(0.0, 0.12, front)) * step(uForm, 0.999);
     gl_FragColor = vec4(c * e * edge`);
     const mat = new THREE.ShaderMaterial({ uniforms: { ...this.coreUniforms, uNeckY: this.neckY, uForm: this.form }, vertexShader: HERO_VERT, fragmentShader: frag });
-    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(new URL('models/hero.glb', document.baseURI).href,
+    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(new URL(this.low ? 'models/hero-low.glb' : 'models/hero.glb', document.baseURI).href,
       (gltf) => this.attachHero(gltf, mat), undefined, (e) => console.warn('hero model failed to load; keeping the procedural figure', e));
   }
 
@@ -543,7 +544,7 @@ export class Player {
     Object.assign(p, newPose(), { rx: x, ry: this.ground.height(x) + CHAR_FOOT, squash: 1, idle: 1, turn: 1, S: 0.3, D: 0.6, armL: 0.06, armR: -0.04, elbowL: 0.15, elbowR: 0.15 });
     for (const L of this.lock) { L.on = false; L.off.set(0, 0, 0); }
     this.facing = 1; this.form.value = 0; this.hurtT = 0; this.dashK = 0;
-    this.solve(p, this.skel);
+    if (!this.mixer) this.solve(p, this.skel);
     this.cloth.reset(this.clothBody(p), { ox: p.rx, oy: p.ry - CHAR_FOOT, facing: 1, turn: TURN });
     Object.assign(this.prev, p); Object.assign(this.view, p);
     this.syncPose(this.view, 0);
@@ -682,7 +683,7 @@ export class Player {
   /** Render frame: interpolates the last two ticks by alpha in [0,1) and writes the meshes. */
   render(alpha: number): void {
     lerpPose(this.view, this.prev, this.cur, alpha);
-    if (this.mixer) { this.rest.forEach(([o], i) => { o.quaternion.copy(this.clipPose[i][0]); o.position.copy(this.clipPose[i][1]); }); this.legIK(this.view, 1 - this.view.air, false); this.layers(0, this.view); } // the feet, for this frame's pose
+    if (this.mixer && !this.low) { this.rest.forEach(([o], i) => { o.quaternion.copy(this.clipPose[i][0]); o.position.copy(this.clipPose[i][1]); }); this.legIK(this.view, 1 - this.view.air, false); this.layers(0, this.view); } // the feet, for this frame's pose
     this.syncPose(this.view, alpha);
   }
 

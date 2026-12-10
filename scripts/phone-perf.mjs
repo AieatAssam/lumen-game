@@ -5,7 +5,7 @@
 import { spawn } from 'node:child_process';
 import { chromium, devices } from 'playwright';
 const PORT = Number(process.env.PORT ?? 4194), CPU = Number(process.env.CPU ?? 4), DEV = process.env.DEVICE ?? 'Pixel 5';
-const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const server = spawn('npx', ['vite', 'preview', ...(process.env.DIST ? ['--outDir', process.env.DIST] : []), '--port', String(PORT), '--strictPort', '--bypass-lock'], { stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise((r) => server.stdout.on('data', (d) => { if (String(d).includes(String(PORT))) r(); }));
 const browser = await chromium.launch({ args: ['--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist'] });
 const ctx = await browser.newContext({ ...devices[DEV] });
@@ -15,7 +15,7 @@ const log = [];
 page.on('console', (m) => { if (m.text().includes('load benchmark')) log.push(m.text()); });
 const go = async () => {
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU });
-  await page.goto(`http://localhost:${PORT}/?menu=0${process.env.BIOME ? `&biome=${process.env.BIOME}` : ''}`);
+  await page.goto(`http://localhost:${PORT}/?menu=0${process.env.TIER ? `&tier=${process.env.TIER}` : ""}${process.env.BIOME ? `&biome=${process.env.BIOME}` : ''}`);
   await page.waitForFunction(() => window.__lumen?.ready, null, { timeout: 600000 });
 };
 await go();
