@@ -2,6 +2,7 @@ import { TUNING } from '../game/controller';
 import { runtime } from './quality';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneRig } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { noiseGLSL } from '../shaders/noise.glsl';
 import { mulberry32 } from '../rng';
@@ -208,7 +209,8 @@ export class Player {
   /** Bone transforms at rest, and as this tick's clips left them: every pass of IK and layers starts from one of these,
    *  so nothing accumulates on bones that no clip animates. */
   private rest: [THREE.Object3D, THREE.Quaternion, THREE.Vector3][] = []; private clipPose: [THREE.Quaternion, THREE.Vector3][] = [];
-  private readonly low = runtime.tier === 'low'; private onGround = true;
+  private readonly low = runtime.tier === 'low';
+  private ghost: { root: THREE.Group; form: { value: number }; bones: THREE.Object3D[] } | null = null; private onGround = true;
   /** Each foot as last drawn (world): a foot that plants is held there, not where this tick would put it. */
   private drawn: (THREE.Vector3 | null)[] = [null, null];
   private footRest = 0.08; private minFoot = 0; private readonly frame = new THREE.Object3D(); private readonly frameInv = new THREE.Matrix4();
@@ -337,6 +339,12 @@ export class Player {
       this.mixer.update(0); // no bind pose on the first frame, even before the first tick
       for (const o of this.procedural) if (o !== this.cloakMesh) o.visible = false;
       this.group.add(root);
+      // The body left behind at a death: a frozen copy of the figure that burns away into light, top first.
+      const ghost = cloneRig(root) as THREE.Group, gmat = (mat as THREE.ShaderMaterial).isShaderMaterial ? (mat as THREE.ShaderMaterial).clone() : mat;
+      ghost.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).material = gmat; });
+      ghost.visible = false; ghost.matrixAutoUpdate = false;
+      this.ghost = { root: ghost, form: (gmat as THREE.ShaderMaterial).uniforms?.uForm ?? { value: 1 }, bones: [] };
+      ghost.traverse((o) => { if ((o as THREE.Bone).isBone) this.ghost!.bones.push(o); });
       this.boneSkeleton();
     }
   }
@@ -586,6 +594,14 @@ export class Player {
   reset(x: number): void {
     const p = this.cur;
     Object.assign(p, newPose(), { rx: x, ry: this.ground.height(x) + CHAR_FOOT, squash: 1, idle: 1, turn: 1, S: 0.3, D: 0.6, armL: 0.06, armR: -0.04, elbowL: 0.15, elbowR: 0.15 });
+    const g = this.ghost;
+    if (g && this.drawn[0] && this.group.parent) { // a respawn, not the first placement: leave the old body to burn away
+      this.hero!.updateMatrixWorld(true);
+      this.rest.forEach(([o], i) => { g.bones[i].quaternion.copy(o.quaternion); g.bones[i].position.copy(o.position); });
+      g.root.matrix.copy(this.hero!.matrixWorld); g.root.matrixWorldNeedsUpdate = true;
+      if (g.root.parent !== this.group.parent) this.group.parent.add(g.root);
+      g.root.visible = true; g.form.value = 1;
+    }
     for (const L of this.lock) { L.on = false; L.wait = false; L.off.set(0, 0, 0); }
     this.drawn = [null, null];
     this.facing = 1; this.form.value = 0; this.hurtT = 0; this.dashK = 0;
@@ -701,6 +717,7 @@ export class Player {
     // Cloak hangs from this tick's skeleton, collides with it, the ground and the walls.
     if (!this.mixer) this.solve(p, this.skel); // the hero's joints come from its bones instead
     if (this.mixer) {
+      if (this.ghost?.root.visible) { const f = this.ghost.form; f.value = Math.max(0, f.value - dt / 0.7); if (f.value <= 0) this.ghost.root.visible = false; }
       this.hurtT = Math.max(0, this.hurtT - dt); this.form.value = Math.min(1, this.form.value + dt / 0.7);
       this.onGround = s.grounded; this.animate(dt, s); this.legIK(p, (1 - p.air)); this.layers(dt, p); this.boneSkeleton();
     }
