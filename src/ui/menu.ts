@@ -233,6 +233,15 @@ export class Menu {
       b.addEventListener('click', () => { this.sel = i; this.handle('confirm'); });
       this.root.appendChild(b);
       this.buttons.push(b);
+      // A volume: − and + beside it, 48 px targets, so a pointer or a touch can turn it down as well as up.
+      if (item.adjust && enabled) for (const d of [-1, 1] as const) {
+        const pm = document.createElement('button'); pm.tabIndex = -1; pm.textContent = d < 0 ? '−' : '+';
+        pm.setAttribute('aria-label', `${d < 0 ? 'Lower' : 'Raise'} ${item.text()}`); pm.dataset.adjust = String(d); pm.dataset.i = String(i);
+        const px = Math.min(this.w - 52, Math.max(4, d < 0 ? cx - this.rects[i].w / 2 - 52 : cx + this.rects[i].w / 2 + 4));
+        pm.style.cssText = `position:absolute;left:${px}px;top:${y - 24}px;width:48px;height:48px;font:600 28px Georgia,serif;color:#ffd9a0;background:rgba(20,12,6,0.35);border:1px solid rgba(255,190,120,0.45);border-radius:24px;padding:0;cursor:pointer;pointer-events:auto;touch-action:manipulation;`;
+        pm.addEventListener('click', () => { this.sel = i; item.adjust!(d); });
+        this.root.appendChild(pm); this.buttons.push(pm);
+      }
     });
     this.markFocus();
     this.addHint();

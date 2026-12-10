@@ -188,5 +188,25 @@ for (const vp of [{ width: 320, height: 568 }, { width: 390, height: 844 }, { wi
   check(`r11 major 2 ${vp.width}x${vp.height}: all ${n} prompt lines fit on screen, clear of the buttons, at 12 px or more`, bad.length === 0, bad.slice(0, 4).join(' | '));
   await ctx.close();
 }
+// Review 20 major: on a phone, a tap can set Music and Effects to every value from 0 to 100 (− and + at 44 px or more).
+{
+  const ctx = await browser.newContext({ ...devices['iPhone 13'], viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  await page.goto(`http://localhost:${PORT}/?tier=low&screen=settings&r=vol`);
+  await page.waitForFunction(() => window.__lumen?.ready && window.__lumen.pt, null, { timeout: 120000 }); await page.waitForTimeout(800);
+  for (const which of ['music', 'effects']) {
+    const idx = await page.evaluate((w) => window.__lumen.pt.menu.items?.findIndex((it) => it.text().toLowerCase().startsWith(w)), which);
+    const btn = async (d) => { const r = await page.locator(`button[data-adjust="${d}"][data-i="${idx}"]`).boundingBox(); return r; };
+    const seen = new Set(), sizes = [];
+    const get = () => page.evaluate((w) => Math.round(window.__lumen.pt.music.getSettings()[w] * 100), which);
+    for (const d of [-1, 1]) for (let k = 0; k < 24; k++) {
+      const r = await btn(d); if (!r) break; sizes.push(Math.min(r.width, r.height));
+      await page.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2); await page.waitForTimeout(40); seen.add(await get());
+    }
+    const all = Array.from({ length: 21 }, (_, i) => i * 5).every((v) => seen.has(v));
+    check(`r20 major ${which}: taps reach every value 0..100 in 5 % steps, targets >= 44 px`, all && sizes.length > 0 && Math.min(...sizes) >= 44, JSON.stringify({ idx, seen: [...seen].sort((a, b) => a - b), min: Math.min(...sizes) }));
+  }
+  await ctx.close();
+}
 await browser.close(); server.kill();
 process.exit(failed ? 1 : 0);

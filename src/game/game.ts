@@ -417,7 +417,8 @@ export class Game {
     this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit);
     if (this.boss && !('nova' in this.boss)) this.boss.arcTargets(T, this.onEnemyHit);
     for (const t of T) if (Math.hypot(t.x - w.x, t.y - w.y) <= w.r) t.hit(dmg, Math.sign(t.x - w.x) || this.facing, id);
-    if (this.boss && 'nova' in this.boss) this.bossArea(w.x, w.y, w.r, dmg, id, false); // the Heart by its own rule; every other boss by the circle above (a swing across x±r reached past it)
+    // The Heart by its own rule; any other boss only when its heart is inside the circle (a swing across x±r reached past it).
+    if (this.boss && ('nova' in this.boss || Math.abs(this.boss.s.x - w.x) <= w.r)) this.bossArea(w.x, w.y, w.r, dmg, id, false);
     if (this.wellLevel >= 3) { this.shield = WELL.shield; this.shieldT = WELL.shieldTime; }
     this.hitStop = Math.max(this.hitStop, 0.07); this.trauma = Math.min(1, this.trauma + 0.6);
     this.onWell?.('boom', w.x, w.y);
