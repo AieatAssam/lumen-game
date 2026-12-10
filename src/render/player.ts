@@ -67,6 +67,8 @@ const HERO_VERT = /* glsl */ `
     gl_Position = projectionMatrix * mv;
   }`;
 const HERO_H = 1.98; // standing height of the model, feet to crown
+const HERO_CLIPS = ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'strike', 'hurt'] as const;
+const HERO_BONES = ['DEF-hips', 'DEF-neck', 'DEF-head', 'DEF-spine001', 'DEF-spine003', ...['L', 'R'].flatMap((s) => ['thigh', 'shin', 'foot', 'toe', 'upper_arm', 'forearm', 'hand'].map((b) => `DEF-${b}${s}`))];
 type Clip = 'idle' | 'walk' | 'run' | 'jump' | 'fall' | 'land' | 'strike' | 'dash' | 'wallslide' | 'hurt';
 
 // The swing's arc of light: a ring sector whose brightness trails behind a moving head, fading to nothing.
@@ -197,6 +199,12 @@ export class Player {
   /** Locomotion: one phase shared by walk and run, advanced by ground distance; metres per cycle of each clip. */
   private phase = 0; private walkDist = 1; private runDist = 1;
   private model: THREE.Object3D | null = null; private modelY = 0;
+  /** Foot locks: on while the foot is planted, its world position, and the offset left to ease out after release. */
+  private lock = [0, 1].map(() => ({ on: false, w: new THREE.Vector3(), off: new THREE.Vector3() }));
+  /** Bone transforms at rest, and as this tick's clips left them: every pass of IK and layers starts from one of these,
+   *  so nothing accumulates on bones that no clip animates. */
+  private rest: [THREE.Object3D, THREE.Quaternion, THREE.Vector3][] = []; private clipPose: [THREE.Quaternion, THREE.Vector3][] = [];
+  private footRest = 0.08; private minFoot = 0; private readonly frame = new THREE.Object3D(); private readonly frameInv = new THREE.Matrix4();
   private readonly neckY = { value: 1.5 }; private readonly form = { value: 1 };
   /** Pose layers over the clips, each eased 0..1: the dash's streak, the look's pitch and turn, the hurt flinch. */
   private dashK = 0; private lookP = new Spring(); private lookY = new Spring(); private lookAt: V2 | null = null; private hurtT = 0;
@@ -285,8 +293,17 @@ export class Player {
     e += 6.0 * (1.0 - smoothstep(0.0, 0.12, front)) * step(uForm, 0.999);
     gl_FragColor = vec4(c * e * edge`);
     const mat = new THREE.ShaderMaterial({ uniforms: { ...this.coreUniforms, uNeckY: this.neckY, uForm: this.form }, vertexShader: HERO_VERT, fragmentShader: frag });
-    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(new URL('models/hero.glb', document.baseURI).href, (gltf) => {
+    new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(new URL('models/hero.glb', document.baseURI).href,
+      (gltf) => this.attachHero(gltf, mat), undefined, (e) => console.warn('hero model failed to load; keeping the procedural figure', e));
+  }
+
+  /** Puts a loaded hero in place of the procedural figure. An asset missing a clip or bone is refused (the fallback stays). */
+  attachHero(gltf: { scene: THREE.Group; animations: THREE.AnimationClip[] }, mat: THREE.Material = new THREE.MeshBasicMaterial()): void {
+    {
       const model = gltf.scene;
+      const names = new Set<string>(); model.traverse((o) => names.add(o.name));
+      const missing = [...HERO_CLIPS.filter((c) => !gltf.animations.some((a) => a.name === c)), ...HERO_BONES.filter((b) => !names.has(b))];
+      if (missing.length) { console.warn('hero model is missing', missing.join(', '), '; keeping the procedural figure'); return; }
       model.traverse((o) => { if ((o as THREE.Mesh).isMesh) { const m = o as THREE.Mesh; m.material = mat; m.frustumCulled = false; m.renderOrder = 2; } });
       model.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(model);
@@ -298,19 +315,22 @@ export class Player {
       this.model = model; this.modelY = model.position.y;
       this.mixer = new THREE.AnimationMixer(model);
       // three strips the dots from node names (DEF-shin.L -> DEF-shinL): key the bones by their original names
-      model.traverse((o) => { this.bones[o.name] = o; });
+      model.traverse((o) => { this.bones[o.name] = o; if ((o as THREE.Bone).isBone) this.rest.push([o, o.quaternion.clone(), o.position.clone()]); });
+      this.clipPose = this.rest.map(([, q, v]) => [q.clone(), v.clone()]);
       for (const c of gltf.animations) { const a = this.mixer.clipAction(c); a.play(); a.setEffectiveWeight(0); this.actions.set(c.name as Clip, a); this.weights.set(c.name as Clip, 0); }
       for (const c of ['jump', 'land', 'strike'] as Clip[]) { const a = this.actions.get(c); if (a) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } }
       for (const c of ['walk', 'run'] as Clip[]) this.actions.get(c)!.timeScale = 0; // timed by the phase, not the clock
       this.hero = root;
+      this.minFoot = Infinity;
       this.walkDist = this.strideOf('walk'); this.runDist = this.strideOf('run');
+      this.footRest = this.minFoot; // a foot this close to its lowest point in the gait is on the ground
       this.weights.set('idle', 1); this.clip = 'idle';
       this.actions.get('idle')!.setEffectiveWeight(1);
       this.mixer.update(0); // no bind pose on the first frame, even before the first tick
       for (const o of this.procedural) if (o !== this.cloakMesh) o.visible = false;
       this.group.add(root);
       this.boneSkeleton();
-    }, undefined, (e) => console.warn('hero model failed to load; keeping the procedural figure', e));
+    }
   }
 
   /** Reads the skeleton's joints off the posed hero, in the figure's local frame (index 0 is the far side). */
@@ -334,20 +354,22 @@ export class Player {
 
   /** Ground covered in one cycle of a locomotion clip: how far the planted (lower) foot travels back. */
   private strideOf(c: Clip): number {
-    const a = this.actions.get(c)!, root = this.hero!, n = 120, T = a.getClip().duration;
-    const l = new THREE.Vector3(), r = new THREE.Vector3();
+    const a = this.actions.get(c)!, root = this.hero!, n = 240, T = a.getClip().duration;
+    const v = new THREE.Vector3(), feet: { x: number; y: number }[][] = [[], []];
     a.setEffectiveWeight(1);
-    let back = 0, prevX = 0, prevSide = -1;
     for (let i = 0; i <= n; i++) {
       a.time = (i / n) * T; this.mixer!.update(0); root.updateMatrixWorld(true);
       this.invRoot.copy(root.matrixWorld).invert();
-      this.rel('DEF-footL', l); this.rel('DEF-footR', r);
-      const side = l.y < r.y ? 0 : 1, x = side ? r.x : l.x;
-      if (side === prevSide) back += Math.max(0, prevX - x);
-      prevSide = side; prevX = x;
+      ['DEF-footL', 'DEF-footR'].forEach((b, k) => { this.rel(b, v); feet[k].push({ x: v.x, y: v.y }); });
     }
     a.setEffectiveWeight(0); a.time = 0;
-    return Math.max(0.3, back);
+    // Ground speed of the clip = how fast a planted foot moves back: summed over the samples where a foot is down,
+    // per unit of phase in contact. One cycle covers that speed times one whole phase.
+    const low = Math.min(...feet.flat().map((s) => s.y));
+    this.minFoot = Math.min(this.minFoot, low);
+    let dx = 0, dp = 0;
+    for (const f of feet) for (let i = 1; i <= n; i++) if (f[i].y < low + 0.035 && f[i - 1].y < low + 0.035) { dx += f[i - 1].x - f[i].x; dp += 1 / n; }
+    return Math.max(0.3, dp > 0 ? dx / dp : 1);
   }
 
   /** Picks the clips for this tick from the movement state and crossfades to them. Walk and run share one phase
@@ -360,7 +382,7 @@ export class Player {
     else if (s.wallSliding) want = 'fall'; // the airborne clip, with the back arm reaching up the wall (see layers)
     else if (!s.grounded) want = s.vy > 0.5 && this.clip !== 'fall' ? 'jump' : 'fall';
     else if (this.seqKind === 'land' && this.seqT >= 0 && this.seqT < 0.2 && v < 1) want = 'land';
-    else want = v > 0.25 ? 'loco' : 'idle';
+    else want = v > 0.04 ? 'loco' : 'idle'; // the walk steps down to a crawl: its phase follows the ground covered
     const dashing = this.dashAge >= 0 && this.dashAge < COMBAT.dashTime;
     if (dashing) want = 'loco'; // the dash is a full sprint, stretched by the squash
     const runK = dashing ? 1 : sstep(v, 1.6, 3.8);
@@ -379,29 +401,68 @@ export class Player {
       const w = approach(this.weights.get(c)!, target, dt / (fast ? 0.05 : 0.15));
       this.weights.set(c, w); a.setEffectiveWeight(w);
     }
+    for (const [o, q, v] of this.rest) { o.quaternion.copy(q); o.position.copy(v); }
     this.mixer!.update(dt);
+    this.rest.forEach(([o], i) => { this.clipPose[i][0].copy(o.quaternion); this.clipPose[i][1].copy(o.position); });
   }
 
-  /** Plants the model's feet on the ground under each of them: the pelvis drops to the lower foot and two-bone IK
-   *  bends the other leg up to its own ground, in the root's unmirrored frame. k fades it out in the air. */
-  private legIK(p: Pose, k: number): void {
+  /** Plants the model's feet. The pelvis drops to the lower foot's ground and sinks on a landing. A foot that touches down
+   *  is locked where it landed, in world space, and held there by two-bone IK until the clip lifts it (or the leg
+   *  would overstretch); a released foot eases back to the clip. Feet out of contact are lifted to their own ground.
+   *  Each tick decides the locks (commit); each frame solves again for the interpolated pose without changing them, so a
+   *  planted foot holds between ticks too. */
+  private legIK(p: Pose, k: number, commit = true): void {
     const model = this.model!, root = this.hero!;
     model.position.y = this.modelY;
-    if (k <= 0.001) return;
-    const dip = Math.max(0, p.crouch) * 0.8; // a landing sinks into the knees
     root.updateMatrixWorld(true);
     this.invRoot.copy(root.matrixWorld).invert();
-    const originY = p.ry - CHAR_FOOT, tau = Math.sign(p.turn) || 1;
-    const groundAt = (lx: number) => this.surface(p.rx + lx * tau * Math.cos(TURN), originY) - originY;
+    this.place(p, this.frame); this.frame.updateMatrix();
+    const G = this.frame.matrix, Gi = this.frameInv.copy(G).invert();
+    const originY = p.ry - CHAR_FOOT;
     const f = [this.rel('DEF-footL', new THREE.Vector3()), this.rel('DEF-footR', new THREE.Vector3())];
-    const d = f.map((v) => THREE.MathUtils.clamp(groundAt(v.x), -0.4, 0.4));
-    const drop = Math.max(0, -Math.min(d[0], d[1])) * k;
-    model.position.y = this.modelY - drop - dip * k;
+    const groundAt = (v: THREE.Vector3) => { const w = v.clone().applyMatrix4(G); return this.surface(w.x, originY) - originY; };
+    const d = f.map((v) => k > 0.001 ? THREE.MathUtils.clamp(groundAt(v), -0.4, 0.4) : 0);
+    const dip = Math.max(0, p.crouch) * 0.8 * k;
+    const base = Math.max(0, -Math.min(d[0], d[1])) * k + dip;
+    let drop = base;
+    // A held foot (locked, or released and still easing back) the leg cannot reach pulls the pelvis down until it can (the leg never straightens past 99%).
+    (['L', 'R'] as const).forEach((side, i) => {
+      const L = this.lock[i];
+      if (!L.on && L.off.lengthSq() < 1e-6) return;
+      const want = L.on ? this.held(L.w, f[i], d[i] * k, G, Gi) : f[i].clone().add(L.off), hip = this.rel(`DEF-thigh${side}`, new THREE.Vector3()), knee = this.rel(`DEF-shin${side}`, new THREE.Vector3());
+      const len = (hip.distanceTo(knee) + knee.distanceTo(f[i])) * 0.99, dx = want.x - hip.x, dz = want.z - hip.z;
+      drop = Math.max(drop, (hip.y - want.y) - Math.sqrt(Math.max(0, len * len - dx * dx - dz * dz)));
+    });
+    drop = Math.min(drop, base + 0.3); // never more than a deep knee bend's worth: past that the foot lets go (below)
+    model.position.y = this.modelY - drop;
     root.updateMatrixWorld(true);
     (['L', 'R'] as const).forEach((side, i) => {
-      const lift = (d[i] + Math.max(0, -Math.min(d[0], d[1])) + dip) * k;
-      if (lift > 0.005) this.twoBoneIK(this.bones[`DEF-thigh${side}`], this.bones[`DEF-shin${side}`], this.bones[`DEF-foot${side}`], lift);
+      const L = this.lock[i];
+      const cur = this.rel(`DEF-foot${side}`, new THREE.Vector3());
+      const delta = new THREE.Vector3(0, (d[i] * k + drop), 0); // free foot: lifted onto its own ground
+      if (!L.on) delta.add(L.off);
+      const shown = cur.y + delta.y - d[i] * k; // the shown foot's height over its own ground
+      // Down when the shown foot reaches the ground; up only once the clip's foot is well clear (the heel peels in between).
+      const contact = k > 0.5 && (L.on ? f[i].y < this.footRest + 0.08 : shown < this.footRest + 0.05);
+      if (commit && contact && !L.on) { L.on = true; L.off.set(0, 0, 0); L.w.copy(cur).add(delta).applyMatrix4(G); } // locked where it is shown
+      if (L.on) {
+        delta.subVectors(this.held(L.w, cur, d[i] * k + drop, G, Gi), cur);
+        if (commit && (!contact || Math.hypot(delta.x, delta.z) > 0.5)) { L.on = false; L.off.set(delta.x, 0, delta.z); } // height is the clip's already (held() follows it)
+      }
+      if (commit && !L.on) { // height first, so the heel peels with the clip; along the ground only once the clip's foot is in its swing
+        const clear = sstep(f[i].y, this.footRest + 0.08, this.footRest + 0.16);
+        L.off.y *= 0.75; L.off.x *= 1 - 0.25 * clear; L.off.z *= 1 - 0.25 * clear;
+      }
+      if (delta.lengthSq() > 2.5e-5) this.twoBoneIK(this.bones[`DEF-thigh${side}`], this.bones[`DEF-shin${side}`], this.bones[`DEF-foot${side}`], delta);
     });
+  }
+
+  /** Root-frame target for a locked foot: its locked world x and z (the turn mixes depth into world x), its height
+   *  from the clip plus `lift`, so the heel still peels while the foot holds its place. */
+  private held(w: THREE.Vector3, clip: THREE.Vector3, lift: number, G: THREE.Matrix4, Gi: THREE.Matrix4): THREE.Vector3 {
+    const t = clip.clone(); t.y += lift; t.applyMatrix4(G);
+    t.x = w.x; t.z = w.z;
+    return t.applyMatrix4(Gi);
   }
 
   /** Rotates a bone by `angle` about a root-frame axis (z: in the figure's plane, + tips +x up; y: turns +x away from the eye). */
@@ -447,27 +508,29 @@ export class Player {
     this.hurtT = 0.3; this.sp.lean.vel -= 2.5 * Math.sign((this.cur.rx - fromX) * this.facing || 1); this.sp.crouch.vel += 0.4;
   }
 
-  /** Raises the foot of a thigh-shin-foot chain by `lift` (root-local up), keeping the knee in its plane. */
-  private twoBoneIK(a: THREE.Object3D, b: THREE.Object3D, c: THREE.Object3D, lift: number): void {
+  /** Moves the foot of a thigh-shin-foot chain by `delta` (root frame), keeping the knee in its plane. */
+  private twoBoneIK(a: THREE.Object3D, b: THREE.Object3D, c: THREE.Object3D, delta: THREE.Vector3): void {
     const A = this.rel(a.name, new THREE.Vector3()), B = this.rel(b.name, new THREE.Vector3()), C = this.rel(c.name, new THREE.Vector3());
-    const T = C.clone(); T.y += lift;
+    const T = C.clone().add(delta);
     const lab = B.distanceTo(A), lcb = C.distanceTo(B), lat = THREE.MathUtils.clamp(T.distanceTo(A), 0.01, lab + lcb - 0.001);
     const ang = (u: THREE.Vector3, w: THREE.Vector3) => Math.acos(THREE.MathUtils.clamp(u.clone().normalize().dot(w.clone().normalize()), -1, 1));
     const AC = C.clone().sub(A), AB = B.clone().sub(A), BA = A.clone().sub(B), BC = C.clone().sub(B), AT = T.clone().sub(A);
     const acab0 = ang(AC, AB), babc0 = ang(BA, BC);
     const acab1 = Math.acos(THREE.MathUtils.clamp((lcb * lcb - lab * lab - lat * lat) / (-2 * lab * lat), -1, 1));
     const babc1 = Math.acos(THREE.MathUtils.clamp((lat * lat - lab * lab - lcb * lcb) / (-2 * lab * lcb), -1, 1));
-    const ax0 = AC.clone().cross(AB).normalize(), ax1 = AC.clone().cross(AT).normalize();
+    const ax0 = AC.clone().cross(AB).normalize();
     if (ax0.lengthSq() < 0.5) return;
     const r0 = new THREE.Quaternion().setFromAxisAngle(ax0, acab1 - acab0);
     const r1 = new THREE.Quaternion().setFromAxisAngle(ax0, babc1 - babc0);
-    const r2 = ax1.lengthSq() > 0.5 ? new THREE.Quaternion().setFromAxisAngle(ax1, ang(AC, AT)) : new THREE.Quaternion();
     // A rotation r in the root frame, applied to a bone: local *= inv(g) * r * g, g the bone's root-frame rotation.
     const relQ = (o: THREE.Object3D) => { const m = new THREE.Matrix4().multiplyMatrices(this.invRoot, o.matrixWorld); const q = new THREE.Quaternion(); m.decompose(new THREE.Vector3(), q, new THREE.Vector3()); return q; };
     const ga = relQ(a), gb = relQ(b), gc0 = relQ(c);
     const apply = (o: THREE.Object3D, g: THREE.Quaternion, r: THREE.Quaternion) => o.quaternion.multiply(g.clone().invert().multiply(r).multiply(g));
-    apply(a, ga, r0); apply(b, gb, r1); apply(a, ga, r2);
+    apply(a, ga, r0); apply(b, gb, r1);
     a.updateMatrixWorld(true);
+    // Then swing the whole leg about the hip so the (now correctly long) hip-foot line points at the target.
+    const AC2 = this.rel(c.name, new THREE.Vector3()).sub(A), ax1 = AC2.clone().cross(AT).normalize();
+    if (ax1.lengthSq() > 0.5) { apply(a, relQ(a), new THREE.Quaternion().setFromAxisAngle(ax1, ang(AC2, AT))); a.updateMatrixWorld(true); }
     // The foot keeps its root-frame rotation: flat on the ground, not tilted by the knee's new bend.
     c.quaternion.multiply(relQ(c).invert().multiply(gc0));
   }
@@ -476,6 +539,7 @@ export class Player {
   reset(x: number): void {
     const p = this.cur;
     Object.assign(p, newPose(), { rx: x, ry: this.ground.height(x) + CHAR_FOOT, squash: 1, idle: 1, turn: 1, S: 0.3, D: 0.6, armL: 0.06, armR: -0.04, elbowL: 0.15, elbowR: 0.15 });
+    for (const L of this.lock) { L.on = false; L.off.set(0, 0, 0); }
     this.facing = 1; this.form.value = 0; this.hurtT = 0; this.dashK = 0;
     this.solve(p, this.skel);
     this.cloth.reset(this.clothBody(p), { ox: p.rx, oy: p.ry - CHAR_FOOT, facing: 1, turn: TURN });
@@ -587,7 +651,7 @@ export class Player {
     }
 
     // Cloak hangs from this tick's skeleton, collides with it, the ground and the walls.
-    this.solve(p, this.skel);
+    if (!this.mixer) this.solve(p, this.skel); // the hero's joints come from its bones instead
     if (this.mixer) {
       this.hurtT = Math.max(0, this.hurtT - dt); this.form.value = Math.min(1, this.form.value + dt / 0.7);
       this.animate(dt, s); this.legIK(p, (1 - p.air)); this.layers(dt, p); this.boneSkeleton();
@@ -615,6 +679,7 @@ export class Player {
   /** Render frame: interpolates the last two ticks by alpha in [0,1) and writes the meshes. */
   render(alpha: number): void {
     lerpPose(this.view, this.prev, this.cur, alpha);
+    if (this.mixer) { this.rest.forEach(([o], i) => { o.quaternion.copy(this.clipPose[i][0]); o.position.copy(this.clipPose[i][1]); }); this.legIK(this.view, 1 - this.view.air, false); this.layers(0, this.view); } // the feet, for this frame's pose
     this.syncPose(this.view, alpha);
   }
 
@@ -703,12 +768,17 @@ export class Player {
     };
   }
 
-  private syncPose(p: Pose, alpha: number): void {
-    this.group.position.set(p.rx, p.ry - CHAR_FOOT, 0);
+  /** The figure's placement for a pose: at the feet, turned, squashed about the feet; the turn flattens through the profile. */
+  private place(p: Pose, o: THREE.Object3D): void {
+    o.position.set(p.rx, p.ry - CHAR_FOOT, 0);
     const sq = 1 / Math.sqrt(p.squash);
     const tau = Math.abs(p.turn) < 0.04 ? 0.04 * (Math.sign(p.turn) || 1) : p.turn;
-    this.group.rotation.y = TURN * p.turn;
-    this.group.scale.set(tau * sq, p.squash, sq); // squash about the feet; the turn flattens through the profile
+    o.rotation.set(0, TURN * p.turn, 0);
+    o.scale.set(tau * sq, p.squash, sq);
+  }
+
+  private syncPose(p: Pose, alpha: number): void {
+    this.place(p, this.group);
     const k = this.skel;
     if (!this.hero) this.solve(p, k);
     const setSeg = (m: THREE.Mesh, a: V2, b: V2, z: number) => {
