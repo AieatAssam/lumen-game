@@ -28,7 +28,7 @@ const K_AIR = 0.995, K_AIR_Y = 0.998; // air drag on world motion: how far the c
 
 export interface Capsule { ax: number; ay: number; az: number; bx: number; by: number; bz: number; r: number }
 /** Body pose the cloak hangs from, in the figure's local frame. */
-export interface ClothBody { hipX: number; hipY: number; lean: number; head: number; colliders: Capsule[]; /** Scales the drape memory (raised in the air so the skirt does not bunch up). */ shapeK: number }
+export interface ClothBody { hipX: number; hipY: number; lean: number; head: number; colliders: Capsule[]; /** Scales the drape memory (raised in the air so the skirt does not bunch up). */ shapeK: number; /** Hip-to-shoulder length over the drape's own (a longer torso lifts the shoulders and hood). */ torsoK?: number }
 /** World placement of the local frame: origin, and facing (+1 or -1). The local frame is turned by `turn` about y. */
 export interface ClothFrame { ox: number; oy: number; facing: number; turn: number }
 
@@ -119,8 +119,8 @@ export class Cloth {
 
   /** Rest drape posed on the body: rotated by the lean about the hip (hood also by the head), moved with the hip. */
   private target(i: number, body: ClothBody, out: THREE.Vector3): THREE.Vector3 {
-    const rx = this.rest[i * 3], ry = this.rest[i * 3 + 1] - HIP_REST, rz = this.rest[i * 3 + 2];
-    const a = body.lean + (ry > 0.62 ? body.head * 0.6 : 0);
+    const rx = this.rest[i * 3], ry0 = this.rest[i * 3 + 1] - HIP_REST, ry = ry0 > 0 ? ry0 * (body.torsoK ?? 1) : ry0, rz = this.rest[i * 3 + 2];
+    const a = body.lean + (ry0 > 0.62 ? body.head * 0.6 : 0);
     const c = Math.cos(a), s = Math.sin(a);
     return out.set(body.hipX + rx * c + ry * s, HIP_REST + (body.hipY - HIP_REST) + -rx * s + ry * c, rz);
   }

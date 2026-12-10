@@ -23,6 +23,7 @@ export function disposeScene(root: THREE.Object3D, seen = new Set<object>()): vo
     const light = o as THREE.DirectionalLight;
     if (light.shadow?.map) { light.shadow.map.dispose(); light.shadow.map = null as never; }
     if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose();
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh) (o as THREE.SkinnedMesh).skeleton.dispose(); // its bone texture
   });
   const sc = root as THREE.Scene;
   if (sc.background instanceof THREE.Texture) sc.background.dispose();

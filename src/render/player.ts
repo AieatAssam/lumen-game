@@ -32,14 +32,14 @@ const CORE_VERT = /* glsl */ `
     gl_Position = projectionMatrix * mv;
   }`;
 const CORE_FRAG = /* glsl */ `
-  uniform vec3 uHot, uEdge; uniform float uTime;
+  uniform vec3 uHot, uEdge, uChest; uniform float uTime;
   varying vec3 vN; varying vec3 vV; varying vec3 vL;
   void main() {
     float f = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0);
     float body = smoothstep(0.0, 1.0, f);
     float flow = fbm(vL * vec3(9.0, 2.2, 9.0) + vec3(0.0, -uTime * 0.7, 0.0), 4) * 0.5 + 0.5;
     float veins = pow(max(0.0, 1.0 - abs(snoise(vL * vec3(11.0, 3.0, 11.0) + vec3(0.0, -uTime, 0.0)))), 12.0);
-    float hot = exp(-length((vL - vec3(0.0, 1.22, 0.04)) * vec3(1.0, 0.6, 1.0)) * 5.0);
+    float hot = exp(-length((vL - uChest) * vec3(1.0, 0.6, 1.0)) * 5.0);
     float e = pow(body, 2.5) * (0.1 + 1.2 * flow * flow + 1.6 * veins) + hot * body * 2.5;
     vec3 c = mix(uEdge, uHot, clamp(hot * 2.0 + veins * 0.5, 0.0, 1.0));
     // Opaque, so crossing limbs never sum to a white blob: each form keeps a dim, cool turning edge that reads
@@ -67,7 +67,7 @@ const HERO_VERT = /* glsl */ `
     gl_Position = projectionMatrix * mv;
   }`;
 const HERO_H = 1.72; // standing height of the model, feet to crown
-type Clip = 'idle' | 'run' | 'jump' | 'fall' | 'land' | 'strike' | 'dash' | 'wallslide';
+type Clip = 'idle' | 'walk' | 'run' | 'jump' | 'fall' | 'land' | 'strike' | 'dash' | 'wallslide';
 
 // The swing's arc of light: a ring sector whose brightness trails behind a moving head, fading to nothing.
 const ARC_VERT = /* glsl */ `varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
@@ -153,6 +153,7 @@ export class Player {
     uHot: { value: new THREE.Color() },
     uEdge: { value: new THREE.Color() },
     uInvGroup: { value: new THREE.Matrix4() },
+    uChest: { value: new THREE.Vector3(0, 1.22, 0.04) },
     uTime: worldUniforms.uTime,
   };
   private readonly tmp = new THREE.Color();
@@ -191,6 +192,11 @@ export class Player {
   private mixer: THREE.AnimationMixer | null = null;
   private actions = new Map<Clip, THREE.AnimationAction>();
   private clip: Clip | null = null;
+  /** Clip weights, eased towards their targets (the crossfade). */
+  private weights = new Map<Clip, number>();
+  /** Locomotion: one phase shared by walk and run, advanced by ground distance; metres per cycle of each clip. */
+  private phase = 0; private walkDist = 1; private runDist = 1;
+  private model: THREE.Object3D | null = null; private modelY = 0;
   private procedural: THREE.Object3D[] = [];
   /** Hero bones that stand in for the skeleton's joints, so the cloak hangs from and collides with the model. */
   private bones: Record<string, THREE.Object3D> = {};
@@ -276,13 +282,21 @@ export class Player {
       model.position.y = -box.min.y * model.scale.y;
       model.rotation.y = Math.PI / 2; // glTF faces +z; the figure faces +x
       root.add(model);
+      this.model = model; this.modelY = model.position.y;
       this.mixer = new THREE.AnimationMixer(model);
-      for (const c of gltf.animations) this.actions.set(c.name as Clip, this.mixer.clipAction(c));
-      for (const c of ['jump', 'land', 'strike', 'dash'] as Clip[]) { const a = this.actions.get(c); if (a) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } }
+      // three strips the dots from node names (DEF-shin.L -> DEF-shinL): key the bones by their original names
       model.traverse((o) => { this.bones[o.name] = o; });
+      for (const c of gltf.animations) { const a = this.mixer.clipAction(c); a.play(); a.setEffectiveWeight(0); this.actions.set(c.name as Clip, a); this.weights.set(c.name as Clip, 0); }
+      for (const c of ['jump', 'land', 'strike'] as Clip[]) { const a = this.actions.get(c); if (a) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } }
+      for (const c of ['walk', 'run'] as Clip[]) this.actions.get(c)!.timeScale = 0; // timed by the phase, not the clock
+      this.hero = root;
+      this.walkDist = this.strideOf('walk'); this.runDist = this.strideOf('run');
+      this.weights.set('idle', 1); this.clip = 'idle';
+      this.actions.get('idle')!.setEffectiveWeight(1);
+      this.mixer.update(0); // no bind pose on the first frame, even before the first tick
       for (const o of this.procedural) if (o !== this.cloakMesh) o.visible = false;
       this.group.add(root);
-      this.hero = root;
+      this.boneSkeleton();
     }, undefined, (e) => console.warn('hero model failed to load; keeping the procedural figure', e));
   }
 
@@ -292,34 +306,112 @@ export class Player {
     root.updateMatrixWorld(true);
     this.invRoot.copy(root.matrixWorld).invert();
     const at = (name: string, out: V2) => { const b = this.bones[name]; if (!b) return; this.tv.setFromMatrixPosition(b.matrixWorld).applyMatrix4(this.invRoot); out.x = this.tv.x; out.y = this.tv.y; };
+    this.rel('DEF-spine003', this.coreUniforms.uChest.value).z += 0.04;
     at('DEF-hips', k.hip); at('DEF-neck', k.shoulder); at('DEF-head', k.headC); k.headC.y += 0.1;
     (['L', 'R'] as const).forEach((side, i) => {
-      at(`DEF-shin.${side}`, k.knee[i]); at(`DEF-foot.${side}`, k.foot[i]); at(`DEF-toe.${side}`, k.toe[i]);
-      at(`DEF-forearm.${side}`, k.elbow[i]); at(`DEF-hand.${side}`, k.hand[i]);
+      at(`DEF-shin${side}`, k.knee[i]); at(`DEF-foot${side}`, k.foot[i]); at(`DEF-toe${side}`, k.toe[i]);
+      at(`DEF-forearm${side}`, k.elbow[i]); at(`DEF-hand${side}`, k.hand[i]);
     });
   }
 
-  /** Picks the clip for this tick from the movement state and crossfades to it. */
+  /** Root-local position of a bone (the figure's frame: feet origin, +x forward, unmirrored). */
+  private rel(name: string, out: THREE.Vector3): THREE.Vector3 {
+    return out.setFromMatrixPosition(this.bones[name].matrixWorld).applyMatrix4(this.invRoot);
+  }
+
+  /** Ground covered in one cycle of a locomotion clip: how far the planted (lower) foot travels back. */
+  private strideOf(c: Clip): number {
+    const a = this.actions.get(c)!, root = this.hero!, n = 120, T = a.getClip().duration;
+    const l = new THREE.Vector3(), r = new THREE.Vector3();
+    a.setEffectiveWeight(1);
+    let back = 0, prevX = 0, prevSide = -1;
+    for (let i = 0; i <= n; i++) {
+      a.time = (i / n) * T; this.mixer!.update(0); root.updateMatrixWorld(true);
+      this.invRoot.copy(root.matrixWorld).invert();
+      this.rel('DEF-footL', l); this.rel('DEF-footR', r);
+      const side = l.y < r.y ? 0 : 1, x = side ? r.x : l.x;
+      if (side === prevSide) back += Math.max(0, prevX - x);
+      prevSide = side; prevX = x;
+    }
+    a.setEffectiveWeight(0); a.time = 0;
+    return Math.max(0.3, back);
+  }
+
+  /** Picks the clips for this tick from the movement state and crossfades to them. Walk and run share one phase
+   *  that advances with the ground covered, so planted feet hold still at any speed. */
   private animate(dt: number, s: { vx: number; vy: number; grounded: boolean; wallSliding: boolean }): void {
     const v = Math.abs(s.vx);
-    let want: Clip;
-    if (this.dashAge >= 0 && this.dashAge < COMBAT.dashTime) want = 'dash';
-    else if (this.atkT > 0) want = 'strike';
+    let want: Clip | 'loco';
+    if (this.atkT > 0) want = 'strike';
     else if (s.wallSliding) want = 'wallslide';
     else if (!s.grounded) want = s.vy > 0.5 && this.clip !== 'fall' ? 'jump' : 'fall';
     else if (this.seqKind === 'land' && this.seqT >= 0 && this.seqT < 0.2 && v < 1) want = 'land';
-    else want = v > 0.25 ? 'run' : 'idle';
-    const run = this.actions.get('run');
-    if (run) run.timeScale = THREE.MathUtils.clamp(v / 5.5, 0.6, 1.4);
-    if (want !== this.clip) {
-      const next = this.actions.get(want) ?? this.actions.get('idle')!;
-      next.reset().fadeIn(want === 'strike' || want === 'dash' ? 0.05 : 0.15).play();
-      if (want === 'strike') next.timeScale = next.getClip().duration / COMBAT.attackTime;
-      if (want === 'dash') next.timeScale = next.getClip().duration / Math.max(0.1, COMBAT.dashTime);
-      if (this.clip) this.actions.get(this.clip)?.fadeOut(0.15);
-      this.clip = want;
+    else want = v > 0.25 ? 'loco' : 'idle';
+    const dashing = this.dashAge >= 0 && this.dashAge < COMBAT.dashTime;
+    if (dashing) want = 'loco'; // the dash is a full sprint, stretched by the squash
+    const runK = dashing ? 1 : sstep(v, 1.6, 3.8);
+    if (s.grounded) this.phase = frac(this.phase + v / (mix(this.walkDist, this.runDist, runK) * Math.cos(TURN)) * dt);
+    for (const c of ['walk', 'run'] as Clip[]) { const a = this.actions.get(c)!; a.time = this.phase * a.getClip().duration; }
+    const clip: Clip = want === 'loco' ? (runK > 0.5 ? 'run' : 'walk') : want;
+    if (clip !== this.clip && (clip === 'jump' || clip === 'land' || clip === 'strike')) {
+      const a = this.actions.get(clip)!;
+      a.reset();
+      if (clip === 'strike') a.timeScale = a.getClip().duration / COMBAT.attackTime;
+    }
+    this.clip = clip;
+    const fast = clip === 'strike' || dashing;
+    for (const [c, a] of this.actions) {
+      const target = want === 'loco' ? (c === 'run' ? runK : c === 'walk' ? 1 - runK : 0) : c === want ? 1 : 0;
+      const w = approach(this.weights.get(c)!, target, dt / (fast ? 0.05 : 0.15));
+      this.weights.set(c, w); a.setEffectiveWeight(w);
     }
     this.mixer!.update(dt);
+  }
+
+  /** Plants the model's feet on the ground under each of them: the pelvis drops to the lower foot and two-bone IK
+   *  bends the other leg up to its own ground, in the root's unmirrored frame. k fades it out in the air. */
+  private legIK(p: Pose, k: number): void {
+    const model = this.model!, root = this.hero!;
+    model.position.y = this.modelY;
+    if (k <= 0.001) return;
+    root.updateMatrixWorld(true);
+    this.invRoot.copy(root.matrixWorld).invert();
+    const originY = p.ry - CHAR_FOOT, tau = Math.sign(p.turn) || 1;
+    const groundAt = (lx: number) => this.surface(p.rx + lx * tau * Math.cos(TURN), originY) - originY;
+    const f = [this.rel('DEF-footL', new THREE.Vector3()), this.rel('DEF-footR', new THREE.Vector3())];
+    const d = f.map((v) => THREE.MathUtils.clamp(groundAt(v.x), -0.4, 0.4));
+    const drop = Math.max(0, -Math.min(d[0], d[1])) * k;
+    model.position.y = this.modelY - drop;
+    root.updateMatrixWorld(true);
+    (['L', 'R'] as const).forEach((side, i) => {
+      const lift = (d[i] + Math.max(0, -Math.min(d[0], d[1]))) * k;
+      if (lift > 0.005) this.twoBoneIK(this.bones[`DEF-thigh${side}`], this.bones[`DEF-shin${side}`], this.bones[`DEF-foot${side}`], lift);
+    });
+  }
+
+  /** Raises the foot of a thigh-shin-foot chain by `lift` (root-local up), keeping the knee in its plane. */
+  private twoBoneIK(a: THREE.Object3D, b: THREE.Object3D, c: THREE.Object3D, lift: number): void {
+    const A = this.rel(a.name, new THREE.Vector3()), B = this.rel(b.name, new THREE.Vector3()), C = this.rel(c.name, new THREE.Vector3());
+    const T = C.clone(); T.y += lift;
+    const lab = B.distanceTo(A), lcb = C.distanceTo(B), lat = THREE.MathUtils.clamp(T.distanceTo(A), 0.01, lab + lcb - 0.001);
+    const ang = (u: THREE.Vector3, w: THREE.Vector3) => Math.acos(THREE.MathUtils.clamp(u.clone().normalize().dot(w.clone().normalize()), -1, 1));
+    const AC = C.clone().sub(A), AB = B.clone().sub(A), BA = A.clone().sub(B), BC = C.clone().sub(B), AT = T.clone().sub(A);
+    const acab0 = ang(AC, AB), babc0 = ang(BA, BC);
+    const acab1 = Math.acos(THREE.MathUtils.clamp((lcb * lcb - lab * lab - lat * lat) / (-2 * lab * lat), -1, 1));
+    const babc1 = Math.acos(THREE.MathUtils.clamp((lat * lat - lab * lab - lcb * lcb) / (-2 * lab * lcb), -1, 1));
+    const ax0 = AC.clone().cross(AB).normalize(), ax1 = AC.clone().cross(AT).normalize();
+    if (ax0.lengthSq() < 0.5) return;
+    const r0 = new THREE.Quaternion().setFromAxisAngle(ax0, acab1 - acab0);
+    const r1 = new THREE.Quaternion().setFromAxisAngle(ax0, babc1 - babc0);
+    const r2 = ax1.lengthSq() > 0.5 ? new THREE.Quaternion().setFromAxisAngle(ax1, ang(AC, AT)) : new THREE.Quaternion();
+    // A rotation r in the root frame, applied to a bone: local *= inv(g) * r * g, g the bone's root-frame rotation.
+    const relQ = (o: THREE.Object3D) => { const m = new THREE.Matrix4().multiplyMatrices(this.invRoot, o.matrixWorld); const q = new THREE.Quaternion(); m.decompose(new THREE.Vector3(), q, new THREE.Vector3()); return q; };
+    const ga = relQ(a), gb = relQ(b), gc0 = relQ(c);
+    const apply = (o: THREE.Object3D, g: THREE.Quaternion, r: THREE.Quaternion) => o.quaternion.multiply(g.clone().invert().multiply(r).multiply(g));
+    apply(a, ga, r0); apply(b, gb, r1); apply(a, ga, r2);
+    a.updateMatrixWorld(true);
+    // The foot keeps its root-frame rotation: flat on the ground, not tilted by the knee's new bend.
+    c.quaternion.multiply(relQ(c).invert().multiply(gc0));
   }
 
   /** Places the figure standing at rest on the terrain at x, cloak hanging still. */
@@ -438,7 +530,7 @@ export class Player {
 
     // Cloak hangs from this tick's skeleton, collides with it, the ground and the walls.
     this.solve(p, this.skel);
-    if (this.mixer) { this.animate(dt, s); this.boneSkeleton(); }
+    if (this.mixer) { this.animate(dt, s); this.legIK(p, (1 - p.air)); this.boneSkeleton(); }
     this.cloth.step(dt, this.clothBody(p), { ox: p.rx, oy: p.ry - CHAR_FOOT, facing: Math.sign(p.turn) || 1, turn: TURN }, this.ground, this.boxes);
   }
 
@@ -538,7 +630,8 @@ export class Player {
     const k = this.skel;
     const cap = (a: V2, b: V2, z: number, r: number): Capsule => ({ ax: a.x, ay: a.y, az: z, bx: b.x, by: b.y, bz: z, r });
     return {
-      hipX: k.hip.x, hipY: k.hip.y, lean: this.hero ? Math.atan2(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) : p.lean, head: p.head, shapeK: 1 + 2.5 * p.air,
+      hipX: k.hip.x, hipY: k.hip.y, lean: this.hero ? Math.atan2(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) : p.lean,
+      head: this.hero ? Math.atan2(k.headC.x - k.shoulder.x, k.headC.y - k.shoulder.y) - Math.atan2(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) : p.head, shapeK: 1 + 2.5 * p.air, torsoK: this.hero ? Math.hypot(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) / TORSO : 1,
       colliders: [
         cap(k.hip, k.shoulder, 0, 0.2),
         cap(k.hip, k.knee[0], -LEG_Z, 0.1), cap(k.knee[0], k.foot[0], -LEG_Z, 0.085),
