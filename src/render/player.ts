@@ -301,6 +301,9 @@ export class Player {
     // The head glows far less than the body: under the hood it reads as a face in shadow, not a bloom blob.
     // On a respawn the body gathers out of light from the feet up: unformed parts are discarded, the forming front burns.
     const frag = core.fragmentShader.replace('uniform vec3 uHot', 'uniform float uNeckY, uForm; uniform vec3 uHot')
+      // One smooth light: the turning edge never falls below 0.6 (no dark seams where the segments meet), and a soft rim lifts the silhouette.
+      .replace('float edge = smoothstep(0.0, 0.55, f);', 'float edge = mix(0.6, 1.0, smoothstep(0.0, 0.55, f));')
+      .replace('float e = pow(body, 2.5)', 'float e = pow(body, 2.5) + 0.35 * pow(1.0 - f, 2.0)')
       .replace('gl_FragColor = vec4(c * e * edge', `e *= 1.0 - 0.8 * smoothstep(uNeckY - 0.02, uNeckY + 0.1, vL.y);
     float front = uForm * 2.6 - vL.y - 0.35 * snoise(vL * 7.0);
     if (front < 0.0) discard;
