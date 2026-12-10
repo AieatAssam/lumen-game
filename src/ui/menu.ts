@@ -185,7 +185,7 @@ export class Menu {
     const cx = side ? Math.max(w * 0.27, 240) : w / 2;
     if (this.screen === 'main') {
       const px = Math.min(168, Math.max(46, w * 0.16), h * 0.2);
-      this.addLabel('LUMEN', px, w / 2, h * 0.3, s, 1);
+      this.addLabel('LUMEN', px, w / 2, h * 0.3, 'radiance', 1); // the name is light itself, whatever the run's text style
     } else {
       const title = { pause: 'PAUSED', controls: 'CONTROLS', settings: 'SETTINGS', shrine: 'SHRINE', confirm: 'START OVER?' }[this.screen!] ?? '';
       this.addLabel(title, Math.min(72, Math.max(24, small * 0.07), h * 0.09), cx, phoneShrine ? h * 0.08 : h * 0.14, s, 1);
