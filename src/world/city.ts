@@ -369,6 +369,10 @@ export function buildCity(seed: number): City {
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
   })();
   const doorLit = new THREE.MeshBasicMaterial({ map: doorTex, color: new THREE.Color(1.6, 1.4, 1.2), toneMapped: false });
+  // A street door for a block whose own doorway lies a storey below the pavement: a stone surround (jambs, lintel,
+  // step) set into the wall at street level, so the lit hall sits in a frame.
+  band('doorFrame', clean(mergeGeometries([new THREE.BoxGeometry(0.16, 3.0, 0.3).translate(-0.06, 1.5, 0.36), new THREE.BoxGeometry(0.16, 3.0, 0.3).translate(1.31, 1.5, 0.36),
+    new THREE.BoxGeometry(1.6, 0.22, 0.34).translate(0.625, 3.0, 0.38), new THREE.BoxGeometry(1.5, 0.08, 0.5).translate(0.625, 0.04, 0.55)])!), iron, 24, true);
   band('doorLight', new THREE.PlaneGeometry(1.25, 2.9).translate(0.625, 1.45, 0.42), doorLit, 24, false);
   const spillTex = (() => {
     const c = document.createElement('canvas'); c.width = 64; c.height = 64; const x = c.getContext('2d')!;
@@ -401,13 +405,13 @@ export function buildCity(seed: number): City {
         put(`nearIron${k}`, { x, y: Math.floor(gy / FLOOR) * FLOOR, z, s: 1, ry: 0 });
         // Most doors lit (by place, not the stream's rng: the street's layout stays as it was).
         if (b.door !== undefined && Math.sin(x * 12.9898) * 43758.5 % 1 > -0.4) {
-          // In the door's own frame, at the block's footing on the storey grid. A footing sunk below the pavement keeps
-          // its door dark: a hall painted over the wall above the frame read as a sticker.
+          // In the door's own frame at the block's footing. A footing sunk below the pavement gets a street door in its
+          // own stone surround instead (a hall painted over bare wall read as a sticker).
           const dx = x + b.door, fy = Math.floor(gy / FLOOR) * FLOOR, street = g.groundY(dx + 0.6, z + 0.5);
-          if (street - fy < 0.4) {
-            put('doorLight', { x: dx, y: fy, z, s: 1, ry: 0 });
-            put('doorSpill', { x: dx, y: g.groundY(dx + 0.6, z + 1.5), z, s: 1, ry: 0 });
-          }
+          const sunk = street - fy >= 0.4, dy = sunk ? street - 0.02 : fy;
+          if (sunk) put('doorFrame', { x: dx, y: dy, z, s: 1, ry: 0 });
+          put('doorLight', { x: dx, y: dy, z, s: 1, ry: 0 });
+          put('doorSpill', { x: dx, y: g.groundY(dx + 0.6, z + 1.5), z, s: 1, ry: 0 });
         }
         x += b.w + COL * Math.floor(rng() * 2);
       }
