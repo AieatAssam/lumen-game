@@ -346,6 +346,19 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
         if (hole(x, z)) continue;
         put(`stalactite${Math.floor(rng() * stalactites.length)}`, { x, y: vaultY(x, z) + 0.15, z, s: range(rng, 0.5, 1.4) * (z < -10 ? 1.6 : 1), ry: rng() * 6.28 });
       }
+      // Depth in the vault: stalactites grow in clusters (a big one ringed by small ones), in layers from just behind
+      // the strip to deep in the dark, so the ceiling reads as hanging stone at many distances, not one slab. Their own
+      // stream: the shared one keeps the layout after it.
+      const vr = mulberry32(d.index * 7919 + 13);
+      for (let k = 0; k < 9; k++) {
+        const z = -1.5 - k * 3.6 - vr() * 2.5, cx = range(vr, d.x0, d.x1);
+        if (hole(cx, z)) continue;
+        const big = range(vr, 0.9, 1.8) * (1 + -z * 0.03);
+        for (let j = 0, n = 3 + Math.floor(vr() * 4); j < n; j++) {
+          const x = cx + (j ? range(vr, -1.4, 1.4) * big : 0), zz = z + (j ? range(vr, -1, 1) : 0);
+          put(`stalactite${Math.floor(vr() * stalactites.length)}`, { x, y: vaultY(x, zz) + 0.2, z: zz, s: (j ? range(vr, 0.25, 0.6) : 1) * big, ry: vr() * 6.28 });
+        }
+      }
       yield;
       // Crystal clusters on the floor behind the plane, and a few in front of it at the frame's foot.
       for (let k = 0; k < 9; k++) {

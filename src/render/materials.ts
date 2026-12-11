@@ -246,6 +246,10 @@ const SURFACES: Record<SurfaceKind, string> = {
     float core = cloud * cloud * cloud * 2.5;
     float glow = mix(0.015 + 0.09 * uGlow, 0.003, uDormant) * (0.15 + core) + veins * mix(0.08 * uGlow, 0.008, uDormant);
     glow += rl * (1.6 * (0.4 + cloud) + 2.5 * veins) + ring * 1.2;
+    // The hero's light caught inside: the crystal glows from within near the figure, through its body (face-on, not at
+    // the rim), brightest in its cloudy core and veins. Dormant ones wake a little too.
+    float hd = length(vLWorld - (uHero.xyz - vec3(0.0, 0.3, 0.0)));
+    glow += exp(-hd * hd / 22.0) * NoV * (0.3 + 2.2 * core + 1.6 * veins) * mix(1.0, 0.45, uDormant);
     float F = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);
     lAlbedo = tint * 0.02;
     lRough = 0.05;
