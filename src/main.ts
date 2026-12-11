@@ -301,14 +301,17 @@ async function runBiome(): Promise<() => void> {
   const stream = streamLevel(world, game.phys, startX);
   // Respawn far away: the light goes out at once, the checkpoint's chunks build behind the dark in larger slices, and
   // the light comes back when they are done, so the build never shows as a stall.
-  const veil = Object.assign(document.createElement('div'), { style: 'position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity 0.6s ease-out' });
+  const veil = Object.assign(document.createElement('div'), { style: 'position:fixed;inset:0;background:radial-gradient(circle at 50% 58%, #1a0c04 0%, #000 55%);opacity:0;pointer-events:none;transition:opacity 0.6s ease-out' });
   document.body.appendChild(veil);
-  let veiled = false;
+  // A death is a beat, never a cut: every respawn holds the dark at least veilHold ms, then the light kindles back
+  // (a warm centre lifting last). A far one also waits for its chunks.
+  let veiled = false, veilUntil = 0;
+  const veilHold = 350;
   game.onTeleport = (x) => {
     stream.update(x);
     if (stepMode) { stream.flush(); return; }
     if (glide >= 0) return; // the camera is gliding, not following the body: nothing to hide
-    veiled = true; veil.style.transition = 'none'; veil.style.opacity = '1';
+    veiled = true; veilUntil = performance.now() + veilHold; veil.style.transition = 'none'; veil.style.opacity = '1';
   };
   // Crawlers: every crawler of the level (they wake only inside the streamed window); demos place their own.
   const levelCrawlers: number[] = [];
@@ -1186,7 +1189,7 @@ async function runBiome(): Promise<() => void> {
     const w0 = performance.now();
     stream.update(camera.position.x);
     stream.work(stepMode ? Infinity : veiled ? 10 : undefined);
-    if (veiled && stream.pending === 0) { veiled = false; veil.style.transition = 'opacity 0.6s ease-out'; veil.style.opacity = '0'; }
+    if (veiled && stream.pending === 0 && performance.now() >= veilUntil) { veiled = false; veil.style.transition = 'opacity 0.9s cubic-bezier(.4,0,.7,1)'; veil.style.opacity = '0'; }
     followMoon(world, camera.position.x);
     [crawlers.lo, crawlers.hi] = stream.activeRange();
     [flyers.lo, flyers.hi] = [crawlers.lo, crawlers.hi];
