@@ -1296,6 +1296,7 @@ async function runBiome(): Promise<() => void> {
     tele.update(dt, [...cue, ...(game.boss && !game.boss.dead ? game.boss.zones().map((z) => ({ z, floor: game.boss!.floor })) : []), ...crawlers.zones()]);
     stepWhenClear();
     placeBlobs(!quality.moonShadow);
+    { const gp = world.player.group.position; worldUniforms.uHero.value.set(gp.x, gp.y + 1.0, gp.z, 0.5 + luminance); }
     post.motion(camera, frames < 3);
     post.composer.render();
     ft.render(renderer);

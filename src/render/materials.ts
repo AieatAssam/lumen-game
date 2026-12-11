@@ -30,6 +30,8 @@ export const worldUniforms = {
   /** The core: height of the molten sea (basalt glows hotter toward it). */
   uLavaY: { value: -9 },
   /** Low tier: xyz a figure's feet on the ground, w the shadow's radius (0: unused). The fog composite darkens there. */
+  /** The hero's light: xyz its position, w its strength (rock faces near it take a faint warm rim). */
+  uHero: { value: new THREE.Vector4() },
   uBlobs: { value: Array.from({ length: BLOB_SLOTS }, () => new THREE.Vector4()) },
 };
 
@@ -253,11 +255,23 @@ const SURFACES: Record<SurfaceKind, string> = {
     float snow = smoothstep(0.45, 0.75, N.y + 0.22 * drift + 0.1 * d - 0.35 * smoothstep(0.0, 0.5, bands) * (1.0 - N.y));
     float rime = side * smoothstep(0.35, 0.8, scour + 0.3 * d) * 0.35;
     vec3 snowC = vec3(0.4, 0.43, 0.48) * (0.85 + 0.15 * snoise(P * 7.0));
-    lAlbedo = mix(rockC, snowC, max(snow, rime));
+    // Steep faces (the cliff under the play ledge): strata in lighter and darker beds, and snow caught along the shelves
+    // where a bed juts, so the face reads as layered rock instead of one dark slab.
+    float face = smoothstep(0.55, 0.9, side);
+    float strata = sin(P.y * 3.2 + n * 2.4 + P.x * 0.07);
+    rockC = mix(rockC, vec3(0.075, 0.08, 0.095) * (0.55 + 0.9 * smoothstep(-0.4, 0.9, strata)) * (0.85 + 0.3 * d), face);
+    float shelf = face * smoothstep(0.84, 0.96, strata) * smoothstep(-0.3, 0.4, drift + 0.2);
+    lAlbedo = mix(rockC, snowC, max(max(snow, rime), shelf));
+    snow = max(snow, shelf);
+    // The hero's light grazing the face below it (a faint warm rim on the beds and shelves nearest the figure).
+    float heroD = length(vLWorld - uHero.xyz);
+    lEmit += vec3(1.0, 0.72, 0.45) * uHero.w * face * (0.25 + 0.75 * shelf + 0.4 * smoothstep(0.3, 0.9, strata)) * 0.5 * exp(-heroD * heroD / 40.0);
+    // Cold bounce off the cloud sea below: the key light is behind the ledge, so without it the face is unlit black.
+    lEmit += vec3(0.35, 0.42, 0.55) * face * (0.04 + 0.14 * smoothstep(-0.2, 0.9, strata) + 0.35 * shelf);
     float sparkle = pow(max(0.0, snoise(P * 38.0)), 12.0) * snow;
     lRough = mix(mix(0.8, 0.45, uWetness * side), 0.6 - 0.3 * sparkle, snow);
     lH += snow * (drift * 0.3 - 0.2);
-    lEmit = vec3(0.7, 0.8, 1.0) * sparkle * 0.04;
+    lEmit += vec3(0.7, 0.8, 1.0) * sparkle * 0.04;
   `,
   // The core's basalt and obsidian: black cooled rock in columns and flows, glassy obsidian patches (mirror-smooth,
   // so the molten light below shows in them), a crust cracked over still-hot rock: the cracks glow orange low down and
@@ -324,6 +338,7 @@ uniform float uTime, uWetness, uSoot, uGlow, uBump, uFar;
 uniform vec3 uEmberColor, uSodium;
 uniform float uWindows;
 uniform vec4 uRelit[${RELIT_SLOTS}];
+uniform vec4 uHero;
 uniform vec3 uRelitColor;
 uniform vec4 uCaustic;
 uniform vec3 uCausticColor;
