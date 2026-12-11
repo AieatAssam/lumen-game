@@ -90,6 +90,14 @@ function building(rng: Rng, cols: number, dcols: number, floors: number, far = f
     if (rng() < 0.6) iron.push(rod(new THREE.Vector3(W / 2, y, -D / 2), new THREE.Vector3(W / 2, y + range(rng, 12, 40), -D / 2), 0.35, 5));
     return { shell: merge(shell), iron: iron.length ? merge(iron) : clean(new THREE.BoxGeometry(0.01, 0.01, 0.01)), w: W, d: D, h: y };
   }
+  // Doorways on the street face: a dark door in an iron frame with a stoop, on most blocks, off-centre so the
+  // fronts do not repeat. Iron parts take the metal material, so the door reads as a darker, harder thing than the wall.
+  if (!far && W > 4 && rng() < 0.75) {
+    const dx = W * (0.15 + 0.5 * rng()), dw = 1.25;
+    iron.push(boxAt(dx - 0.12, dx + dw + 0.12, 0, 2.9, 0, 0.32)); // frame, proud of the wall
+    iron.push(boxAt(dx, dx + dw, 0, 2.6, 0, 0.4));                 // door leaf
+    shell.push(boxAt(dx - 0.35, dx + dw + 0.35, 0, 0.18, 0, 0.7)); // stoop
+  }
   // Cornices at storey lines, a parapet on intact roofs.
   for (let f = 1; f < keep; f++) if (f % 4 === 0 || (f === 1 && rng() < 0.7)) shell.push(boxAt(-0.15, W + 0.15, f * FLOOR - 0.08, f * FLOOR + 0.22, -D - 0.15, 0.18));
   if (!ruin) {
