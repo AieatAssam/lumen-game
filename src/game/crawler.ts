@@ -171,6 +171,7 @@ class Crawler {
   rod?: THREE.Mesh; tip?: THREE.Mesh; charge = 0; shockT = 9; /** The landed shock's zone: hit and drawn from this one zone. */ shockZ: Zone | null = null; shockLive = 0;
 
   private eyeX = 0.56; private eyeY = 0.05;
+  bare(): void { for (const ch of [...this.mesh.children]) this.mesh.remove(ch); this.eyes = undefined; }
   constructor(readonly home: number, dir: number, ground: Ground, phys: Physics, surface: (x: number, y: number) => number, geo: THREE.BufferGeometry, readonly kind: CrawlerKind, mats: { spine: THREE.Material; rod: THREE.Material; tip: THREE.Material }) {
     this.s = newCrawler(dir, kind);
     const spineMat = kind === 'shard' ? mats.spine : undefined;
@@ -343,6 +344,8 @@ class Crawler {
 /** All crawlers of the level: one body mesh each, every leg in one instanced draw. */
 export class Crawlers {
   readonly list: Crawler[] = [];
+  /** A live step down to Low: the swarm sheds its crest and eyes, as a Low load never gives them. */
+  bare(): void { for (const c of this.list) if (c.kind === 'swarm') c.bare(); }
   /** Striders winding up or leaping: where the discharge can land (the leap's reach plus the shock), from the first
    * tick of the windup, with the floor it stands on. Drawn as telegraphs on every tier. */
   zones(): { z: Zone; floor: number }[] {

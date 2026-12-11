@@ -526,6 +526,15 @@ await scenario('r29 minor 1: seed 5, an old mote maps by chunk and slot', { stor
   check('r29 minor 1: m1159.76 marks its slot\'s mote m1179.06 (not m1142.33); m709.53, whose slot is empty now, hides nothing', JSON.stringify([...t].sort()) === JSON.stringify(['m1179.06', 'm709.53']), JSON.stringify(t));
 });
 
+await scenario('r32 minor 8: a live step to Low rebuilds the Forest chunks and strips the swarm', {}, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&biome=forest&tier=high&swarm=4`); await ready(); await page.waitForTimeout(800);
+  await page.evaluate(() => window.__lumen.dbg.benchStep('low'));
+  await page.waitForFunction(() => window.__lumen.dbg.tier() === 'low', null, { timeout: 20000 });
+  await page.waitForTimeout(1500);
+  const r = await pt(() => { const p = window.__lumen.pt; return { dressed: p.crawlers.list.filter((c) => c.kind === 'swarm' && c.mesh.children.length > 0).length, swarm: p.crawlers.list.filter((c) => c.kind === 'swarm').length, x: p.game.x }; });
+  check('r32 minor 8: after the step no swarm crawler keeps its crest or eyes, and play goes on', r.swarm > 0 && r.dressed === 0 && Number.isFinite(r.x), JSON.stringify(r));
+});
+
 await scenario('r24 major: a stale title never writes over a newer save', { stored: run({ biome: 'core', done: true, bossDown: true, rev: 9, powers: ['dash'] }) }, async ({ page, ready }) => {
   const res = [];
   let rev = 10;

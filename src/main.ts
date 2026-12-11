@@ -696,7 +696,7 @@ async function runBiome(): Promise<() => void> {
   let interactKey = false, padY = false;
   on(window, 'keydown', (e) => { if (e.code === 'KeyE' && !e.repeat) interactKey = true; });
   applyBoons(); game.combat.hp = COMBAT.maxHealth; // made before the upgrades set the maximum: start full
-  if (saved && progression.bossDown) { restoreBossDown(); if (biome === 'core') bossDeadT = 0; else { bossDeadT = 15; shrinePlace(boss.s.x); } } // past the power's announcement: it was made before the save
+  if (saved && progression.bossDown) { restoreBossDown(); if (biome === 'core') bossDeadT = 0; else { bossDeadT = 15; shrinePlace(progression.shrineX ?? boss.s.x); } } // past the power's announcement: it was made before the save
   // The city follows the forest: its lessons are already learned, only Arc is still to come.
   const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' || biome === 'core' ? ['well'] : []), ...(biome === 'core' ? ['arc', 'dilation'] : [])] : []);
   for (const t of progression.techs) seen.add(`tech:${t}`); // techniques crossed with earlier in the run (saved)
@@ -760,9 +760,9 @@ async function runBiome(): Promise<() => void> {
   /** A cheaper tier, now, without a reload: the passes it drops go off, the shadows it drops stop (the moon's map
    * shrinks); fog resolution and SSR materials follow at the next load, when the stored automatic tier is read. */
   function stepTier(to: Tier): void {
-    // The Forest's near ground falls away steeply on Low (cheaper): chunks streamed from now on take it (the play strip
-    // and its colliders are untouched: only the ground in front of it, z > 2.5, changes).
-    if (to === 'low') world.ground.setSteep?.(true);
+    // The Forest's near ground falls away steeply on Low (cheaper): the loaded chunks are rebuilt with it (no seam
+    // against chunks built before); the play strip and its colliders keep their shape.
+    if (to === 'low') { if (world.ground.setSteep) { world.ground.setSteep(true); stream.rebuildNear(); } crawlers.bare(); }
     if (to === 'low' && plinths.length) { for (const p of plinths.splice(0)) scene.remove(p); plinthGeo.dispose(); }
     Object.assign(quality, QUALITY[to]); // post.motion() and every other reader see the new tier from this frame on
     post.passes.normal.enabled = post.passes.ssao.enabled = quality.ssao && runtime.caps.float32;
@@ -1209,7 +1209,7 @@ async function runBiome(): Promise<() => void> {
     }
     // After the kill: the shrine rises where it fell, then the level's closing line, held a while and let go.
     if (bossDeadT >= 0 && running) {
-      if (bossDeadT === 0 && biome !== 'core') shrinePlace(boss.s.x);
+      if (bossDeadT === 0 && biome !== 'core') { shrinePlace(boss.s.x); progression.shrineX = boss.s.x; }
       bossDeadT += dt;
       if (biome === 'core') ending(dt);
       else if (!endLabel && bossDeadT > 2.5) { const line = biome === 'forest' ? 'The ash forest burns again' : biome === 'city' ? 'The city remembers its lights' : biome === 'caverns' ? 'The caverns ring with light' : 'The storm answers your light', st = styleForLuminance(Math.max(0.6, luminance)); endMake = () => fitLabel(line, endSize(), st, window.innerWidth); endLabel = endMake(); }

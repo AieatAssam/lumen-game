@@ -356,6 +356,7 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
         const big = range(vr, 0.9, 1.8) * (1 + -z * 0.03);
         for (let j = 0, n = 3 + Math.floor(vr() * 4); j < n; j++) {
           const x = cx + (j ? range(vr, -1.4, 1.4) * big : 0), zz = z + (j ? range(vr, -1, 1) : 0);
+          if (j && hole(x, zz)) continue; // a satellite over an opening in the vault: nothing to hang from
           put(`stalactite${Math.floor(vr() * stalactites.length)}`, { x, y: vaultY(x, zz) + 0.2, z: zz, s: (j ? range(vr, 0.25, 0.6) : 1) * big, ry: vr() * 6.28 });
         }
       }

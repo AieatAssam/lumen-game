@@ -213,6 +213,13 @@ export class LevelStream {
     }
   }
 
+  /** Rebuilds every near chunk from the ground as it is now (a live tier step changed its shape): no seam between
+   * chunks built before and after. Their geometry is queued like any new chunk's. */
+  rebuildNear(): void {
+    for (const i of [...this.near.keys()]) { this.dropNear(i); this.addNear(i); }
+    this.span = ''; this.update(this.camX);
+  }
+
   /** Runs queued jobs, nearest chunk first, for up to budget ms (Infinity: all of them). */
   work(budget = BUDGET_MS): void {
     if (this.jobs === 0 && !this.dirty) { for (const b of this.bands.values()) b.refresh(); return; } // nothing queued: no sorting

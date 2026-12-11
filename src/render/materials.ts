@@ -194,7 +194,8 @@ const SURFACES: Record<SurfaceKind, string> = {
     lEmit = uEmberColor * seam * uHeat * pulse;
     // A boss's rim: its edges catch a cold light (the silhouette reads against the dark without lifting the scene), and
     // the broad seams between its plates glow faintly in the same colour.
-    float NoVr = abs(dot(N, normalize(cameraPosition - vLWorld)));
+    // In view space: a moving body's vLWorld is its own local position (objectSpace), never comparable with the camera.
+    float NoVr = abs(dot(normalize((viewMatrix * vec4(N, 0.0)).xyz), normalize(vViewPosition)));
     lEmit += uRim * (pow(1.0 - NoVr, 3.0) * 1.4 + 0.5 * (1.0 - smoothstep(0.0, 0.25, abs(plates))) * smoothstep(0.3, 0.8, 1.0 - NoVr));
     if (uDissolve > 0.0) {
       float dn = fbm(P * 4.0 + 11.0, 2) * 0.5 + 0.5 + (uDissolveY - P.y) * 0.8; // the top crumbles first

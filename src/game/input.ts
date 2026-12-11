@@ -86,7 +86,7 @@ export class LiveInput {
     // keys and touches stay, and its cached buttons are forgotten so a press after a reconnect is a fresh edge.
     addEventListener('gamepaddisconnected', (e) => {
       if (e.gamepad.index !== this.padIndex) return; // a spare pad: the one in use keeps its edges
-      if (this.anyPrev.some(Boolean)) this.onBlur?.(); // it left holding a button (a Nova charge on D-pad Down): cancel, whatever device moved last
+      if (BINDINGS.nova.pad.some((b) => this.anyPrev[b])) this.onBlur?.(); // it left holding Nova's button (a charge on it can never be released): cancel, whatever device moved last; any other button held there leaves a keyboard charge alone
       this.padPrev.clear(); this.anyPrev.length = 0; this.padIndex = -1;
     });
   }
