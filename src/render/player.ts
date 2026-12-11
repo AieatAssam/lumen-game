@@ -55,14 +55,17 @@ const CORE_FRAG = /* glsl */ `
 const HERO_VERT = /* glsl */ `
   #include <common>
   #include <skinning_pars_vertex>
-  uniform mat4 uInvGroup;
-  varying vec3 vN; varying vec3 vV; varying vec3 vL;
+  uniform mat4 uInvGroup; uniform float uHeadBone;
+  varying vec3 vN; varying vec3 vV; varying vec3 vL; varying float vHead;
   void main() {
     #include <skinbase_vertex>
     #include <begin_vertex>
     #include <beginnormal_vertex>
     #include <skinnormal_vertex>
     #include <skinning_vertex>
+    // The head's share of this vertex, from its skin weights: the face is darkened by it in the fragment.
+    vHead = (abs(skinIndex.x - uHeadBone) < 0.5 ? skinWeight.x : 0.0) + (abs(skinIndex.y - uHeadBone) < 0.5 ? skinWeight.y : 0.0)
+      + (abs(skinIndex.z - uHeadBone) < 0.5 ? skinWeight.z : 0.0) + (abs(skinIndex.w - uHeadBone) < 0.5 ? skinWeight.w : 0.0);
     vec4 w = modelMatrix * vec4(transformed, 1.0);
     vec4 mv = viewMatrix * w;
     vN = normalize(normalMatrix * objectNormal); vV = normalize(-mv.xyz);
@@ -217,7 +220,7 @@ export class Player {
   /** Each foot as last drawn (world): a foot that plants is held there, not where this tick would put it. */
   private drawn: (THREE.Vector3 | null)[] = [null, null];
   /** Offset inertialisation per foot: the offset that keeps the drawn foot continuous through a jump in its target, which then decays. */
-  private foff = [new THREE.Vector3(), new THREE.Vector3()]; private prevRel: (THREE.Vector3 | null)[] = [null, null]; private prevDrawn: (THREE.Vector3 | null)[] = [null, null]; private hipDrop = 0;
+  private foff = [new THREE.Vector3(), new THREE.Vector3()]; private prevRel: (THREE.Vector3 | null)[] = [null, null]; private prevDrawn: (THREE.Vector3 | null)[] = [null, null]; private hipDrop = 0; private still = 0;
   private readonly tm = new THREE.Matrix4();
   /** Drawn frames: sim time of the last one, its dt, and the body's ground speed over it. */
   private simT = 0; private simPrev = 0; private fT = NaN; private fdt = 0; private fspeed = 0; private fRx = NaN;
@@ -308,16 +311,20 @@ export class Player {
   private loadHero(core: THREE.ShaderMaterial): void {
     // The head glows far less than the body: under the hood it reads as a face in shadow, not a bloom blob.
     // On a respawn the body gathers out of light from the feet up: unformed parts are discarded, the forming front burns.
-    const frag = core.fragmentShader.replace('uniform vec3 uHot', 'uniform float uNeckY, uForm; uniform vec3 uHot')
-      // One smooth light: the turning edge never falls below 0.6 (no dark seams where the segments meet), and a soft rim lifts the silhouette.
-      .replace('float edge = smoothstep(0.0, 0.55, f);', 'float edge = mix(0.6, 1.0, smoothstep(0.0, 0.55, f));')
-      .replace('float e = pow(body, 2.5)', 'float e = pow(body, 2.5) + 0.35 * pow(1.0 - f, 2.0)')
+    const frag = core.fragmentShader.replace('uniform vec3 uHot', 'uniform float uNeckY, uForm; varying float vHead; uniform vec3 uHot')
+      // One smooth light: no dark turning edge (none at the seams where the segments meet), a floor under the glow, and a soft rim lifts the silhouette.
+      .replace('float edge = smoothstep(0.0, 0.55, f);', 'float edge = 1.0;')
+      .replace('float e = pow(body, 2.5)', 'float e = 0.25 + pow(body, 2.5) + 0.6 * pow(1.0 - f, 2.0)')
       .replace('gl_FragColor = vec4(c * e * edge', `e *= 1.0 - 0.8 * smoothstep(uNeckY - 0.02, uNeckY + 0.1, vL.y);
     float front = uForm * 2.6 - vL.y - 0.35 * snoise(vL * 7.0);
     if (front < 0.0) discard;
     e += 6.0 * (1.0 - smoothstep(0.0, 0.12, front)) * step(uForm, 0.999);
-    gl_FragColor = vec4(c * e * edge`);
-    const mat = new THREE.ShaderMaterial({ uniforms: { ...this.coreUniforms, uNeckY: this.neckY, uForm: this.form }, vertexShader: HERO_VERT, fragmentShader: frag });
+    // The head is a near-black shape inside the hood: albedo and emissive down 90%, a faint warm glow left.
+    float hm = smoothstep(0.15, 0.6, vHead);
+    e *= 1.0 - 0.9 * hm; c *= 1.0 - 0.9 * hm;
+    c = mix(c, vec3(1.0, 0.9, 0.62), 0.3);
+    gl_FragColor = vec4(c * e * edge + vec3(1.0, 0.8, 0.5) * 0.1 * hm`);
+    const mat = new THREE.ShaderMaterial({ uniforms: { ...this.coreUniforms, uNeckY: this.neckY, uForm: this.form, uHeadBone: { value: -1 } }, vertexShader: HERO_VERT, fragmentShader: frag });
     new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(new URL(this.low ? 'models/hero-low.glb' : 'models/hero.glb', document.baseURI).href,
       (gltf) => this.attachHero(gltf, mat), undefined, (e) => console.warn('hero model failed to load; keeping the procedural figure', e));
   }
@@ -330,6 +337,9 @@ export class Player {
       const missing = [...HERO_CLIPS.filter((c) => !gltf.animations.some((a) => a.name === c)), ...HERO_BONES.filter((b) => !names.has(b))];
       if (missing.length) { console.warn('hero model is missing', missing.join(', '), '; keeping the procedural figure'); return; }
       model.traverse((o) => { if ((o as THREE.Mesh).isMesh) { const m = o as THREE.Mesh; m.material = mat; m.frustumCulled = false; m.renderOrder = 2; } });
+      // The head's index in the skeleton, for the head mask in the shader.
+      const hu = (mat as THREE.ShaderMaterial).uniforms?.uHeadBone;
+      if (hu) model.traverse((o) => { const sk = (o as THREE.SkinnedMesh).isSkinnedMesh ? (o as THREE.SkinnedMesh).skeleton : null; if (sk) hu.value = sk.bones.findIndex((b) => b.name === 'DEF-head'); });
       model.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(model);
       const root = new THREE.Group();
@@ -557,6 +567,12 @@ export class Player {
     if (rest > 0.01 && !t) {
       const b = Math.sin(this.breath * 1.6) * rest;
       this.turn('DEF-spine003', Z, -0.035 * b); this.turn('DEF-neck', Z, 0.02 * b);
+      // A relaxed stance: the weight rests on one leg (the hips drop to it, the spine counters it).
+      // Only standing still (not creeping), so a held foot is never dragged by the shift.
+      this.still = approach(this.still, this.fspeed < 0.02 ? 1 : 0, dt * 3);
+      const settled = rest ** 4 * this.still;
+      this.turn('DEF-hips', Z, 0.035 * settled); this.turn('DEF-spine001', Z, -0.03 * settled);
+      for (const sd of ['L', 'R']) this.turn(`DEF-forearm${sd}`, Z, -0.4 * rest); // the arms hang loose at the sides
       for (const sd of ['L', 'R']) this.turn(`DEF-shoulder${sd}`, Z, 0.03 * b);
       yaw += -0.7 * rest * sstep(Math.sin(this.breath * 0.37), 0.85, 0.97);
     }
