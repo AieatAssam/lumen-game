@@ -192,6 +192,10 @@ const SURFACES: Record<SurfaceKind, string> = {
     lRough = 0.9 - 0.25 * smoothstep(0.2, 0.7, plates);
     float pulse = 0.65 + 0.35 * snoise(P * 1.5 + vec3(0.0, uTime * 0.6, 0.0));
     lEmit = uEmberColor * seam * uHeat * pulse;
+    // A boss's rim: its edges catch a cold light (the silhouette reads against the dark without lifting the scene), and
+    // the broad seams between its plates glow faintly in the same colour.
+    float NoVr = abs(dot(N, normalize(cameraPosition - vLWorld)));
+    lEmit += uRim * (pow(1.0 - NoVr, 3.0) * 1.4 + 0.5 * (1.0 - smoothstep(0.0, 0.25, abs(plates))) * smoothstep(0.3, 0.8, 1.0 - NoVr));
     if (uDissolve > 0.0) {
       float dn = fbm(P * 4.0 + 11.0, 2) * 0.5 + 0.5 + (uDissolveY - P.y) * 0.8; // the top crumbles first
       if (dn < uDissolve) discard;
@@ -430,7 +434,7 @@ const CAUSTIC = /* glsl */ `
 `;
 
 /** Per-material uniforms for 'char' (creatures): seam heat, dissolve amount and the height it starts from, spine bend. */
-export interface CharUniforms { uHeat: { value: number }; uDissolve: { value: number }; uDissolveY: { value: number }; uBend: { value: number } }
+export interface CharUniforms { uHeat: { value: number }; uDissolve: { value: number }; uDissolveY: { value: number }; uBend: { value: number }; /** A boss's own rim (cold edge light; zero for every other char body). */ uRim?: { value: THREE.Color } }
 
 /**
  * objectSpace: noise follows the mesh (moving creatures) instead of the world. char: this material's creature uniforms;
@@ -440,7 +444,7 @@ export function proceduralMaterial(kind: SurfaceKind, bump = 0.02, params: THREE
   const caustic = materialFlags.caustics && kind !== 'char' && kind !== 'crystal';
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, ...params });
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, worldUniforms, { uBump: { value: bump } }, char ?? {}, extra ?? {});
+    Object.assign(shader.uniforms, worldUniforms, { uBump: { value: bump } }, kind === 'char' ? { uRim: { value: new THREE.Color(0, 0, 0) } } : {}, char ?? {}, extra ?? {});
     if (char) shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float uBend;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.y -= uBend * transformed.x * transformed.x;');
@@ -456,7 +460,7 @@ export function proceduralMaterial(kind: SurfaceKind, bump = 0.02, params: THREE
         vLWorld = ${objectSpace ? 'lw.xyz' : '(modelMatrix * lw).xyz'};
         vLNormal = normalize(mat3(modelMatrix) * ln);`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${HEADER}${kind === 'char' ? 'uniform float uHeat, uDissolve, uDissolveY;' : ''}${kind === 'crystal' ? 'uniform sampler2D tScene;\nuniform mat4 uProj;\nuniform float uDormant;' : ''}`)
+      .replace('#include <common>', `#include <common>\n${HEADER}${kind === 'char' ? 'uniform float uHeat, uDissolve, uDissolveY;\nuniform vec3 uRim;' : ''}${kind === 'crystal' ? 'uniform sampler2D tScene;\nuniform mat4 uProj;\nuniform float uDormant;' : ''}`)
       .replace('#include <map_fragment>', /* glsl */ `
         vec3 P = vLWorld + uSeedOffset; vec3 N = normalize(vLNormal);
         float lH = 0.0; vec3 lAlbedo = vec3(0.5); float lRough = 1.0; vec3 lEmit = vec3(0.0);

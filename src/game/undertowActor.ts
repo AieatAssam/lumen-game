@@ -28,7 +28,8 @@ export class UndertowActor {
   readonly mesh: THREE.Mesh;
   readonly core: THREE.Mesh;
   readonly limbs: THREE.InstancedMesh;
-  private readonly u: CharUniforms = { uHeat: { value: 0.15 }, uDissolve: { value: 0 }, uDissolveY: { value: 0.6 }, uBend: { value: 0 } };
+  // A cold teal rim and plate seams: the bulk's silhouette reads against the night water.
+  private readonly u: CharUniforms = { uHeat: { value: 0.15 }, uDissolve: { value: 0 }, uDissolveY: { value: 0.6 }, uBend: { value: 0 }, uRim: { value: new THREE.Color(0.016, 0.1, 0.095) } };
   private readonly coreMat: THREE.MeshBasicMaterial;
   private readonly hotMat: THREE.MeshBasicMaterial; // the white centre: dims with the core (closed, dying)
   private readonly arms: LimbRig;
@@ -57,7 +58,7 @@ export class UndertowActor {
     this.core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34, 1), this.coreMat);
     const hot = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 1), this.hotMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 7, 7), transparent: true, opacity: 0.6 }));
     hot.renderOrder = 2; this.core.add(hot);
-    const mat = proceduralMaterial('char', 0.03, { roughness: 0.55 }, true, { uHeat: this.u.uHeat, uDissolve: this.u.uDissolve, uDissolveY: { value: 0 }, uBend: { value: 0 } });
+    const mat = proceduralMaterial('char', 0.03, { roughness: 0.55 }, true, { uHeat: this.u.uHeat, uDissolve: this.u.uDissolve, uDissolveY: { value: 0 }, uBend: { value: 0 }, uRim: { value: new THREE.Color(0.004, 0.025, 0.024) } }); // the thin arms are nearly all edge: a quarter of the rim
     this.limbs = new THREE.InstancedMesh(segmentGeometry(), mat, SEGS);
     this.limbs.frustumCulled = false;
     this.limbs.castShadow = true;
