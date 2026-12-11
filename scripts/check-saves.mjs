@@ -505,6 +505,22 @@ await scenario('r21 major 1: Enter on the title never deletes a save without con
   const confirm = await page.getByRole('button', { name: /Begin anew/ }).count();
   check('r21 major 1: a finished save survives Enter on the title (the confirm screen opens)', confirm > 0 && raw && raw.includes('"done":true'), JSON.stringify({ confirm, kept: raw?.slice(0, 80) }));
 });
+await scenario('r24 major: a stale title never writes over a newer save', { stored: run({ biome: 'core', done: true, bossDown: true, rev: 9, powers: ['dash'] }) }, async ({ page, ready }) => {
+  const res = [];
+  let rev = 10;
+  for (const act of ['newGamePlus', 'continueGame', 'newGame']) {
+    rev += 10;
+    await page.goto(`${base}?tier=low`); await ready(); await page.waitForTimeout(400);
+    // Another tab saves a newer run after this title was built.
+    await page.evaluate(([k, v]) => localStorage.setItem(k, v), [KEY, run({ biome: 'peaks', rev, checkpoint: 400 })]);
+    const nav = page.waitForNavigation({ timeout: 8000 }).then(() => true, () => false);
+    await page.evaluate((a) => window.__lumen.pt.menu.hooks[a](), act);
+    const navigated = await nav; await ready().catch(() => {}); await page.waitForTimeout(1500);
+    const raw = await page.evaluate((k) => localStorage.getItem(k), KEY);
+    res.push({ act, navigated, kept: !!raw && raw.includes(`"rev":${rev}`) && raw.includes('"peaks"'), url: page.url().replace(base, '') });
+  }
+  check('r24 major: NG+, Continue and New Game on a stale title rebuild it from the newer save instead of writing', res.every((r) => r.kept && r.navigated && !r.url.includes('fresh')), JSON.stringify(res));
+});
 await scenario('r21 major 1b: an unfinished save survives Enter on the title', { stored: run({ biome: 'peaks', rev: 4 }) }, async ({ page, ready, pt, storedRun }) => {
   await page.goto(`${base}?tier=low`); await ready();
   await page.waitForTimeout(400);
@@ -694,7 +710,7 @@ await scenario('A6 out-of-level checkpoint', { stored: run({ checkpoint: 1e100, 
   await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(1500);
   const s = await pt(() => ({ x: window.__lumen.pt.game.x, g: window.__lumen.pt.game.move.grounded, d: window.__lumen.pt.events.filter((e) => e.type === 'death').length }));
   // Review 23: a number outside the range is clamped into it (the biome start only when there is no number at all).
-  check('A6: a checkpoint of 1e100 is clamped into the level and starts on the ground', s.x > 1200 && s.x <= 1308.01 && s.g && s.d === 0, JSON.stringify(s));
+  check('A6: a damaged checkpoint of 1e100 starts at the level start, on the ground (review 24: not the boss arena)', s.x < 60 && s.g && s.d === 0, JSON.stringify(s));
 });
 await scenario('r23 major 1: an old save at x=1309.01 resumes at the end wall, not the biome start', { stored: run({ biome: 'forest', checkpoint: 1309.01, rev: 3 }) }, async ({ page, ready, pt }) => {
   await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(1500);
@@ -704,8 +720,8 @@ await scenario('r23 major 1: an old save at x=1309.01 resumes at the end wall, n
 await scenario('r23 major 1b: every biome clamps stale positions', {}, async ({ page, ready, pt }) => {
   for (const biome of ['forest', 'caverns', 'city', 'peaks', 'core']) {
     await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=1&r=q5`); await ready(); await page.waitForTimeout(400);
-    const r = await pt(() => { const p = window.__lumen.pt; return [1309.01, 1320, 5000, -40, -1e9, 1e100, 640.5].map((v) => { const x = p.resumeX(v), c = Math.min(p.resumeMax, Math.max(-30, v)); return { v, x: +x.toFixed(2), ok: p.resumeOK(x) && Math.abs(x - c) <= 64 && !(v > 100 && x < 50) }; }); });
-    check(`r23 major 1 ${biome}: out-of-range and stale positions clamp into the level, never to the start`, r.every((e) => e.ok), JSON.stringify(r.filter((e) => !e.ok)));
+    const r = await pt(() => { const p = window.__lumen.pt; const far = (v) => v > p.resumeMax + 8 || v < -38; return [1309.01, 1314, 1320, 5000, -40, -1e9, 1e100, 640.5].map((v) => { const x = p.resumeX(v), c = Math.min(p.resumeMax, Math.max(-30, v)); return { v, x: +x.toFixed(2), ok: p.resumeOK(x) && (far(v) ? x < 60 : Math.abs(x - c) <= 64 && !(v > 100 && x < 50)) }; }); });
+    check(`r23 major 1 ${biome}: stale positions just past the range clamp in; damaged ones far outside start at the start`, r.every((e) => e.ok), JSON.stringify(r.filter((e) => !e.ok)));
   }
 });
 

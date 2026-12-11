@@ -538,15 +538,22 @@ export class Game {
   /** Review 23: the arena entrance (main.ts sets it). Once the boss wakes, a wall stands here until it dies or the
    *  player falls, so the fight cannot be fought, or fled, from outside. onSeal shows and hides its light. */
   sealX?: number;
+  sealX1?: number; // the far wall, which burns too while sealed
   onSeal?: (on: boolean) => void;
   private seal?: ReturnType<Physics['addBox']>;
   get sealed(): boolean { return !!this.seal; }
   private updateSeal(): void {
-    // The wall burns: hugging it is no refuge from attacks that do not reach the entrance (a hit, pushed away from it).
-    if (this.seal && this.x < this.sealX! + 1.8 && this.combat.invuln <= 0 && this.combat.hp > 0) this.damagePlayer(1, this.sealX!);
     const mode = (this.boss?.s as { mode?: string } | undefined)?.mode;
     const want = this.sealX !== undefined && !!mode && mode !== 'dormant' && mode !== 'dead' && this.combat.hp > 0;
-    if (want === !!this.seal) return;
+    if (want !== !!this.seal) this.toggleSeal(want);
+    // The walls burn (after the toggle, so the boss's death tick never burns): hugging either is no refuge from attacks
+    // that do not reach it. The band ends at the light column's edge plus the body's half width.
+    if (this.seal && this.combat.invuln <= 0 && this.combat.hp > 0) {
+      if (this.x < this.sealX! + 1.1) this.damagePlayer(1, this.sealX!);
+      else if (this.sealX1 !== undefined && this.x > this.sealX1 - 1.1) this.damagePlayer(1, this.sealX1);
+    }
+  }
+  private toggleSeal(want: boolean): void {
     // Down into the ground and well above any jump; thick enough that no dash crosses it in one tick. (A bottom edge
     // raised just above the ground caught the figure under its corner when knocked into it and pressed it through.)
     if (want) this.seal = this.phys.addBox(this.sealX!, this.ground.height(this.sealX!) + 9, 0.5, 11);

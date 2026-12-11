@@ -183,6 +183,7 @@ async function runBiome(): Promise<() => void> {
   const saved = q.get('biome') || fresh ? null : loadSave();
   const progression = saved ?? new Progression(); // motes, upgrades and powers: see the motes section below
   if (!saved) { progression.seed = urlSeed; progression.rev = storedRun()?.rev ?? 0; } // revisions only rise, across runs too
+  const titleRev = saved?.rev ?? progression.rev; // the stored revision the title menu was built from
   const seed = progression.seed;
   if (q.get('biome') === 'city') progression.enterCity();
   if (q.get('biome') === 'caverns') { progression.enterCity(); progression.enterCaverns(); }
@@ -198,14 +199,23 @@ async function runBiome(): Promise<() => void> {
   let menuWasOpen = false;
   let staleRun = false, autoSaveT = 0, autoSig = '';
   let syncRun = (): void => {}; // the live game's state the run keeps (set once the game exists)
+  // The one writer of the stored run (review 24): it refuses when the stored revision is newer than the one this page
+  // builds on, so no stale page (a title open in another tab, a run left behind) ever writes over a newer save.
+  const writeRun = (base: number, make: (rev: number) => string): 'ok' | 'stale' | 'failed' => {
+    const on = storedRun();
+    if (on && on.rev > base) { logEvent('staleSave', { mine: base, stored: on.rev }); return 'stale'; }
+    const json = make(base + 1);
+    try { localStorage.setItem(SAVE_KEY, json); return 'ok'; } catch { return 'failed'; }
+  };
   const save = (): boolean => {
     if (staleRun) return true;
     syncRun();
-    const on = storedRun();
-    if (on && on.rev > progression.rev) { staleRun = true; logEvent('staleSave', { mine: progression.rev, stored: on.rev }); return true; }
-    progression.rev++;
-    try { localStorage.setItem(SAVE_KEY, runJSON()); logEvent('save', { biome: progression.biome, checkpoint: progression.checkpoint, rev: progression.rev }); return true; } catch { logEvent('saveFailed'); return false; } // the revision stays spent: a handed-over fragment then outranks the old save
+    const r = writeRun(progression.rev, (rev) => { progression.rev = rev; return runJSON(); }); // the revision stands even if the write fails
+    if (r === 'stale') { staleRun = true; return true; }
+    if (r === 'ok') logEvent('save', { biome: progression.biome, checkpoint: progression.checkpoint, rev: progression.rev }); else logEvent('saveFailed');
+    return r === 'ok';
   };
+
 
   // ?step=1: the simulation only advances to window.__lumen.target (set by capture scripts), so frame strips
   // sample exact, consecutive simulation times regardless of how slowly the headless browser renders.
@@ -343,7 +353,9 @@ async function runBiome(): Promise<() => void> {
   sealMesh.position.set(arena.x0, world.ground.height(arena.x0) + 11.5, 0.3); sealMesh.visible = false; sealMesh.frustumCulled = false;
   sealMesh.onBeforeRender = () => { sealT.value += 1 / 60; };
   scene.add(sealMesh);
-  game.onSeal = (on) => { sealMesh.visible = on; logEvent('seal', { on }); };
+  game.sealX1 = arena.x1; // the far wall burns and shows too
+  const sealFar = sealMesh.clone(); sealFar.position.set(arena.x1, world.ground.height(arena.x1 - 0.5) + 11.5, 0.3); scene.add(sealFar);
+  game.onSeal = (on) => { sealMesh.visible = sealFar.visible = on; logEvent('seal', { on }); };
   game.onRespawn = () => { boss.reset(); logEvent('respawn', { x: game.x, y: game.y, hp: game.combat.hp, checkpoint: game.checkpoint, safeX: game.safeX }); };
   // Continue after this biome's boss died: it stays dead (not drawn, not simulated) and the exit stays open.
   function restoreBossDown(): void {
@@ -565,7 +577,8 @@ async function runBiome(): Promise<() => void> {
     return !c.pits.some((p) => t > p.x0 - 1 && t < p.x1 + 1) && !c.boxes.some((b) => Math.abs(t - b.cx) < b.hx + 0.6 && b.cy - b.hy < h + 2);
   }
   function resumeX(x: number): number {
-    if (!Number.isFinite(x)) return safeStart(START_X);
+    // Far outside the range is damage, not a stale build's end wall: the start, not the boss arena (review 24).
+    if (!Number.isFinite(x) || x > RESUME_MAX + 8 || x < RESUME_MIN - 8) return safeStart(START_X);
     x = Math.min(RESUME_MAX, Math.max(RESUME_MIN, x));
     const p = world.level.pitAt(x);
     if (!p || !!p.shallow || world.level.boxUnder(x, world.level.height(x))) return x;
@@ -586,6 +599,10 @@ async function runBiome(): Promise<() => void> {
   let started = !!demo || !!fxMode || q.get('menu') === '0';
   // Review 23: the whole ending sequence blocks every menu (pause, shrine, any other) at the one place menus open.
   let endingActive = (): boolean => false;
+  // Review 24: every title action first re-reads the stored run. Newer than the menu's snapshot (another tab saved
+  // since): the title is rebuilt from it instead of acting on, or writing, the old one.
+  const rebuildTitle = (): void => { logEvent('titleStale'); go(`${location.pathname}?${carry}seed=${seed}`); };
+  const titleStale = (): boolean => { if (started) return false; const on = storedRun(); if (on && on.rev > titleRev) { rebuildTitle(); return true; } return false; };
   const menu = new Menu(ft, ui, music, {
     blocked: () => endingActive(),
     shrine: {
@@ -601,13 +618,18 @@ async function runBiome(): Promise<() => void> {
       },
     },
     newGame: () => {
+      if (titleStale()) return;
       // A loaded run is replaced: clear it and load a fresh forest.
       if (saved || biome !== 'forest' || seed !== urlSeed) { go(`${location.pathname}?${carry}seed=${urlSeed}&menu=0&fresh=1`); return; }
       started = true; menu.close(); gate = true; save();
     },
-    continueGame: () => { started = true; menu.close(); gate = true; },
+    continueGame: () => { if (titleStale()) return; started = true; menu.close(); gate = true; },
     canNewGamePlus: () => !!saved?.done,
-    newGamePlus: () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(saved!.newGamePlus().toJSON())); } catch { /* blocked */ } go(`${location.pathname}?${carry}seed=${seed}&menu=0`); },
+    newGamePlus: () => {
+      if (titleStale()) return;
+      if (writeRun(titleRev, (rev) => { const ng = saved!.newGamePlus(); ng.rev = rev; return JSON.stringify(ng.toJSON()); }) === 'stale') { rebuildTitle(); return; }
+      go(`${location.pathname}?${carry}seed=${seed}&menu=0`);
+    },
     canContinue: () => !!saved,
     resume: () => { menu.close(); gate = true; },
     quit: () => { progression.checkpoint = game.quitPoint(); save(); go(`${location.pathname}?${carry}seed=${seed}`); }, // the main menu, never straight back into play
@@ -1166,7 +1188,7 @@ async function runBiome(): Promise<() => void> {
       if (running && !leaving && wantInteract && !near && sh.g.visible && Math.abs(sh.x - game.x) < 1.8) { near = true; seen.add('shrine'); menu.show('shrine'); }
     }
     const nearSh = shrines.some((sh) => sh.g.visible && Math.abs(sh.x - game.x) < 1.8);
-    touch.update(running && !leaving, { pause: !endingActive(), dash: game.dashUnlocked, arc: game.arcLevel > 0, well: game.wellLevel > 0, time: game.dilateLevel > 0, nova: game.novaLevel > 0, interact: nearSh },
+    touch.update(running && !leaving, { pause: !endingActive(), dash: game.dashUnlocked, arc: game.arcLevel > 0, well: game.wellLevel > 0, time: game.dilateLevel > 0, nova: game.novaLevel > 0, interact: nearSh && !endingActive() },
       { arc: game.arcCd === 0, well: game.wellCd === 0 && !game.well, time: game.dilation.cd === 0, nova: game.nova.cd === 0 });
     trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
     if (running) {
