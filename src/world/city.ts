@@ -98,6 +98,16 @@ function building(rng: Rng, cols: number, dcols: number, floors: number, far = f
     iron.push(boxAt(dx, dx + dw, 0, 2.6, 0, 0.4));                 // door leaf
     shell.push(boxAt(dx - 0.35, dx + dw + 0.35, 0, 0.18, 0, 0.7)); // stoop
   }
+  // Drainpipes down the street face (iron, off the doorway) and planks over a ground-floor opening on some blocks.
+  if (!far && W > 3 && rng() < 0.7) {
+    const px = W * (0.05 + 0.9 * rng());
+    iron.push(rod(new THREE.Vector3(px, H - 0.4, 0.12), new THREE.Vector3(px, 0.15, 0.12), 0.07, 4));
+    iron.push(boxAt(px - 0.12, px + 0.12, H - 0.5, H - 0.25, 0.06, 0.2)); // bracket at the top
+  }
+  if (!far && W > 4 && rng() < 0.4) {
+    const bx = W * (0.7 * rng() + 0.1);
+    for (let k = 0; k < 3; k++) shell.push(boxAt(bx, bx + 1.0, 1.1 + k * 0.32, 1.22 + k * 0.32, 0.02, 0.1)); // three nailed planks
+  }
   // Cornices at storey lines, a parapet on intact roofs.
   for (let f = 1; f < keep; f++) if (f % 4 === 0 || (f === 1 && rng() < 0.7)) shell.push(boxAt(-0.15, W + 0.15, f * FLOOR - 0.08, f * FLOOR + 0.22, -D - 0.15, 0.18));
   if (!ruin) {
