@@ -45,7 +45,7 @@ const rod = (a: THREE.Vector3, b: THREE.Vector3, r: number, seg = 5) => {
 };
 const merge = (parts: THREE.BufferGeometry[]) => { const g = mergeGeometries(parts)!; for (const p of parts) p.dispose(); return g; };
 
-interface Building { shell: THREE.BufferGeometry; iron: THREE.BufferGeometry; w: number; d: number; h: number }
+interface Building { shell: THREE.BufferGeometry; iron: THREE.BufferGeometry; w: number; d: number; h: number; /** The street door's left edge, if any. */ door?: number }
 
 /**
  * One building from the grammar: x 0..cols*COL, z 0..-dcols*COL, storeys from y 0 (with a footing 8 m below, so it can
@@ -114,9 +114,9 @@ function building(rng: Rng, cols: number, dcols: number, floors: number, far = f
       if (style === 2) shell.push(boxAt(x0 - 0.26, x1 + 0.26, y1 + 0.04, y1 + 0.36, 0, 0.6));
       if (rng() < 0.1) for (let k = 0; k < 3; k++) { const yy = y0 + 0.2 + k * (y1 - y0 - 0.4) / 2; shell.push(boxAt(x0 - 0.06, x1 + 0.06, yy - 0.09, yy + 0.09, 0.03, 0.11)); }
     }
-    if (rng() < 0.45) {
+    if (rng() < 0.65) {
       shell.push(boxAt(0.2, W - 0.2, 2.72, 3.1, 0, 0.16)); // fascia board
-      if (rng() < 0.6) { // awning: a sloped slab on two struts
+      if (rng() < 0.8) { // awning: a sloped slab on two struts
         const ax = W * 0.1 + rng() * W * 0.3, aw = Math.min(W - ax - 0.2, 2.6 + rng() * 2.4);
         const a = new THREE.BoxGeometry(aw, 0.06, 1.5); a.rotateX(0.32); a.translate(ax + aw / 2, 2.55, 0.72); iron.push(clean(a));
         for (const sx of [ax + 0.15, ax + aw - 0.15]) iron.push(rod(new THREE.Vector3(sx, 2.0, 0.05), new THREE.Vector3(sx, 2.32, 1.4), 0.03, 4));
@@ -168,7 +168,7 @@ function building(rng: Rng, cols: number, dcols: number, floors: number, far = f
     iron.push(rod(new THREE.Vector3(x0, 2.9, 0.1), new THREE.Vector3(x0, 2.6, 1.3), 0.03), rod(new THREE.Vector3(x1, 2.9, 0.1), new THREE.Vector3(x1, 2.5, 1.3), 0.03));
     iron.push(rod(new THREE.Vector3(x0, 2.6, 1.3), new THREE.Vector3(x1, 2.5, 1.3), 0.03));
   }
-  return { shell: merge(shell), iron: iron.length ? merge(iron) : clean(new THREE.BoxGeometry(0.01, 0.01, 0.01)), w: W, d: D, h: keep * FLOOR };
+  return { shell: merge(shell), iron: iron.length ? merge(iron) : clean(new THREE.BoxGeometry(0.01, 0.01, 0.01)), w: W, d: D, h: keep * FLOOR, door: doorX1 > doorX0 ? doorX0 + 0.12 : undefined };
 }
 
 /** A street lamp: tapered post, swan-neck arm reaching +x, cobra head; the lens is separate (its own material). */
@@ -350,6 +350,9 @@ export function buildCity(seed: number): City {
   const band = (key: string, geo: THREE.BufferGeometry, mat: THREE.Material, cap: number, shadows: boolean) => bands.push({ key, geo, mat, cap, shadows });
   near.forEach((b, i) => { band(`near${i}`, b.shell, facade, 24, true); band(`nearIron${i}`, b.iron, iron, 24, true); });
   midB.forEach((b, i) => { band(`mid${i}`, b.shell, facade, 96, false); band(`midIron${i}`, b.iron, iron, 96, false); });
+  // A lit doorway: the door stands open on a warm room (the opening glows, brighter at the fanlight).
+  const doorLit = new THREE.MeshBasicMaterial({ color: worldUniforms.uSodium.value.clone().multiplyScalar(1.5), toneMapped: false });
+  band('doorLight', clean(mergeGeometries([new THREE.BoxGeometry(1.2, 0.2, 0.02).translate(0.625, 2.74, 0.34), new THREE.BoxGeometry(1.15, 2.5, 0.02).translate(0.625, 1.3, 0.42)])!), doorLit, 24, false);
   band('streetLamp', lamp.post, iron, 24, true);
   band('streetLamp:2', lamp.lens, glass, 24, false);
   band('bgLamp', lamp.post, iron, 48, false);
@@ -371,6 +374,12 @@ export function buildCity(seed: number): City {
         let gy = Infinity; for (let u = x; u <= x + b.w; u += 1.2) gy = Math.min(gy, g.groundY(u, z));
         put(`near${k}`, { x, y: Math.floor(gy / FLOOR) * FLOOR, z, s: 1, ry: 0 });
         put(`nearIron${k}`, { x, y: Math.floor(gy / FLOOR) * FLOOR, z, s: 1, ry: 0 });
+        // Most doors lit (by place, not the stream's rng: the street's layout stays as it was).
+        if (b.door !== undefined && Math.sin(x * 12.9898) * 43758.5 % 1 > -0.4) {
+          // At the street, not the block's footing: blocks sit on the storey grid, often a storey below the pavement.
+          const dx = x + b.door, sy = Math.max(Math.floor(gy / FLOOR) * FLOOR, g.groundY(dx + 0.6, z + 0.5) - 0.05);
+          put('doorLight', { x: dx, y: sy, z, s: 1, ry: 0 });
+        }
         x += b.w + COL * Math.floor(rng() * 2);
       }
       yield;

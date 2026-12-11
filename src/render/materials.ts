@@ -117,6 +117,12 @@ const SURFACES: Record<SurfaceKind, string> = {
     lRough = mix(mix(0.9, 0.45, uWetness * smoothstep(-0.2, 0.6, streak)), mix(mix(0.05, 1.0, broken), 0.6, frame + mull), win);
     lEmit = lamp * lit * pane * (1.0 - broken * 0.6) * roomDepth * (1.0 - 0.75 * blind) * 1.1;
     lEmit += vec3(0.004, 0.016, 0.017) * pane * (1.0 - min(lit, 1.0)) * (1.0 - broken) * smoothstep(0.3, 0.8, cf.y); // dead glass holds the teal sky
+    // Sills, lintels and hoods (the relief's horizontal faces): pale wet stone against the wall, so they catch the lamps'
+    // and the hero's light as ledges; their undersides hold a little street-lamp warmth, their tops the teal sky.
+    float ledge = smoothstep(0.6, 0.9, an.y) * step(0.5, vLWorld.y);
+    lAlbedo = mix(lAlbedo, vec3(0.45, 0.42, 0.38) * (0.8 + 0.3 * n), ledge);
+    lRough = mix(lRough, mix(0.6, 0.18, uWetness), ledge);
+    lEmit += ledge * (N.y < 0.0 ? uSodium * 0.035 : vec3(0.01, 0.03, 0.032));
   `,
   // Rusted, rain-wet iron: lamp posts, cables, rails.
   metal: /* glsl */ `
@@ -268,10 +274,10 @@ const SURFACES: Record<SurfaceKind, string> = {
       // The hero's light grazing the face below it (a faint warm rim on the beds and shelves nearest the figure).
       float heroD = length(vLWorld - uHero.xyz);
       lEmit += vec3(1.0, 0.72, 0.45) * uHero.w * face * (0.25 + 0.75 * shelf + 0.4 * smoothstep(0.3, 0.9, strata)) * 0.5 * exp(-heroD * heroD / 40.0);
-      lEmit += vec3(0.35, 0.42, 0.55) * face * below * (0.1 + 0.4 * smoothstep(-0.2, 0.9, strata) + 0.6 * shelf);
+      lEmit += vec3(0.35, 0.42, 0.55) * face * below * (0.22 + 0.5 * smoothstep(-0.2, 0.9, strata) + 0.6 * shelf); // a cool ambient: the beds read without the hero
     } else {
       snow = max(snow, rime);
-      lEmit += vec3(0.35, 0.42, 0.55) * face * below * 0.3;
+      lEmit += vec3(0.35, 0.42, 0.55) * face * below * 0.45;
     }
     lAlbedo = mix(rockC, snowC, snow);
     float sparkle = pow(max(0.0, snoise(P * 38.0)), 12.0) * snow;
