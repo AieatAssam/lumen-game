@@ -99,12 +99,12 @@ function lampGeometry(): THREE.BufferGeometry {
 
 /** The ash forest's fixed parts: camera, sky, far mountains, far ground, lights, player; the level streams in
  * through streamLevel once the physics world exists. */
-export function buildAshForest(seed: number, biome: Biome = 'forest'): AshForest {
+export function buildAshForest(seed: number, biome: Biome = 'forest', low = false): AshForest {
   const rng = mulberry32(seed);
   worldUniforms.uSeedOffset.value.set(range(rng, 0, 100), range(rng, 0, 100), range(rng, 0, 100));
   const scene = new THREE.Scene();
   const level = new LevelData(seed, biome);
-  const ground = makeGround(level);
+  const ground = makeGround(level, low);
 
   // Camera: long lens on the play plane.
   const h0 = ground.height(0);

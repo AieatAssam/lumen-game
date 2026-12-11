@@ -252,7 +252,7 @@ async function runBiome(): Promise<() => void> {
   renderer.info.autoReset = false;
 
   if (biome === 'city') setCityRenderer(renderer);
-  const world: World = biome === 'city' ? buildCity(seed) : biome === 'caverns' ? buildCaverns(seed, renderer) : biome === 'peaks' ? buildPeaks(seed) : biome === 'core' ? buildCore(seed) : buildAshForest(seed, biome);
+  const world: World = biome === 'city' ? buildCity(seed) : biome === 'caverns' ? buildCaverns(seed, renderer) : biome === 'peaks' ? buildPeaks(seed) : biome === 'core' ? buildCore(seed) : buildAshForest(seed, biome, tier === 'low');
   if (biome === 'peaks') textBiome.style = 'lightning';
   if (biome === 'core') textBiome.style = 'radiance';
   world.player.setLuminance(luminance);

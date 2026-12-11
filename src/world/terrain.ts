@@ -22,7 +22,9 @@ export interface Ground {
 /** Depth where the streamed near-ground patches end and the static far ground begins. */
 export const PATCH_Z_FAR = -40;
 
-export function makeGround(level: LevelData): Ground {
+/** steep: the low tier's near ground, falling away toward the camera as it once did (the gentle fall fills the frame's
+ * lower third with ground shading: 6.4 -> 8.7 ms a frame on Low at 390x844, CPU x4). */
+export function makeGround(level: LevelData, steep = false): Ground {
   const seed = level.seed;
   const n2 = valueNoise2D(seed ^ 0x7a11);
   const base = baseHeight(seed);
@@ -46,8 +48,8 @@ export function makeGround(level: LevelData): Ground {
     if (hills > 0) y += hills * (fbm2(n2, x * 0.004 + 50, z * 0.004, 4) * 18 + 4);
     // Toward the camera: a gentle fall with its own roughness. (It fell 5 m by the patch's edge, so the frame's lower
     // third looked through fog at nothing: a bare grey slab.)
-    y -= front * front * 0.012;
-    y += rough * Math.min(front, 8) * 0.09;
+    if (steep) y -= front * front * 0.04;
+    else { y -= front * front * 0.012; y += rough * Math.min(front, 8) * 0.09; }
     return y;
   };
   return { height, groundY, killY: (x) => level.killY(x), boxes: [], level };
