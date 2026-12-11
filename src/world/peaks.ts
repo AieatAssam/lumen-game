@@ -148,6 +148,7 @@ function flagMaterial(): THREE.MeshStandardMaterial {
   return m;
 }
 const galeUniform = { value: 1 };
+const ICE_SLOTS = 6;
 
 /** Cloud sea: horizontal layers below the ridge, density from noise, lit by the key light from above and by the flash
  * from inside, fogged into the distance. Several layers make the volume. */
@@ -280,7 +281,9 @@ export function buildPeaks(seed: number): Peaks {
       const len = 0.25 + ir() * (k % 2 === 0 ? 0.65 : 0.3), c = new THREE.ConeGeometry(0.04 + ir() * 0.05, len, 8, 3, true);
       c.rotateX(Math.PI); c.translate((ir() - 0.5) * 0.6, -len / 2, (ir() - 0.5) * 0.15); c.deleteAttribute('uv'); parts.push(c);
     }
-    bands.push({ key: `icicle${v}`, geo: mergeGeometries(parts)!, mat: ice, cap: 120, shadows: false, cull: true });
+    // One batch per chunk slot (the streamed window holds about five chunks): each culls by its own chunk's clusters.
+    const geo = mergeGeometries(parts)!;
+    for (let c = 0; c < ICE_SLOTS; c++) bands.push({ key: `icicle${v}_${c}`, geo, mat: ice, cap: 40, shadows: false, cull: true });
   }
 
 
@@ -310,10 +313,10 @@ export function buildPeaks(seed: number): Peaks {
         if (ir() < 0.4 || d.pits.some((p) => x > p.x0 - 0.5 && x < p.x1 + 0.5)) continue;
         for (let z = 2.3; z < 9; z += 0.2) {
           if (g.groundY(x, z) - g.groundY(x, z + 0.4) > 0.3) {
-            // Hung at the lip's front edge as the camera sees it: the face below slopes forward, so a cluster right at the
-            // break would hang inside the rock. Only where the face falls away under it (a metre down by then).
-            const top = g.groundY(x, z) - 0.03;
-            if (g.groundY(x, z + 0.75) < top - 1.0) put(`icicle${Math.floor(ir() * 2)}`, { x, y: top, z: z + 0.75, s: range(ir, 0.7, 1.3), ry: range(ir, -0.3, 0.3) });
+            // Laid down the face from the lip at the face's own slope: the cliff is a heightfield and never overhangs, so a
+            // cluster hung plumb either floats in front of it or sits inside the rock.
+            const top = g.groundY(x, z), drop = top - g.groundY(x, z + 0.4);
+            put(`icicle${Math.floor(ir() * 2)}_${d.index % ICE_SLOTS}`, { x, y: top + 0.02, z: z + 0.06, s: range(ir, 0.7, 1.3), ry: 0, pitch: -Math.atan2(0.4, drop) });
             break;
           }
         }

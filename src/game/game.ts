@@ -6,7 +6,7 @@ import { GUST, gustAt, newMoveState, stepController, TUNING, tuningFor, type Eve
 import { LEVEL_CHUNKS, LIFT_THICK, liftTop, resumeInLevel, RESUME_MIN, RESUME_MAX, type Lift } from '../world/levelgen';
 import { CHAR_FOOT, CHAR_HALF_HEIGHT, CHAR_RADIUS, moveBody, Physics } from './physics';
 import type { RawInput } from './input';
-import { COMBAT, dashMotion, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
+import { COMBAT, canDash, dashMotion, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
 import type { Crawlers, CrawlerHit } from './crawler';
 import type { Flyers } from './flyer';
 export interface ArcTarget { x: number; y: number; hit: (dmg: number, dir: number, id: number) => void }
@@ -153,6 +153,8 @@ export class Game {
   dashDir = 1;
   /** Flare Dash is unlocked (set from progression: the first boss's death). */
   dashUnlocked = false;
+  /** Whether a Dash press would start one now, by the contact the dash itself reads (the touch ring). */
+  get dashReady(): boolean { return canDash(this.combat, this.dashUnlocked, this.phys.contacts.grounded); }
   private shakeX = 0; private shakeY = 0; private shakeR = 0;
   /** Controller events since the last drainEvents(), for prompts. shortHop: jump released while still rising. attack: a swing started. */
   private pending = { jump: false, wallJump: false, wallSlide: false, shortHop: false, attack: false, dash: false, arc: false };

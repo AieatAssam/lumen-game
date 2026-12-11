@@ -16,7 +16,7 @@ import { groundRows, PATCH_Z_FAR, type Ground } from './terrain';
 export const NEAR_BEHIND = 56, NEAR_AHEAD = 72, MID_BEHIND = 130, MID_AHEAD = 150;
 const BUDGET_MS = 1.0;
 
-interface Placement { x: number; y: number; z: number; s: number; ry: number; tilt?: number; lie?: number }
+interface Placement { x: number; y: number; z: number; s: number; ry: number; tilt?: number; lie?: number; /** A lean toward the camera only (tilt also leans sideways). */ pitch?: number }
 
 /** One instanced mesh fed by many chunks: each chunk's instance matrices are kept and concatenated on change. */
 class Band {
@@ -57,7 +57,7 @@ function matrices(list: Placement[]): Float32Array {
   const out = new Float32Array(list.length * 16);
   list.forEach((p, i) => {
     _o.position.set(p.x, p.y, p.z);
-    _o.rotation.set(p.tilt ?? 0, p.ry, (p.tilt ?? 0) * 0.5);
+    _o.rotation.set(p.pitch ?? p.tilt ?? 0, p.ry, (p.tilt ?? 0) * 0.5);
     if (p.lie) _o.quaternion.multiply(_q.setFromAxisAngle(_z, p.lie)); // fallen: the trunk lies along the ground
     _o.scale.setScalar(p.s);
     _o.updateMatrix();

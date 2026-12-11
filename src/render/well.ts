@@ -35,7 +35,7 @@ export class WellFx {
   private readonly rng = mulberry32(0x3e11);
   private age = 0;
 
-  constructor(scene: THREE.Scene, phys: Physics, private readonly fx: Particles, private readonly ground: Ground) {
+  constructor(scene: THREE.Scene, phys: Physics, private readonly fx: Particles, private readonly ground: Ground, private readonly lifts?: readonly { l: { cx: number; hx: number }; top: number }[]) {
     this.core = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), new THREE.MeshBasicMaterial({ color: 0x000000 }));
     this.rimMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 0.8, 3.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     this.rim = new THREE.Mesh(new THREE.TorusGeometry(1, 0.06, 8, 48), this.rimMat);
@@ -59,7 +59,7 @@ export class WellFx {
   /** A well opened at (x, y): chips are torn from the floor around it. */
   cast(x: number, y: number, r: number): void {
     this.bodies.forEach((b, i) => {
-      const bx = x + (this.rng() * 2 - 1) * r * 0.95, by = footing(this.ground.level, bx, y) + this.size[i] + 0.02; // the deck or ledge under the well, not a pit bed
+      const bx = x + (this.rng() * 2 - 1) * r * 0.95, by = footing(this.ground.level, bx, y, this.lifts) + this.size[i] + 0.02; // the deck or ledge under the well, not a pit bed
       b.setEnabled(true); b.setTranslation({ x: bx, y: by }, true); b.setLinvel({ x: 0, y: 2 + this.rng() * 3 }, true); b.setAngvel((this.rng() - 0.5) * 8, true);
       this.prev[i].set(bx, by, 0);
     });

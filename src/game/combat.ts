@@ -51,11 +51,13 @@ export function resetCombat(s: CombatState): void {
   Object.assign(s, newCombatState());
 }
 
-/** Advances timers by dt seconds. Never negative. */
-/** Whether a dash would start now (unlock aside): this airtime's dashes not spent, and cooled down, or inside a chain's continuation window. */
-export function dashReady(s: CombatState, grounded: boolean): boolean {
-  return s.dashT === 0 && (grounded || s.airDashes < COMBAT.dashChain) && (s.dashCd === 0 || (s.dashUses > 0 && s.dashUses < COMBAT.dashChain && s.dashCd <= CHAIN_WINDOW));
+/** Whether a dash would start now: the one rule tryDash applies, and the touch ring shows. Unlocked, not dashing,
+ * this airtime's dashes not spent (standing resets them), and cooled down or inside a chain's continuation window. */
+export function canDash(s: CombatState, unlocked: boolean, grounded: boolean): boolean {
+  if (!unlocked || s.dashT > 0 || (!grounded && s.airDashes >= COMBAT.dashChain)) return false;
+  return s.dashCd === 0 || (s.dashUses > 0 && s.dashUses < COMBAT.dashChain && s.dashCd <= CHAIN_WINDOW);
 }
+/** Advances timers by dt seconds. Never negative. */
 export function tickCombat(s: CombatState, dt: number): void {
   s.invuln = Math.max(0, s.invuln - dt);
   s.attackCd = Math.max(0, s.attackCd - dt);
@@ -76,10 +78,7 @@ export function tryAttack(s: CombatState): boolean {
 /** Starts a dash if unlocked, off cooldown and not already dashing. Invulnerable while dashing. */
 export function tryDash(s: CombatState, unlocked = DASH_UNLOCKED, grounded = true): boolean {
   if (grounded) { s.airDash = false; s.airDashes = 0; }
-  if (!unlocked || s.dashT > 0 || (!grounded && s.airDashes >= COMBAT.dashChain)) return false;
-  // A chain continues in the window just after a streak; otherwise a dash waits out the full cooldown.
-  const chaining = s.dashUses > 0 && s.dashUses < COMBAT.dashChain && s.dashCd <= CHAIN_WINDOW;
-  if (s.dashCd > 0 && !chaining) return false;
+  if (!canDash(s, unlocked, grounded)) return false; // a chain continues in its window; otherwise the full cooldown
   // The first dash of an airtime (or any on the ground) is the full flat streak; a chained one in the air is 60 %
   // as long, falls under gravity and moves at running speed: a strike and a turn in the air, never extra reach. A ground dash that leaves a lip counts as this airtime's first.
   s.dashFall = !grounded && s.airDashes >= 1; s.airDash = true; s.airDashes++;
