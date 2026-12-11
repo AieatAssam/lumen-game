@@ -7,7 +7,7 @@ import { proceduralMaterial, type CharUniforms } from '../render/materials';
 import { Spring } from '../render/player';
 import { spawnParams, type Particles } from '../render/particles';
 import type { Ground } from '../world/terrain';
-import { bodyGeometry, type CrawlerHit } from './crawler';
+import { bodyGeometry, crestGeometry, eyeGlow, eyes, type CrawlerHit } from './crawler';
 
 // Flyer: a drowned-city carrion thing, a slung body under two pairs of bony wings and two trailing hooks. The same
 // LimbRig as the crawler; its limb ends are pinned (wing tips beat, hooks trail) instead of planted. Behaviour comes
@@ -24,6 +24,7 @@ const LIMBS: LimbSpec[] = [
   { ax: -0.05, ay: -0.12, z: -0.08, footZ: -0.12, l1: 0.26, l2: 0.3, r: 0.03, rest: 0, group: 0, bend: -1 },
 ];
 const SEGS = LIMBS.length * 2;
+let CREST: THREE.BufferGeometry | undefined;
 const sstep = THREE.MathUtils.smoothstep, lerp = THREE.MathUtils.lerp;
 const _p = spawnParams();
 
@@ -53,7 +54,10 @@ class Flyer {
     this.rig.place(this.x, this.y, dir);
     this.mesh = new THREE.Mesh(geo, proceduralMaterial('char', 0.05, { roughness: 0.9 }, true, this.u));
     this.mesh.castShadow = true;
+    const crest = new THREE.Mesh(CREST ??= crestGeometry('flyer'), this.mesh.material); crest.castShadow = true; this.mesh.add(crest);
+    this.eyes = eyes(0.55, 0.06); this.mesh.add(this.eyes);
   }
+  private readonly eyes: THREE.Mesh;
 
   step(dt: number, kcc: RAPIER.KinematicCharacterController, px: number, py: number, alive: boolean, hurt: (amount: number, fromX: number) => void, fx: Particles): void {
     const s = this.s;
@@ -93,10 +97,12 @@ class Flyer {
     this.hitFlash *= Math.exp(-8 * dt);
     const tele = s.mode === 'telegraph' ? sstep(s.t, 0, FLYER.telegraph) : 0;
     this.u.uHeat.value = 0.2 + 1.8 * tele * tele + (dive ? 1.4 : 0) + this.hitFlash;
+    eyeGlow(this.eyes, tele, dive, this.hitFlash);
     if (s.mode === 'dead') {
       this.deathT += dt;
       this.u.uDissolve.value = 1.05 * sstep(this.deathT, 0.1, 1.0);
       this.rig.legScale = 1 - sstep(this.deathT, 0.15, 0.8);
+      this.eyes.scale.setScalar(Math.max(0.001, 1 - sstep(this.deathT, 0.02, 0.2)));
       if (this.deathT > FLYER.deathTime) { this.active = false; this.collider.setEnabled(false); this.mesh.visible = false; }
     }
   }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import RAPIER from '@dimforge/rapier2d-compat';
 import { CRAWLER, STRIDER, crawlerRules, guarded, hitCrawler, lungeLive, newCrawler, thinkCrawler, type CrawlerKind, type CrawlerMode, type CrawlerState } from './combat';
 import { CHAR_FOOT } from './controller';
@@ -83,6 +84,44 @@ export function bodyGeometry(): THREE.BufferGeometry {
   g.computeVertexNormals();
   return g;
 }
+/** Silhouette detail on the plain body (it read as a bean on sticks): for a crawler, hooked mandibles, swept antennae
+ * and a row of spurs down the back; for a flyer, a hooked beak, a frill of head spines and barbs off the tail. */
+export function crestGeometry(kind: 'crawler' | 'flyer'): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const spike = (len: number, r: number, x: number, y: number, z: number, rz: number, rx = 0) => {
+    const g = new THREE.ConeGeometry(r, len, 5, 1); g.translate(0, len / 2, 0); g.rotateX(rx); g.rotateZ(rz); g.translate(x, y, z); parts.push(g.toNonIndexed());
+  };
+  if (kind === 'crawler') {
+    for (const z of [-1, 1]) {
+      spike(0.2, 0.035, 0.56, -0.06, z * 0.07, -2.0, z * 0.25); // mandible, hooked forward and down
+      spike(0.1, 0.02, 0.69, -0.12, z * 0.08, -2.9, -z * 0.5); // its curled tip
+      spike(0.5, 0.012, 0.55, 0.1, z * 0.06, 0.55, z * 0.35); // antenna swept back over the head
+    }
+    for (let i = 0; i < 6; i++) { const x = -0.66 + i * 0.16; spike(0.1 + 0.07 * Math.sin(Math.PI * (i + 0.5) / 6), 0.035, x, x < -0.06 ? 0.26 - 0.18 * ((x + 0.36) / 0.44) ** 2 : 0.18, 0, 0.7); }
+  } else {
+    spike(0.24, 0.045, 0.58, -0.02, 0, -2.2); // beak, hooked down
+    spike(0.1, 0.025, 0.72, -0.17, 0, -3.0);
+    for (let i = 0; i < 3; i++) spike(0.22 - 0.04 * i, 0.025, 0.48 - 0.07 * i, 0.1, (i - 1) * 0.05, 1.0 + 0.2 * i, (i - 1) * 0.4); // head frill
+    for (const z of [-1, 1]) spike(0.3, 0.03, -0.78, 0, z * 0.05, 1.9, z * 0.5); // tail barbs
+  }
+  let n = 0; for (const g of parts) n += g.attributes.position.count;
+  const pos = new Float32Array(n * 3); let o = 0;
+  for (const g of parts) { pos.set(g.attributes.position.array as Float32Array, o); o += g.attributes.position.array.length; }
+  const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.computeVertexNormals();
+  return out;
+}
+let EYES: THREE.BufferGeometry | undefined;
+/** Two small eyes at the head that kindle with the telegraph, the same ember colour as the seams. */
+export function eyes(x: number, y: number): THREE.Mesh {
+  const m = new THREE.Mesh(EYES ??= (() => { const a = new THREE.SphereGeometry(0.032, 8, 6).translate(0, 0, -0.075), b = new THREE.SphereGeometry(0.032, 8, 6).translate(0, 0, 0.075); return mergeGeometries([a, b])!; })(), new THREE.MeshBasicMaterial({ color: 0xff7a30 }));
+  m.position.set(x, y, 0);
+  return m;
+}
+/** The eye glow for a heat level: a dim ember at rest, bright through the windup, white-hot in the attack. */
+export function eyeGlow(m: THREE.Mesh, tele: number, attack: boolean, flash: number): void {
+  (m.material as THREE.MeshBasicMaterial).color.setRGB(1, 0.42, 0.14).multiplyScalar(0.7 + 14 * tele * tele + (attack ? 10 : 0) + 3 * flash);
+}
 /** Stormstrider: a small body high on stilt legs (long shins, knees well above the body). */
 const STRIDE_LIMBS: LimbSpec[] = LIMBS.map((l) => ({ ...l, footZ: l.footZ * 1.5, l1: l.l1 * 1.55, l2: l.l2 * 1.9, r: l.r * 0.8 }));
 const STRIDE_K = 1.05, STRIDE_RIDE = 1.15;
@@ -103,6 +142,7 @@ const SWARM_LIMBS: LimbSpec[] = LIMBS.map((l) => ({ ...l, ax: l.ax * SWARM_K, ay
 
 let SPINES: THREE.BufferGeometry | undefined;
 let ROD: THREE.BufferGeometry | undefined;
+let CREST: THREE.BufferGeometry | undefined;
 let TIP: THREE.BufferGeometry | undefined;
 const sstep = THREE.MathUtils.smoothstep;
 const lerp = THREE.MathUtils.lerp;
@@ -126,7 +166,7 @@ class Crawler {
   private rideY = 0; private prevRideY = 0; private prevFace = 1;
   private age = 0;
   private readonly k: number; private readonly RIDE: number;
-  spines?: THREE.Mesh; glint = 0;
+  spines?: THREE.Mesh; glint = 0; eyes?: THREE.Mesh;
   rod?: THREE.Mesh; tip?: THREE.Mesh; charge = 0; shockT = 9; /** The landed shock's zone: hit and drawn from this one zone. */ shockZ: Zone | null = null; shockLive = 0;
 
   constructor(readonly home: number, dir: number, ground: Ground, phys: Physics, surface: (x: number, y: number) => number, geo: THREE.BufferGeometry, readonly kind: CrawlerKind, mats: { spine: THREE.Material; rod: THREE.Material; tip: THREE.Material }) {
@@ -144,6 +184,10 @@ class Crawler {
     this.mesh = new THREE.Mesh(geo, proceduralMaterial('char', 0.05, { roughness: 1 }, true, this.u));
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     if (spineMat) { this.spines = new THREE.Mesh(SPINES ??= spineGeometry(), spineMat); this.spines.castShadow = true; this.mesh.add(this.spines); }
+    if (kind === 'crawler') {
+      const crest = new THREE.Mesh(CREST ??= crestGeometry('crawler'), this.mesh.material); crest.castShadow = true; this.mesh.add(crest);
+      this.eyes = eyes(0.56, 0.05); this.mesh.add(this.eyes);
+    }
     if (kind === 'strider') {
       this.rod = new THREE.Mesh(ROD ??= rodGeometry(), mats.rod); this.rod.castShadow = true; this.mesh.add(this.rod);
       this.tip = new THREE.Mesh(TIP ??= new THREE.OctahedronGeometry(0.06, 0), (mats.tip as THREE.MeshBasicMaterial).clone());
@@ -228,6 +272,7 @@ class Crawler {
         fx.burst('mote', 6, _p);
       }
     }
+    if (this.eyes) eyeGlow(this.eyes, tele, s.mode === 'lunge', this.hitFlash);
     if (this.spines) (this.spines.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.6 + 6 * tele * tele + (s.mode === 'lunge' ? 4 : 0) + 8 * this.glint;
 
     if (s.mode === 'dead') {
@@ -237,6 +282,7 @@ class Crawler {
       this.rig.legScale = 1 - sstep(this.deathT, 0.15, 0.75);
       this.spines?.scale.setScalar(Math.max(0.001, 1 - sstep(this.deathT, 0.02, 0.35)));
       this.tip?.scale.setScalar(Math.max(0.001, 1 - sstep(this.deathT, 0.02, 0.2)));
+      this.eyes?.scale.setScalar(Math.max(0.001, 1 - sstep(this.deathT, 0.02, 0.2)));
       // Flakes and embers shed from the dissolving body.
       if (this.deathT < 0.9 && Math.round(this.deathT * 60) % 3 === 0) {
         Object.assign(_p, { x: this.x, y: this.rideY + 0.05, z: 0, bx: 0.5, by: 0.15, bz: 0.25, vx: 0, vy: 0.8, vz: 0, velSpread: 0.6, temperature: 0, brightness: 1, life: 4, size: 0.02, resting: false, randomAge: false });
