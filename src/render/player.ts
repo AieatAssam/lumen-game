@@ -904,7 +904,8 @@ export class Player {
     const hip = g(k.hip), sh = g(k.shoulder), hd = g(k.headC);
     return {
       hipX: hip.x, hipY: hip.y, lean: this.hero ? Math.atan2(sh.x - hip.x, sh.y - hip.y) : p.lean,
-      head: this.hero ? Math.atan2(hd.x - sh.x, hd.y - sh.y) - Math.atan2(sh.x - hip.x, sh.y - hip.y) : p.head, shapeK: 1 - 0.6 * p.air, // looser in the air, so it bends and billows instead of holding the drape torsoK: this.hero ? Math.hypot(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) / TORSO : 1,
+      head: this.hero ? Math.atan2(hd.x - sh.x, hd.y - sh.y) - Math.atan2(sh.x - hip.x, sh.y - hip.y) : p.head, shapeK: 1 - 0.6 * p.air, // looser in the air, so it bends and billows instead of holding the drape
+      torsoK: this.hero ? Math.hypot(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) / TORSO : 1,
       colliders: [
         cap(k.hip, k.shoulder, 0, 0.2),
         cap(k.hip, k.knee[0], -LEG_Z, 0.1), cap(k.knee[0], k.foot[0], -LEG_Z, 0.085),
