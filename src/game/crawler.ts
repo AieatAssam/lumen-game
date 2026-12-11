@@ -171,7 +171,7 @@ class Crawler {
   rod?: THREE.Mesh; tip?: THREE.Mesh; charge = 0; shockT = 9; /** The landed shock's zone: hit and drawn from this one zone. */ shockZ: Zone | null = null; shockLive = 0;
 
   private eyeX = 0.56; private eyeY = 0.05;
-  bare(): void { for (const ch of [...this.mesh.children]) this.mesh.remove(ch); this.eyes = undefined; }
+  bare(): void { for (const ch of [...this.mesh.children]) this.mesh.remove(ch); (this.eyes?.material as THREE.Material | undefined)?.dispose(); this.eyes = undefined; } // the eye material is its own; geometry is shared
   constructor(readonly home: number, dir: number, ground: Ground, phys: Physics, surface: (x: number, y: number) => number, geo: THREE.BufferGeometry, readonly kind: CrawlerKind, mats: { spine: THREE.Material; rod: THREE.Material; tip: THREE.Material }) {
     this.s = newCrawler(dir, kind);
     const spineMat = kind === 'shard' ? mats.spine : undefined;

@@ -881,6 +881,12 @@ export class LevelData {
     }
     return this.height(x) - 30;
   }
+  /** The top of what kills at x: a flooded pit's visible surface (water, lava), else killY. */
+  lethalTop(x: number): number {
+    const c = this.chunk(LevelData.indexAt(x));
+    for (const p of c.pits) if (x > p.x0 && x < p.x1 && !p.shallow && p.water !== undefined) return p.water;
+    return this.killY(x);
+  }
   /** Start of the gust zone over x (storm peaks), or NaN outside every zone. */
   gustZone(x: number): number {
     for (const z of this.chunk(LevelData.indexAt(x)).gusts) if (x >= z[0] && x <= z[1]) return z[0];

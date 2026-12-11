@@ -218,6 +218,7 @@ export class LevelStream {
   rebuildNear(): void {
     for (const i of [...this.near.keys()]) { this.dropNear(i); this.addNear(i); }
     this.span = ''; this.update(this.camX);
+    this.work(Infinity); // built in this frame: never a frame drawn without the ground (one long frame at the tier step)
   }
 
   /** Runs queued jobs, nearest chunk first, for up to budget ms (Infinity: all of them). */

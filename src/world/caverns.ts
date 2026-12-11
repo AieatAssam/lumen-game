@@ -301,6 +301,14 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
 
   // The vault over and behind the play strip, one sheet per chunk, merged into the chunk's block mesh.
   const VZ = [11, 8.5, 6.5, 5, 3.8, 2.6, 1.4, 0.3, -0.8, -2, -3.2, -4.6, -6.2, -8, -10, -12.5, -15.5, -19, -23, -27.5, -32.5, -38];
+  /** Whether the vault mesh has a cell over (x, z): cells are dropped by their centre (vaultChunk), so a point is
+   * roofed by its cell's centre, not by itself. Grids align across chunks (0.5 m cells from LEVEL_X0). */
+  const roofed = (x: number, z: number): boolean => {
+    const r = VZ.findIndex((v, k) => k < VZ.length - 1 && z <= v && z > VZ[k + 1]);
+    if (r < 0) return false;
+    const cx = LEVEL_X0 + (Math.floor((x - LEVEL_X0) / 0.5) + 0.5) * 0.5;
+    return !hole(cx, (VZ[r] + VZ[r + 1]) / 2);
+  };
   const vaultChunk = (x0: number, x1: number): THREE.BufferGeometry => {
     const dx = 0.5, nx = Math.round((x1 - x0) / dx) + 1, e = 0.05;
     const pos = new Float32Array(nx * VZ.length * 3), nrm = new Float32Array(nx * VZ.length * 3);
@@ -356,7 +364,7 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
         const big = range(vr, 0.9, 1.8) * (1 + -z * 0.03);
         for (let j = 0, n = 3 + Math.floor(vr() * 4); j < n; j++) {
           const x = cx + (j ? range(vr, -1.4, 1.4) * big : 0), zz = z + (j ? range(vr, -1, 1) : 0);
-          if (j && hole(x, zz)) continue; // a satellite over an opening in the vault: nothing to hang from
+          if (!roofed(x, zz)) continue; // over an opening in the vault (by the mesh's own cells): nothing to hang from
           put(`stalactite${Math.floor(vr() * stalactites.length)}`, { x, y: vaultY(x, zz) + 0.2, z: zz, s: (j ? range(vr, 0.25, 0.6) : 1) * big, ry: vr() * 6.28 });
         }
       }

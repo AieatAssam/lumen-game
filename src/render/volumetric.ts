@@ -131,6 +131,14 @@ void main() {
   if (h2 < R * R) { // closed-form point in-scatter (as the street lamps), unshadowed
     float hq = max(sqrt(max(h2, 0.0)), 0.8);
     float ang = atan((tEnd - b) / hq) - atan(-b / hq);
+    // The hood's air gathers none of the core's light (as the marched branch): drop the angle the ray spends inside it.
+    vec3 hc = uHood.xyz - ro;
+    float hb = dot(hc, rd), hd2 = dot(hc, hc) - hb * hb;
+    if (uHood.w > 0.0 && hd2 < uHood.w * uHood.w) {
+      float hs = sqrt(uHood.w * uHood.w - hd2);
+      float ha = clamp(hb - hs, 0.0, tEnd), hz = clamp(hb + hs, 0.0, tEnd);
+      ang -= atan((hz - b) / hq) - atan((ha - b) / hq);
+    }
     float sig = density(uPlayerPos);
     S += uPlayerColor * sig * ang / hq * 0.0796 * (1.0 - smoothstep(0.0, R, sqrt(max(h2, 0.0))));
   }

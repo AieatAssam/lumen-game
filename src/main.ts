@@ -483,6 +483,7 @@ async function runBiome(): Promise<() => void> {
     else if (biome === 'caverns') { progression.powers.add('well'); applyArc(); }
     else if (biome === 'peaks') { progression.powers.add('dilation'); applyArc(); }
     else if (biome === 'core') { progression.done = true; const o = music.effectsBus(); if (o) sfxNova(o); music.resolve(); }
+    if (biome !== 'core') progression.shrineX = boss.s.x; // where its shrine will rise: in this save, not only a later one
     bossDeadT = 0; progression.bossDown = true; logEvent('bossDeath', { biome, powers: [...progression.powers] });
     save();
   };

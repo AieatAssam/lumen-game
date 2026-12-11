@@ -108,7 +108,7 @@
     if (Math.abs(bx - x) < 2.5 && ++A.atkT % 9 === 0) tap(K.attack);
     if (does('arc') && Math.abs(bx - x) < 6 && rnd() < 0.1) tap(K.arc);
     if (does('well') && g.wellCd === 0 && Math.abs(bx - x) < 6) tap(K.well); // the game aims it
-    if (does('nova')) o.nova = g.nova.t < 0.9; // hold, then let go
+    if (does('nova')) o.nova = g.nova.t < (g.novaLevel >= 2 ? 0.85 : 1.45); // hold to full (stock 1.4 s, faster charge 0.8 s), then let go
   }
   const mvGrounded = (g) => g.move.grounded;
   const fromRaw = (r) => ({ left: r.move < 0, right: r.move > 0, jump: !!r.jump, attack: !!r.attack, dash: !!r.dash, arc: !!r.arc, well: !!r.well, time: !!r.time, nova: !!r.nova });
