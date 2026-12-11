@@ -329,20 +329,20 @@ export class Player {
     float torso = smoothstep(uNeckY - 0.75, uNeckY - 0.45, vL.y) * (1.0 - smoothstep(uNeckY - 0.05, uNeckY + 0.05, vL.y));
     float core = exp(-r * r * 45.0) * torso;
     float halo = pow(1.0 - f, 2.0);
-    float e = 0.3 + 2.6 * core + 1.0 * hot + 0.3 * flow * flow + 0.5 * veins + 1.1 * halo;`)
-      .replace('vec3 c = mix(uEdge, uHot, clamp(hot * 2.0 + veins * 0.5, 0.0, 1.0));', 'vec3 c = mix(uEdge, uHot, clamp(core * 1.5 + hot * 1.5 + veins * 0.3, 0.0, 1.0));')
+    float e = 0.4 + 2.6 * core + 1.0 * hot + 1.1 * halo;`)
+      .replace('vec3 c = mix(uEdge, uHot, clamp(hot * 2.0 + veins * 0.5, 0.0, 1.0));', 'vec3 c = mix(uEdge, uHot, clamp(core * 1.5 + hot * 1.5, 0.0, 1.0));')
       .replace('gl_FragColor = vec4(c * e * edge', `e *= 1.0 - 0.8 * smoothstep(uNeckY - 0.02, uNeckY + 0.1, vL.y);
     float front = uForm * 2.6 - vL.y - 0.35 * snoise(vL * 7.0);
     if (front < 0.0) discard;
     e += 6.0 * (1.0 - smoothstep(0.0, 0.12, front)) * step(uForm, 0.999);
-    // The head is a near-black shape inside the hood: albedo and emissive nearly gone, a faint warm glow left.
+    // The head is true shadow inside the hood, as dark as the lining: nothing of the body's light, only a faint warm rim at the chin.
     float hm = smoothstep(0.15, 0.6, vHead);
     // Hands and feet thin out: their light fades towards the tips.
     float xt = smoothstep(0.2, 0.95, vExt);
     e *= 1.0 - 0.75 * xt;
     e *= 1.0 - 0.95 * hm; c *= 1.0 - 0.9 * hm;
     c = mix(c, vec3(1.0, 0.9, 0.62), 0.3);
-    gl_FragColor = vec4(c * e * edge + vec3(1.0, 0.8, 0.5) * 0.1 * hm`);
+    gl_FragColor = vec4(c * e * edge * (1.0 - hm) + vec3(1.0, 0.8, 0.5) * 0.08 * hm * pow(1.0 - f, 3.0) * (1.0 - smoothstep(uNeckY + 0.04, uNeckY + 0.12, vL.y))`);
     const mat = new THREE.ShaderMaterial({ uniforms: { ...this.coreUniforms, uNeckY: this.neckY, uForm: this.form, uHeadBone: { value: -1 }, uExt: { value: [-1, -1, -1, -1, -1, -1] } }, vertexShader: HERO_VERT, fragmentShader: frag });
     new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(new URL(this.low ? 'models/hero-low.glb' : 'models/hero.glb', document.baseURI).href,
       (gltf) => this.attachHero(gltf, mat), undefined, (e) => console.warn('hero model failed to load; keeping the procedural figure', e));
