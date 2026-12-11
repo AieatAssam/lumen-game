@@ -65,7 +65,7 @@ export class ArcBolts {
       // Midpoint displacement: offsets perpendicular to the bolt, halving each level.
       const len = Math.hypot(x1 - x0, y1 - y0), nx = -(y1 - y0) / (len || 1), ny = (x1 - x0) / (len || 1);
       const off = new Float32Array(PTS);
-      for (let step = (PTS - 1) / 2, amp = len * 0.16; step >= 1; step /= 2, amp *= 0.55)
+      for (let step = (PTS - 1) / 2, amp = len * 0.13; step >= 1; step /= 2, amp *= 0.7) // slow decay: jags at every scale, not a smooth wave
         for (let i = step; i < PTS - 1; i += step * 2) off[i] = (off[i - step] + off[i + step]) / 2 + (this.rnd() - 0.5) * 2 * amp;
       path.length = 0;
       for (let i = 0; i < PTS; i++) { const t = i / (PTS - 1); path.push(x0 + (x1 - x0) * t + nx * off[i], y0 + (y1 - y0) * t + ny * off[i]); }

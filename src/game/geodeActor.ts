@@ -104,6 +104,24 @@ export class GeodeActor {
     this.s = newGeode(homeX, seed);
     this.rig = new LimbRig(LEGS, () => arena.floor);
     const stone = proceduralMaterial('cave', 0.06, { roughness: 0.9 }, true);
+    // Pass: the crest's light leaks through the body. Branching seams of violet glow (brighter toward the crest, in
+    // object space so they ride the body) and a cold rim where the hide turns from the eye: the bulk reads as a
+    // faceted, lit-from-within mass rather than a dark lump.
+    const base = stone.onBeforeCompile.bind(stone);
+    stone.onBeforeCompile = (sh, r) => {
+      base(sh, r);
+      sh.fragmentShader = sh.fragmentShader.replace('totalEmissiveRadiance += lEmit;', `totalEmissiveRadiance += lEmit;
+        {
+          vec3 q = vLWorld;
+          float w1 = abs(sin(q.x * 2.3 + sin(q.y * 3.1 + q.z * 1.7) * 1.6 + q.z * 0.9));
+          float w2 = abs(sin(q.y * 2.9 - q.x * 1.3 + sin(q.x * 4.1 - q.z * 2.2) * 1.2));
+          float seam = pow(1.0 - smoothstep(0.0, 0.22, w1), 3.0) + 0.6 * pow(1.0 - smoothstep(0.0, 0.16, w2), 3.0); // soft-edged, fading off the line
+          float up = smoothstep(-0.4, 1.4, q.y);
+          float rim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0);
+          totalEmissiveRadiance += vec3(0.42, 0.26, 1.2) * (seam * (0.12 + 0.7 * up) + rim * 0.4);
+        }`);
+    };
+    stone.customProgramCacheKey = () => 'lumen-geode-body';
     this.mesh = new THREE.Mesh(geodeBody(), stone);
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.crestMat = new THREE.MeshStandardMaterial({ color: 0x5a46b8, emissive: 0x7a5cff, emissiveIntensity: 0.5, roughness: 0.12, metalness: 0.1, flatShading: true });
