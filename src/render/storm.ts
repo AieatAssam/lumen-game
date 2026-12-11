@@ -59,7 +59,10 @@ export function createPeaksSky(seedOffset: { value: THREE.Vector3 }, time: { val
           float c2 = fbm(vec3(uv * 2.4 + vec2(uTime * 0.05, 0.0), 5.0), 3);
           float cov = smoothstep(-0.5, 0.3, c + 0.3 * c2);
           float thin = 1.0 - smoothstep(-0.2, 0.55, c);
-          vec3 base = vec3(0.016, 0.019, 0.026) * (0.6 + 0.6 * c2) + vec3(0.04, 0.046, 0.06) * thin * 0.6;
+          // Dense cores darker, torn breaks paler (the moon behind the deck), billow undersides shaded by the finer layer:
+          // the deck read as one flat dark field over every mid-level frame.
+          float under = smoothstep(0.1, 0.6, c2) * smoothstep(-0.2, 0.4, c);
+          vec3 base = vec3(0.011, 0.013, 0.018) * (0.5 + 0.8 * c2) * (1.0 - 0.45 * under) + vec3(0.06, 0.068, 0.088) * pow(thin, 1.6) * (0.7 + 0.5 * c2);
           col = mix(col, base, cov * 0.94 * smoothstep(-0.05, 0.06, h) * (1.0 - inCell * 0.6));
           // Lit from inside: dense cloud glows, thin cloud passes the light.
           col += fc * uFlash * (0.25 * flashNear * (0.4 + 1.2 * smoothstep(-0.3, 0.6, c)) + 0.035 * flashWide * (0.5 + c2)) * cov;
