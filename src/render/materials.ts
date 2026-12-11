@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { noiseGLSL } from '../shaders/noise.glsl';
 
 export const RELIT_SLOTS = 8;
+/** Contact shadows where no shadow maps run (low tier): the hero and nearby foes. */
+export const BLOB_SLOTS = 12;
 
 // Uniforms shared by every procedural material, so the world can change as the player relights it.
 export const worldUniforms = {
@@ -27,6 +29,8 @@ export const worldUniforms = {
   uCausticColor: { value: new THREE.Color(1, 1, 1) },
   /** The core: height of the molten sea (basalt glows hotter toward it). */
   uLavaY: { value: -9 },
+  /** Low tier: xyz a figure's feet on the ground, w the shadow's radius (0: unused). The fog composite darkens there. */
+  uBlobs: { value: Array.from({ length: BLOB_SLOTS }, () => new THREE.Vector4()) },
 };
 
 /** Set before building a biome's materials: every procedural surface (not creatures or crystals) then receives the

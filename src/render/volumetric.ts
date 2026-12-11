@@ -2,7 +2,7 @@ import { hdrType } from './quality';
 import * as THREE from 'three';
 import { Pass } from 'postprocessing';
 import { mulberry32 } from '../rng';
-import { worldUniforms } from './materials';
+import { BLOB_SLOTS, worldUniforms } from './materials';
 
 // Volumetric fog. A half-resolution ray march integrates height fog with noise, moon in-scatter
 // shadowed by the moon's shadow map (the light shafts) and the
@@ -192,6 +192,7 @@ ${COMMON}
 uniform sampler2D tInput, tVol;
 uniform vec2 uHalfRes;
 uniform float uVolOnly;
+uniform vec4 uBlobs[${BLOB_SLOTS}];
 varying vec2 vUv;
 out vec4 outColor;
 void main() {
@@ -215,7 +216,18 @@ void main() {
   // A light touching a surface can overflow half float (Inf); bloom would smear it into a black frame. Clamp here.
   vec3 cc = min(c.rgb, vec3(3e4));
   if (any(isnan(cc))) cc = vec3(0.0);
-  outColor = vec4(mix(cc * v.a, vec3(0.0), uVolOnly) + v.rgb, c.a);
+  // Low tier contact shadows (no shadow maps): darken the ground under the figures after the fog, which would
+  // otherwise wash a surface shadow out at play distance. Only near the ground plane at each one's feet.
+  float sh = 1.0;
+  if (uBlobs[0].w > 0.0) {
+    vec3 wp = (uCamWorld * vec4(viewPos(vUv, texture(tDepth, vUv).r), 1.0)).xyz;
+    for (int i = 0; i < ${BLOB_SLOTS}; i++) {
+      vec4 b = uBlobs[i]; if (b.w <= 0.0) continue;
+      vec3 q = wp - b.xyz; float r = length(vec2(q.x / b.w, q.z / (b.w * 2.6)));
+      sh *= 1.0 - 0.8 * (1.0 - smoothstep(0.0, 1.0, r)) * (1.0 - smoothstep(0.1, 0.45, abs(q.y)));
+    }
+  }
+  outColor = vec4((mix(cc * v.a, vec3(0.0), uVolOnly) + v.rgb) * sh, c.a);
 }`;
 
 // Tileable 3-octave value-noise FBM baked into a 64^3 texture once at load: the march then pays one
@@ -328,7 +340,7 @@ export class VolumetricPass extends Pass {
       vertexShader: VERT,
       fragmentShader: COMPOSITE,
       depthTest: false, depthWrite: false,
-      uniforms: { ...common, tInput: { value: null }, tVol: { value: this.half.texture }, uVolOnly: { value: 0 }, uHalfRes: { value: new THREE.Vector2(1, 1) } },
+      uniforms: { ...common, tInput: { value: null }, tVol: { value: this.half.texture }, uVolOnly: { value: 0 }, uBlobs: worldUniforms.uBlobs, uHalfRes: { value: new THREE.Vector2(1, 1) } },
     });
     // Both materials must see the same tDepth/camera uniform objects.
     this.comp.uniforms.tDepth = this.march.uniforms.tDepth;

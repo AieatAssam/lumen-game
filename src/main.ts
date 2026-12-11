@@ -699,15 +699,18 @@ async function runBiome(): Promise<() => void> {
     renderer.shadowMap.needsUpdate = true;
   }
 
-  // Low tier: no shadow maps, a soft dark blob under the figure instead, shrinking and fading as it leaves the ground.
-  const blob = (() => { // made on every tier (a step to low shows it), drawn only where there are no shadow maps
-    const c = document.createElement('canvas'); c.width = c.height = 64;
-    const g = c.getContext('2d')!, rg = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    rg.addColorStop(0, 'rgba(0,0,0,1)'); rg.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = rg; g.fillRect(0, 0, 64, 64);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.9).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, color: 0x000000 }));
-    m.renderOrder = 1; m.visible = !quality.moonShadow; scene.add(m);
-    return m;
-  })();
+  // Low tier: contact shadows under the hero and the nearest foes, drawn into the ground's own shader (an overlay mesh
+  // is washed out by the fog pass that follows). Elsewhere the shadow maps carry them.
+  const placeBlobs = (on: boolean): void => {
+    const slots = worldUniforms.uBlobs.value; let n = 0;
+    const put = (x: number, y: number, z: number, r: number) => { const gy = world.ground.height(x), h = Math.max(0, y - gy); if (n < slots.length && h < 3) slots[n++].set(x, gy, z, r / (1 + h * 0.3)); };
+    if (on) {
+      const gp = world.player.group.position; put(gp.x, gp.y, gp.z, 0.6);
+      const cx = gp.x;
+      for (const e of [...crawlers.list, ...flyers.list].filter((e) => e.active && e.mesh.visible && e.s.mode !== 'dead').sort((a, b) => Math.abs(a.mesh.position.x - cx) - Math.abs(b.mesh.position.x - cx))) put(e.mesh.position.x, e.mesh.position.y, e.mesh.position.z, 0.95);
+    }
+    for (let i = n; i < slots.length; i++) slots[i].w = 0;
+  };
 
   // Dynamic resolution: the render scale follows the frame rate (see DynamicResolution). Off for captures and benches
   // (?dyn=0, step, still); ?scale=<0.5..1> pins a scale.
@@ -1281,13 +1284,7 @@ async function runBiome(): Promise<() => void> {
     const cue = ptNeed?.act === 'well' && game.wellLevel > 0 ? [{ z: { x0: boss.s.x - wellRadius(game.wellLevel), x1: boss.s.x + wellRadius(game.wellLevel), h: 0, from: 0, cue: true }, floor: arena.floor }] : [];
     tele.update(dt, [...cue, ...(game.boss && !game.boss.dead ? game.boss.zones().map((z) => ({ z, floor: game.boss!.floor })) : []), ...crawlers.zones()]);
     stepWhenClear();
-    blob.visible = !quality.moonShadow;
-    if (blob.visible) {
-      const gp = world.player.group.position, gy = world.ground.height(gp.x), h = Math.max(0, gp.y - gy);
-      blob.position.set(gp.x, gy + 0.03, gp.z);
-      blob.scale.setScalar(1 + h * 0.25);
-      (blob.material as THREE.MeshBasicMaterial).opacity = 0.55 / (1 + h * 0.8);
-    }
+    placeBlobs(!quality.moonShadow);
     post.motion(camera, frames < 3);
     post.composer.render();
     ft.render(renderer);
@@ -1477,7 +1474,7 @@ async function runBiome(): Promise<() => void> {
     (window.__lumen as unknown as Record<string, unknown>).dbg = { tele, tier: () => runtime.tier, benchStep: (t: Tier) => { benchDue = t; }, tierDump: () => ({
     quality: { ...quality }, fx: fx.tierState(), fog: { buffer: volumetric.bufferSize, defines: volumetric.defines },
     shadows: { enabled: renderer.shadowMap.enabled, moon: world.moon.shadow.map?.width ?? 0, player: [world.player.light, world.player.leak].map((l) => [l.castShadow, l.shadow.map?.width ?? 0]) },
-    programs: (renderer.info.programs ?? []).map((p) => p.name || String((p as unknown as { cacheKey: string }).cacheKey).replace(/^(\d+,)+/, '').replace(/\s+/g, ' ')).sort(), passes: Object.fromEntries(Object.entries(post.passes).map(([k, p]) => [k, !!(p as { enabled?: boolean }).enabled])), ssr: waterQuality.ssr, blob: blob.visible,
+    programs: (renderer.info.programs ?? []).map((p) => p.name || String((p as unknown as { cacheKey: string }).cacheKey).replace(/^(\d+,)+/, '').replace(/\s+/g, ' ')).sort(), passes: Object.fromEntries(Object.entries(post.passes).map(([k, p]) => [k, !!(p as { enabled?: boolean }).enabled])), ssr: waterQuality.ssr, blob: !quality.moonShadow,
   }), music, scene, renderer, post, camera, THREE, ft, fx, menu, game, progression, touch, relightFx, stream, volumetric, world, dynres, stepTier }; // for ad-hoc A/B scripts
     window.__lumen.bench = (fight, quick = false) => {
       benchFight = fight;
