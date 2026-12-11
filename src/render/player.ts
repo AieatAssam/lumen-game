@@ -1042,6 +1042,9 @@ export class Player {
     if (this.hero) this.light.position.copy(this.coreUniforms.uChest.value).setZ(0.02).applyMatrix4(this.heroLocal(this.view.turn, new THREE.Matrix4())); // the light comes from the chest's core
     else this.light.position.set(k.hip.x + Math.sin(p.lean) * 0.5, k.hip.y + 0.6, 0.02);
     this.leak.position.copy(this.light.position);
+    // The fog gathers none of the core's light inside the hood (it reaches that air through the collar and lit the face).
+    const hood = (this.light.userData.hood ??= new THREE.Vector4()) as THREE.Vector4;
+    this.head.updateWorldMatrix(true, false); hood.setFromMatrixPosition(this.head.matrixWorld).setW(0.35);
     this.cloth.render(alpha);
     this.arc.position.set(mix(this.arcPrevX, this.arcX, alpha), mix(this.arcPrevY, this.arcY, alpha), 0.25);
     this.arc.scale.set(this.arcFace, 1, 1);

@@ -31,6 +31,7 @@ uniform float uLeakNear, uLeakFar;
 uniform float uPlayerNear, uPlayerFar, uMoonScatter, uFarMoon;
 uniform mat4 uMoonShadowMatrix;
 uniform vec3 uCamPos, uMoonDir, uMoonColor, uAmbient, uPlayerPos, uPlayerColor, uSeedOffset;
+uniform vec4 uHood; // the hero's hood (centre, radius; w < 0 when none): its air gathers none of the core's light
 uniform float uPlayerRadius, uGround, uHaze, uTime, uMarchDist;
 uniform vec4 uLamps[4];
 uniform vec3 uSodium;
@@ -164,6 +165,7 @@ void main() {
         vis *= mix(texture(tLeakShadow, vec4(v, dl)), 1.0, smoothstep(0.6 * uLeakFar, uLeakFar, z));
       }
 #endif
+      vis *= smoothstep(uHood.w, uHood.w + 0.1, distance(p, uHood.xyz));
       float sig = density(p);
       S += uPlayerColor * att * vis * sig * dtp * exp(-sig * t) * 0.0796; // isotropic phase 1/4pi
     }
@@ -271,6 +273,7 @@ function bakeNoise3DRaw(seed: number, size: number): THREE.Data3DTexture {
 
 export interface FogParams { ground: number; haze: number; ambient: THREE.Color; marchDist: number; moonScatter: number; farMoon?: number }
 
+const NO_HOOD = new THREE.Vector4(0, 0, 0, -1);
 export class VolumetricPass extends Pass {
   private half = new THREE.WebGLRenderTarget(1, 1, { type: hdrType(), depthBuffer: false });
   private march: THREE.ShaderMaterial;
@@ -324,6 +327,7 @@ export class VolumetricPass extends Pass {
         uPlayerPos: { value: new THREE.Vector3() },
         uPlayerColor: { value: new THREE.Color() },
         uPlayerRadius: { value: 1 },
+        uHood: { value: new THREE.Vector4(0, 0, 0, -1) },
         uGround: { value: fog.ground },
         uHaze: { value: fog.haze },
         uMarchDist: { value: fog.marchDist },
@@ -364,6 +368,7 @@ export class VolumetricPass extends Pass {
     this.playerLight.getWorldPosition(u.uPlayerPos.value);
     u.uPlayerColor.value.copy(this.playerLight.color).multiplyScalar(this.playerLight.intensity);
     u.uPlayerRadius.value = this.playerLight.distance;
+    u.uHood.value.copy(this.playerLight.userData.hood ?? NO_HOOD);
     const ps = this.playerLight.shadow;
     u.tPlayerShadow.value = ps.map?.depthTexture ?? null;
     u.uPlayerNear.value = ps.camera.near;
