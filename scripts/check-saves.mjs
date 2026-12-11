@@ -517,9 +517,10 @@ await scenario('r24 major: a stale title never writes over a newer save', { stor
     await page.evaluate((a) => window.__lumen.pt.menu.hooks[a](), act);
     const navigated = await nav; await ready().catch(() => {}); await page.waitForTimeout(1500);
     const raw = await page.evaluate((k) => localStorage.getItem(k), KEY);
-    res.push({ act, navigated, kept: !!raw && raw.includes(`"rev":${rev}`) && raw.includes('"peaks"'), url: page.url().replace(base, '') });
+    const title = await page.evaluate(() => ({ rev: window.__lumen.pt?.progression?.rev, started: window.__lumen.started, menu: !!document.querySelector('.lm-menu, [class*=menu]') }));
+    res.push({ act, title, rebuilt: title.rev === rev, navigated, kept: !!raw && raw.includes(`"rev":${rev}`) && raw.includes('"peaks"'), url: page.url().replace(base, '') });
   }
-  check('r24 major: NG+, Continue and New Game on a stale title rebuild it from the newer save instead of writing', res.every((r) => r.kept && r.navigated && !r.url.includes('fresh')), JSON.stringify(res));
+  check('r24 major: NG+, Continue and New Game on a stale title rebuild it from the newer save instead of writing', res.every((r) => r.kept && r.navigated && r.rebuilt && !r.url.includes('fresh')), JSON.stringify(res));
 });
 await scenario('r21 major 1b: an unfinished save survives Enter on the title', { stored: run({ biome: 'peaks', rev: 4 }) }, async ({ page, ready, pt, storedRun }) => {
   await page.goto(`${base}?tier=low`); await ready();
@@ -538,7 +539,7 @@ await scenario('r21 major 2: a quit while grounded resumes within 5 m, every 5 m
       const end = 1330; // past the end wall: arenas sit at the level's far end (review 22: a quit at x=1309)
       for (let x = 10; x <= end; x += 5) {
         g.respawn(x); g.x = x; g.phys.teleport(x, L.height(x) + 0.62); g.y = L.height(x) + 0.62; g.phys.contacts = { ...g.phys.contacts, grounded: true };
-        const q = g.quitPoint(), r = p.resumeX(q), ref = Math.min(x, p.resumeMax), dist = Math.abs(r - ref); // past the end wall the quit clamps to it
+        const qp = g.quitPoint(), q = qp.x, r = qp.y !== undefined && p.standable(q, qp.y) ? q : p.resumeX(q), ref = Math.min(x, p.resumeMax), dist = Math.abs(r - ref); // past the end wall the quit clamps to it
         out.n++; if (dist > 5 || !p.resumeOK(q)) out.bad.push([x, q, r]);
       }
       return out;
@@ -547,6 +548,58 @@ await scenario('r21 major 2: a quit while grounded resumes within 5 m, every 5 m
   }
 });
 
+await scenario('r25 major: a grounded quit on any surface resumes on it', {}, async ({ page, ready, pt }) => {
+  const runs = [];
+  for (const biome of ['forest', 'caverns', 'city', 'peaks', 'core']) for (const seed of [1, 7, 15]) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=${seed}&r=q5`); await ready(); await page.waitForTimeout(400);
+    const res = await pt(() => {
+      const p = window.__lumen.pt, g = p.game, L = p.level, idle = { move: 0, jumpPressed: false, jumpHeld: false, attack: false };
+      const out = { n: 0, kinds: {}, bad: [], skip: {} };
+      const boxes = [], lifts = [];
+      for (let i = 0; i < 80; i++) { let c; try { c = L.chunk(i); } catch { break; } boxes.push(...c.boxes); lifts.push(...c.lifts); }
+      for (let x = 2; x <= 1310; x += 2) {
+        // The surfaces a figure can stand on at x: the ground (outside lethal pits), every box top, a lift deck.
+        const tops = [];
+        const pit = L.pitAt(x);
+        if (!pit || pit.shallow) tops.push([pit ? 'pool' : 'ground', L.height(x)]);
+        for (const b of boxes) if (Math.abs(x - b.cx) < b.hx - 0.2) tops.push([pit ? 'bridge' : 'platform', b.cy + b.hy]);
+        if (out.n === 0 && x > 100) out.first = [x, tops.length];
+        for (const l of lifts) if (Math.abs(x - l.cx) < l.hx - 0.2) tops.push(['lift', null]);
+        for (const [kind, top] of tops) {
+          let y;
+          if (kind === 'lift') { const L2 = g.lifts.find((q) => Math.abs(q.l.cx - x) < q.l.hx); if (!L2) continue; y = L2.top + 0.62; }
+          else y = top + 0.62;
+          g.respawn(x, y); g.checkpoint = 0; g.checkpointY = undefined; g.combat.invuln = 99;
+          // Arrive the way a player does: the last safe footing is the bank or deck behind, then stand here.
+          let sx = x; while (sx > 2 && !p.standable(sx, L.height(sx) + 0.62)) sx -= 0.25; g.safeX = sx; g.safeY = L.height(sx) + 0.62;
+          for (let i = 0; i < 6; i++) g.step(idle);
+          if (!(g.move.grounded && g.phys.contacts.grounded) || Math.abs(g.x - x) > 0.6) { const k = !g.phys.contacts.grounded ? 'air' : 'moved'; out.skip[k] = (out.skip[k] ?? 0) + 1; continue; } // not a grounded stand
+          const q = g.quitPoint();
+          const r = q.y !== undefined && p.standable(q.x, q.y) ? q.x : p.resumeX(q.x);
+          out.n++; out.kinds[kind] = (out.kinds[kind] ?? 0) + 1;
+          if (Math.abs(r - g.x) > 5 + (kind === 'lift' ? 30 : 0) || (q.y !== undefined && !p.standable(q.x, q.y))) out.bad.push([kind, +g.x.toFixed(2), q, +r.toFixed(2)]);
+        }
+      }
+      return out;
+    });
+    runs.push({ biome, seed, ...res, bad: res.bad.length }); console.log(JSON.stringify({ biome, seed, skip: res.skip, first: res.first }));
+    check(`r25 major ${biome} seed ${seed}: quit every 2 m on every surface (${res.n} stands ${JSON.stringify(res.kinds)}) resumes within 5 m`, res.n > 200 && res.bad.length === 0, JSON.stringify(res.bad.slice(0, 4)));
+  }
+});
+await scenario('r25 major b: quit on the Peaks rope bridge and continue resumes on the deck', {}, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low&biome=peaks&seed=1&at=600`); await ready(); await page.waitForTimeout(600);
+  const before = await pt(() => {
+    const p = window.__lumen.pt, g = p.game, L = p.level, idle = { move: 0, jumpPressed: false, jumpHeld: false, attack: false };
+    const pit = L.pitAt(689), b = [...Array(80).keys()].flatMap((i) => L.chunk(i).boxes).find((q) => Math.abs(689 - q.cx) < q.hx);
+    const y = b.cy + b.hy + 0.62; g.x = g.prevX = 689; g.y = g.prevY = y; g.phys.teleport(689, y);
+    for (let i = 0; i < 30; i++) g.step(idle);
+    return { x: g.x, y: g.y, pit: !!pit && !pit.shallow, grounded: g.phys.contacts.grounded };
+  });
+  await page.evaluate(() => window.__lumen.pt.menu.hooks.quit());
+  await page.waitForTimeout(1500); await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(800);
+  const after = await pt(() => { const g = window.__lumen.pt.game; return { x: g.x, y: g.y, respawns: g.respawns }; });
+  check('r25 major b: the bridge quit at x=689 resumes on the deck within 5 m, not at the shrine', before.pit && before.grounded && Math.abs(after.x - before.x) < 5 && Math.abs(after.y - before.y) < 0.5, JSON.stringify({ before, after }));
+});
 await scenario('r13 major 2: a fresh run that walks into the first foes without ever jumping sees Strike before first contact', {}, async ({ page, ready, pt }) => {
   await page.goto(`${base}?menu=0&tier=low&biome=forest&r=nojump`); await ready(); await page.waitForTimeout(800);
   const r = await pt(async () => {

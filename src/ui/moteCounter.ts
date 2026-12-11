@@ -23,7 +23,7 @@ export class MoteCounter {
     }
     if (!visible || this.t <= 0) { this.t = 0; this.drop(); return; }
     this.t = Math.max(0, this.t - dt);
-    if (this.label) this.label.alpha = Math.min(1, this.t / FADE);
+    if (this.label) { this.label.alpha = Math.min(1, this.t / FADE); this.ft.add(this.label, w / 2, h * 0.1); } // follows a resize (a rotated phone)
     if (this.t === 0) this.drop();
   }
 

@@ -73,6 +73,7 @@ export class PromptHUD {
       const fadeIn = !this.openingDone && visible;
       this.openingAlpha = fadeIn ? Math.min(1, this.openingAlpha + dt * 0.8) : Math.max(0, this.openingAlpha - dt * 0.8);
       this.opening.alpha = this.openingAlpha;
+      this.ft.add(this.opening, w / 2, h * 0.2); // follows a resize (a rotated phone)
       if (!fadeIn && this.openingAlpha === 0) { this.ft.remove(this.opening); this.opening = undefined; }
     }
 

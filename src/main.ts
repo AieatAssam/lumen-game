@@ -19,7 +19,7 @@ import { VolumetricPass } from './render/volumetric';
 import { createPost, setEyeKey } from './render/post';
 import { mulberry32 } from './rng';
 import { DEMOS, LiveInput, activePad, demoInput, type RawInput } from './game/input';
-import { DT, Game } from './game/game';
+import { DT, Game, standable } from './game/game';
 import { CHAR_FOOT, initRapier } from './game/physics';
 import { LEVEL } from './world/terrain';
 import { FireLabel, FireText, styleForLuminance } from './ui/fireText';
@@ -289,7 +289,10 @@ async function runBiome(): Promise<() => void> {
   // Debug: ?zoom=<n> narrows the lens to inspect the figure up close (camera distance unchanged).
   const baseFov = camera.fov = 18 / Math.max(1, Number(q.get('zoom') ?? 1) || 1);
   const startX = demo && q.get('at') === null ? DEMOS[demo].startX : q.get('at') === null && saved?.checkpoint !== undefined ? resumeX(saved.checkpoint) : safeStart(START_X + (Number(q.get('at')) || 0));
-  const game = new Game(world.ground, world.player, camera, startX);
+  // A quit on a bridge or platform kept the surface: resume on it exactly when it is still standable (the same rule
+  // the quit used); otherwise the x-only path.
+  const startOn = q.get('at') === null && !demo && saved?.checkpoint !== undefined && saved.checkpointY !== undefined && standable(world.level, saved.checkpoint, saved.checkpointY);
+  const game = startOn ? new Game(world.ground, world.player, camera, saved!.checkpoint!, saved!.checkpointY) : new Game(world.ground, world.player, camera, startX);
   game.speed = speed;
   playtest.clock = () => game.simTime;
   const stream = streamLevel(world, game.phys, startX);
@@ -371,7 +374,7 @@ async function runBiome(): Promise<() => void> {
   }
   if ('onBolt' in boss) boss.onBolt = () => music.thunder(40, true, game.worldScale); // its own bolts, close overhead
   game.safeAt = safeStart;
-  game.onCheckpoint = (x) => { progression.checkpoint = x; save(); logEvent('checkpoint', { x, air: game.y - CHAR_FOOT - world.level.height(game.x) > 0.3 }); }; // air: the feet clear of the ground as it registered
+  game.onCheckpoint = (x) => { progression.checkpoint = x; progression.checkpointY = undefined; save(); logEvent('checkpoint', { x, air: game.y - CHAR_FOOT - world.level.height(game.x) > 0.3 }); }; // air: the feet clear of the ground as it registered
   // Per simulation tick (not per frame, so a slow frame cannot carry the body past a mote or a landmark): motes drift
   // and are gathered; passing close (or dashing through) relights a landmark for good, and it drops its motes once.
   /** Drops motes; any the pool cannot hold are banked at once. */
@@ -632,7 +635,7 @@ async function runBiome(): Promise<() => void> {
     },
     canContinue: () => !!saved,
     resume: () => { menu.close(); gate = true; },
-    quit: () => { progression.checkpoint = game.quitPoint(); save(); go(`${location.pathname}?${carry}seed=${seed}`); }, // the main menu, never straight back into play
+    quit: () => { const q = game.quitPoint(); progression.checkpoint = q.x; progression.checkpointY = q.y; save(); go(`${location.pathname}?${carry}seed=${seed}`); }, // the main menu, never straight back into play
   }, () => live.device);
   const needTimer = new NeedTimer(); let needShown: Need | null = null, needHp = Infinity, ptNeed: Need | null = null, needPrev: Need | null = null;
   let needUsedAct: GameAction = 'attack', needArcCd = 0, needUsed = false, needHurt = false, needWon = false, needWellWas = false, needPHp = 0;
@@ -881,7 +884,7 @@ async function runBiome(): Promise<() => void> {
   const ptPx = new Uint8Array(4); let ptLum = -1;
   // Playtest API: what the in-page agent and the harness read (game state, level data, this biome's boss fighter).
   (window.__lumen as unknown as Record<string, unknown>).pt = {
-    game, level: world.level, arena, sealMesh, biome, tier, boss, resumeX, resumeOK: (x: number) => resumeInLevel(x), resumeMax: RESUME_MAX, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
+    game, level: world.level, arena, sealMesh, biome, tier, boss, resumeX, resumeOK: (x: number) => resumeInLevel(x), standable: (x: number, y: number) => standable(world.level, x, y), resumeMax: RESUME_MAX, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
     drop, save, load: playtest.load, events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
     music, get leaving() { return leaving; }, get techs() { return [...progression.techs]; }, get promptText() { return promptHUD.text; }, get promptRect() { return promptHUD.rect; }, get promptPx() { return promptHUD.px; }, get tierDue() { return tierDue; }, needMissed: () => [...needTimer.missed], crawlerXs: () => crawlers.list.filter((k) => k.s.mode !== 'dead').map((k) => k.x),
     forcePrompt: (t: string) => { promptHUD.forced = t; },

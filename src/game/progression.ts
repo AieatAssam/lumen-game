@@ -52,6 +52,8 @@ export interface ProgressionJSON {
   biome?: 'forest' | 'city' | 'caverns' | 'peaks' | 'core';
   /** Last checkpoint x in that biome (absent: its start). */
   checkpoint?: number;
+  /** The surface the checkpoint stands on (a quit on a bridge, a platform); absent: the ground at that x. */
+  checkpointY?: number;
   motes: number;
   total: number;
   upgrades: Record<string, number>;
@@ -88,6 +90,7 @@ export class Progression {
   /** The biome the player is in: finishing the forest moves it to the city. */
   biome: 'forest' | 'city' | 'caverns' | 'peaks' | 'core' = 'forest';
   checkpoint: number | undefined;
+  checkpointY: number | undefined;
   /** The level seed (positive integer). */
   seed = 1;
   /** This biome's boss is dead. */
@@ -133,7 +136,7 @@ export class Progression {
   }
 
   toJSON(): ProgressionJSON {
-    return { v: 2, tv: TECH_V, seed: this.seed, bossDown: this.bossDown, rev: this.rev, biome: this.biome, checkpoint: this.checkpoint, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken], ups: [...this.ups], upsTaken: [...this.upsTaken], techs: [...this.techs], done: this.done, ng: this.ng };
+    return { v: 2, tv: TECH_V, seed: this.seed, bossDown: this.bossDown, rev: this.rev, biome: this.biome, checkpoint: this.checkpoint, checkpointY: this.checkpointY, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken], ups: [...this.ups], upsTaken: [...this.upsTaken], techs: [...this.techs], done: this.done, ng: this.ng };
   }
 
   /** A saved run, validated field by field: anything malformed falls back to its default rather than reaching the
@@ -146,6 +149,7 @@ export class Progression {
     p.motes = Math.floor(num(j.motes, 0)); p.total = Math.max(p.motes, Math.floor(num(j.total, 0)));
     p.biome = (['forest', 'city', 'caverns', 'peaks', 'core'] as const).find((b) => b === j.biome) ?? 'forest';
     p.checkpoint = typeof j.checkpoint === 'number' && Number.isFinite(j.checkpoint) ? j.checkpoint : undefined;
+    p.checkpointY = p.checkpoint !== undefined && typeof j.checkpointY === 'number' && Number.isFinite(j.checkpointY) ? j.checkpointY : undefined;
     const okSeed = (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 2147483647;
     p.seed = okSeed(j.seed) ? j.seed! : j.v === 1 && okSeed(v1Seed) ? v1Seed : 1; // v1 kept no seed: the URL's
     p.upgrades = {};
@@ -158,9 +162,9 @@ export class Progression {
   }
 
   /** Enters the next biome: the forest's boss is dead, so its power is held. */
-  enterCity(): void { this.ups.clear(); this.upsTaken.clear(); this.biome = 'city'; this.checkpoint = undefined; this.bossDown = false; this.powers.add('dash'); }
+  enterCity(): void { this.ups.clear(); this.upsTaken.clear(); this.biome = 'city'; this.checkpoint = this.checkpointY = undefined; this.bossDown = false; this.powers.add('dash'); }
   /** Enters the crystal caverns: the Undertow is dead, so Flare Dash and Arc are held. */
-  enterCaverns(): void { this.ups.clear(); this.upsTaken.clear(); this.biome = 'caverns'; this.checkpoint = undefined; this.bossDown = false; this.powers.add('dash'); this.powers.add('arc'); }
+  enterCaverns(): void { this.ups.clear(); this.upsTaken.clear(); this.biome = 'caverns'; this.checkpoint = this.checkpointY = undefined; this.bossDown = false; this.powers.add('dash'); this.powers.add('arc'); }
   /** Enters the storm peaks: the Geode is dead, so Flare Dash, Arc and Gravity Well are held. */
   enterPeaks(): void { this.enterCaverns(); this.biome = 'peaks'; this.powers.add('well'); }
   /** New Game Plus from a finished run: back to the ash forest with every upgrade bought (and the motes banked), the

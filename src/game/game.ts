@@ -22,6 +22,19 @@ export interface Impact { x: number; y: number; strength: number; kind: 'hit' | 
 const NO_EVENTS: Events = { jump: false, wallJump: false, land: false };
 
 export const DT = 1 / 60;
+
+/** Where a figure may stand and resume (review 25: the one rule for the quit and the loader). y is the body's centre.
+ * Ground outside lethal pits (a wading pool is ground), or a static box over a pit: a bridge deck, a platform. A lift
+ * is never kept: it moves on. The level's resume range bounds x. */
+export function standable(level: Ground['level'], x: number, y: number): boolean {
+  if (!resumeInLevel(x) || !Number.isFinite(y)) return false;
+  const feet = y - CHAR_FOOT, p = level.pitAt(x);
+  if (level.boxUnder(x, feet)) return true; // a deck within 0.3 m of the feet
+  // Off lethal pits: the ground, or anything on it (a rock, a stump), up to 4 m; resuming there over safe ground can
+  // at worst drop the figure onto that ground.
+  const h = level.height(x);
+  return (!p || !!p.shallow) && feet > h - 0.6 && feet < h + 4;
+}
 const MAX_FRAME = 0.25;
 
 /** Fixed-step simulation: controller, Rapier body, rig, and a spring camera. Render interpolates between ticks. */
@@ -146,10 +159,11 @@ export class Game {
   /** The last rest spot crossed (its checkpoint may sit a little before it, on safe ground). */
   private restPassed = -Infinity;
   onTeleport?: (x: number) => void;
-  constructor(private readonly ground: Ground, private readonly player: Player, private readonly camera: THREE.PerspectiveCamera, startX: number) {
+  constructor(private readonly ground: Ground, private readonly player: Player, private readonly camera: THREE.PerspectiveCamera, startX: number, startY?: number) {
     this.baseZ = camera.position.z;
-    this.phys = new Physics(startX, ground.height(startX));
-    this.checkpoint = this.safeX = startX; this.safeY = ground.height(startX) + CHAR_FOOT;
+    const y0 = startY ?? ground.height(startX) + CHAR_FOOT;
+    this.phys = new Physics(startX, y0 - CHAR_FOOT);
+    this.checkpoint = this.safeX = startX; this.safeY = y0; this.checkpointY = startY;
     // Rest spots, and the boss arena's own checkpoint just inside its entrance.
     this.rests = [...ground.level.restSpots(), ground.level.arena.x0 + 2].sort((a, b) => a - b);
     ground.lifts = this.lifts;
@@ -268,7 +282,7 @@ export class Game {
     if (this.move.grounded && this.phys.contacts.grounded && this.footingSafe(this.x, this.y) && !this.lifts.some((L) => Math.abs(L.l.cx - this.x) < L.l.hx + 0.3 && Math.abs(this.y - CHAR_FOOT - L.top) < 0.3)) { this.safeX = this.x; this.safeY = this.y; }
     // Crossed, on the ground or not (a jump-dash spends a whole checkpoint window in the air): the checkpoint holds,
     // and where it puts the figure back is resolved to safe ground.
-    for (const rx of this.rests) if (rx > this.restPassed && rx > this.checkpoint && this.x >= rx - 1.5) { this.restPassed = rx; this.checkpoint = this.safeAt?.(rx) ?? rx; this.onCheckpoint?.(this.checkpoint); }
+    for (const rx of this.rests) if (rx > this.restPassed && rx > this.checkpoint && this.x >= rx - 1.5) { this.restPassed = rx; this.checkpoint = this.safeAt?.(rx) ?? rx; this.checkpointY = undefined; this.onCheckpoint?.(this.checkpoint); }
     if (dashing && this.combat.dashLen - this.combat.dashT >= COMBAT.dashWindup)
       for (const dy of prismBeams(this.ups.has('prism'))) { // Prism splits the dash's streak too (one id: each foe once)
         const y = this.y + 0.2 + dy;
@@ -487,23 +501,26 @@ export class Game {
   reachShrine(x: number): void {
     if (x <= this.checkpoint) return;
     for (const rx of this.rests) if (rx > this.restPassed && Math.abs(rx - x) < 4) this.restPassed = rx;
-    this.checkpoint = this.safeAt?.(x) ?? x; this.onCheckpoint?.(this.checkpoint);
+    this.checkpoint = this.safeAt?.(x) ?? x; this.checkpointY = undefined; this.onCheckpoint?.(this.checkpoint);
   }
 
   /** On quit: the nearest safe ground already passed, if it is past the checkpoint (never an earlier section). */
-  quitPoint(): number {
-    // Grounded on footing recorded as safe: resume exactly there. Otherwise the nearest safe footing within 4 m, behind
-    // or ahead (a pool is ground; a lethal pit is not). Only when neither exists, the checkpoint.
-    // The loader's rule (resumeInLevel) is part of validity: a position it would reject is clamped into range first.
-    const ok = (t: number) => resumeInLevel(t) && this.footingSafe(t, this.ground.level.height(t) + CHAR_FOOT) && !this.lifts.some((L) => Math.abs(L.l.cx - t) < L.l.hx + 0.3);
-    const x = Math.min(RESUME_MAX, Math.max(RESUME_MIN, this.x));
-    if (this.phys.contacts.grounded && ok(x)) return x;
-    for (let d = 0.25; d <= 4; d += 0.25) for (const t of [x - d, x + d]) if (ok(t)) return t;
-    return this.checkpoint;
+  /** The surface the checkpoint stands on, when not the ground at its x (a quit on a bridge). */
+  checkpointY?: number;
+  /** Where a quit resumes: the footing the figure last stood on, as a full position on that surface (a bridge deck, a
+   * platform, a pool floor; for a lift, the bank it was boarded from), which the game already tracks every grounded
+   * tick. Not re-derived from the terrain height at x (that is the pit bed under a bridge). Else the checkpoint. */
+  quitPoint(): { x: number; y?: number } {
+    const lv = this.ground.level;
+    if (standable(lv, this.safeX, this.safeY)) return { x: this.safeX, y: Math.abs(this.safeY - CHAR_FOOT - lv.height(this.safeX)) < 0.05 ? undefined : this.safeY };
+    // Outside the resume range (the end wall): the nearest standable ground inside it.
+    const x = Math.min(RESUME_MAX, Math.max(RESUME_MIN, this.safeX));
+    for (let d = 0; d <= 8; d += 0.25) for (const t of [x - d, x + d]) if (standable(lv, t, lv.height(t) + CHAR_FOOT)) return { x: t };
+    return { x: this.checkpoint, y: this.checkpointY };
   }
 
 
-  respawn(at = this.checkpoint, onY?: number): void {
+  respawn(at = this.checkpoint, onY: number | undefined = at === this.checkpoint ? this.checkpointY : undefined): void {
     this.respawns++;
     const x = at, y = onY ?? this.ground.height(x) + CHAR_FOOT;
     this.onTeleport?.(x);
@@ -547,10 +564,10 @@ export class Game {
     const want = this.sealX !== undefined && !!mode && mode !== 'dormant' && mode !== 'dead' && this.combat.hp > 0;
     if (want !== !!this.seal) this.toggleSeal(want);
     // The walls burn (after the toggle, so the boss's death tick never burns): hugging either is no refuge from attacks
-    // that do not reach it. The band ends at the light column's edge plus the body's half width.
+    // that do not reach it. The band starts where the body's edge (0.2 m) meets the light column's (0.8 m from its centre).
     if (this.seal && this.combat.invuln <= 0 && this.combat.hp > 0) {
-      if (this.x < this.sealX! + 1.1) this.damagePlayer(1, this.sealX!);
-      else if (this.sealX1 !== undefined && this.x > this.sealX1 - 1.1) this.damagePlayer(1, this.sealX1);
+      if (this.x < this.sealX! + 1.0) this.damagePlayer(1, this.sealX!);
+      else if (this.sealX1 !== undefined && this.x > this.sealX1 - 1.0) this.damagePlayer(1, this.sealX1);
     }
   }
   private toggleSeal(want: boolean): void {
