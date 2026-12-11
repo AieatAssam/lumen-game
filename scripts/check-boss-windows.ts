@@ -32,16 +32,41 @@ for (const b of BOSSES) {
 
 for (const b of BOSSES) for (const off of [0.1, 0.3, 0.5, 0.75, 1.0]) for (const dmg of [1, 3]) {
   const a = new LevelData(1, b.biome).arena, s = b.make(a.x0 + 24, 1), px = a.x0 + 20;
-  let id = 1, win = -1, next = 0, struck = false, windows = 0, missed = 0, t = 0;
+  let id = 1, win = -1, next = 0, struck = false, windows = 0, missed = 0, short = 0, t = 0;
   for (; t < 600 && s.mode !== 'dead'; t += DT) {
     b.step(s, px, a);
     if (b.open(s)) {
-      if (s.win !== win) { win = s.win!; struck = false; windows++; next = off; }
+      if (s.win !== win) { if (windows > 0 && !struck) short++; win = s.win!; struck = false; windows++; next = off; } // an opening over before its strike: short
       // From `off` into the opening, a strike every 0.25 s; the first one must land (a fresh budget).
       if (s.t >= next) { next += 0.25; const d = b.hit(s, dmg, id++); if (!struck && d <= 0 && b.open(s)) missed++; struck = true; }
     } else if (b.aid && Math.floor(t / DT) % 240 === 0) b.aid(s); // a Well now and then: some openings need one
   }
-  assert.equal(missed, 0, `${b.name}: ${missed} of ${windows} openings refused a ${dmg}-damage strike ${off} s in`);
+  // Openings too short for the offset never get their strike: counted, and a boss with none long enough fails.
+  assert.ok(windows - short > 0, `${b.name}: no opening lasted ${off} s (${short} of ${windows} ended first)`);
+  assert.equal(missed, 0, `${b.name}: ${missed} of ${windows} openings (${short} too short for the strike) refused a ${dmg}-damage strike ${off} s in`);
   assert.equal(s.mode, 'dead', `${b.name}: alive after ${t.toFixed(0)} s (${windows} openings, strikes ${off} s in, hp ${s.hp})`);
+}
+// The Heart's ratchet (review 33): slow play that pours in any light each opening must still win in bounded time;
+// play that pours in none must not. Policies are hits per opening (Strike 1, Arc 2), first one 0.3 s in.
+{
+  const H = BOSSES.find((b) => b.name === 'Heart')!;
+  const fight = (dmgs: number[], every = 1): { won: boolean; t: number; windows: number } => {
+    const a = new LevelData(1, 'core').arena, s = H.make(a.x0 + 24, 1), px = a.x0 + 20;
+    let id = 1, win = -1, n = 0, k = 0, t = 0;
+    for (; t < 1200 && s.mode !== 'dead'; t += DT) {
+      H.step(s, px, a);
+      if (H.open(s)) {
+        if (s.win !== win) { win = s.win!; n++; k = 0; }
+        if (n % every === 0 && k < dmgs.length && s.t >= 0.3 + 0.4 * k) H.hit(s, dmgs[k++], id++);
+      }
+    }
+    return { won: s.mode === 'dead', t, windows: n };
+  };
+  const strike = fight([1]), strikeArc = fight([1, 2]), half = fight([1, 2], 2), none = fight([]);
+  console.log(`check-boss-windows: Heart, one Strike an opening ${strike.t.toFixed(0)} s; Strike and Arc ${strikeArc.t.toFixed(0)} s; Strike and Arc every second opening ${half.t.toFixed(0)} s; no hits: ${none.won ? 'won' : 'never'}`);
+  assert.ok(strike.won && strike.t < 900, `one Strike an opening must win (${strike.t.toFixed(0)} s, ${strike.windows} openings)`);
+  assert.ok(strikeArc.won && strikeArc.t < 480, `Strike and Arc an opening must win within 8 min (${strikeArc.t.toFixed(0)} s)`);
+  assert.ok(half.won && half.t < 900, `hitting every second opening must win (${half.t.toFixed(0)} s)`);
+  assert.ok(!none.won, 'an opening with no light poured in changes nothing: no hits never wins');
 }
 console.log('check-boss-windows: every opening of all five bosses takes a strike at a fixed moment; each dies in time');

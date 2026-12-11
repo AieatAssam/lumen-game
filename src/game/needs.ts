@@ -36,11 +36,14 @@ export function bossNeed(biome: string, s: S, novaHeld = false): Need | null {
       if ((m === 'grounded' || m === 'downed' || m === 'stagger') && groundSwing(s as TempestState)) return { id: 'tempest-low', act: 'attack', say: 'Grounded, its heart is low:   {key}   strike it' };
       return null;
     case 'core':
+      // Mending (only ever after light was poured in) outranks the rest: it explains the mechanic, Nova owned or not. The
+      // need timer repeats it while it keeps mending.
+      if (m === 'drift' && (s as HeartState).mended && (s as HeartState).hp < HEART.need) return novaHeld
+        ? { id: 'heart-mend', act: 'nova', also: 'well', say: 'It mends between openings, never all you poured in: keep at it.   hold {key}   Nova to pour in more,   {key2}   a Well drags it down' }
+        : { id: 'heart-mend', act: 'well', say: 'It mends between openings, never all you poured in: keep at it.   {key}   a Well drags it down,  slowed time strikes harder' };
       if (m === 'drift') return novaHeld
         ? { id: 'heart-nova', act: 'nova', also: 'well', say: 'Out of reach:   hold {key}   Nova,   or   {key2}   a Well drags it down' }
-        : (s as HeartState).mended && (s as HeartState).hp < HEART.need && ((s as HeartState).mendSince ?? 0) < 5
-          ? { id: 'heart-mend', act: 'well', say: 'It mends between openings, but only once its light has rested: keep pouring in.   {key}   a Well drags it down;  slowed time strikes harder' }
-          : { id: 'heart-well', act: 'well', say: 'Out of reach:   {key}   a Gravity Well drags it down' };
+        : { id: 'heart-well', act: 'well', say: 'Out of reach:   {key}   a Gravity Well drags it down' };
       if (m === 'open') return { id: 'heart-open', act: 'attack', also: 'arc', say: 'Spent, it sinks low: pour your light in,   {key}   strike   {key2}   Arc' };
       return null;
   }

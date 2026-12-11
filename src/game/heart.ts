@@ -15,6 +15,8 @@ export const HEART = {
   decay: [2.5, 5, 8],
   /** Seconds it holds what was poured in after an opening that took light, before it starts to dim back. */
   mendPause: 6,
+  /** Mending wins back at most this share of the light poured in since it last mended; never anything older. */
+  mendShare: 0.4,
   wakeAt: 10, wake: 2.6,
   keep: 5.5, speed: 2.6, high: 4.6, low: 1.3, r: 1.3,
   rest: [1.5, 1.2, 0.9],
@@ -33,8 +35,8 @@ export interface HeartState {
   count: number; lastStrike: number; recent?: number[]; win?: number; open?: { w: number; d: number }; landed: boolean;
   /** Time left before it dims back (set by a hit); mended: it has dimmed back since it was last struck (the prompt). */
   mendT?: number; mended?: boolean;
-  /** Seconds it has spent mending in the whole fight: the prompt that explains it shows once, in the first five. */
-  mendSince?: number;
+  /** The ratchet: mending never lifts it above this (light still wanting), and the floor only ever falls. */
+  mendFloor?: number; dealtSince?: number;
   rng: () => number;
 }
 
@@ -78,7 +80,13 @@ export function stepHeart(s: HeartState, dt: number, px: number, alive: boolean,
   if (s.mode === 'dormant') { if (px > arena.x0 + T.wakeAt) enter(s, 'wake'); return; }
   // It dims back, but only once the pause after the last hit runs out: an opening's light is kept long enough for the
   // next one (it stalemated a player striking every opening with the stock kit).
-  if ((s.mendT = Math.max(0, (s.mendT ?? 0) - dt)) === 0 && s.hp < T.need) { s.hp = Math.min(T.need, s.hp + P(T.decay, s) * dt); s.mended = true; s.mendSince = (s.mendSince ?? 0) + dt; }
+  // It mends back at most 40 % of what was poured in since it last mended (the ratchet: the floor only falls), so any
+  // stretch of play that pours in any light makes permanent progress; no pace of play can stall it.
+  if ((s.mendT = Math.max(0, (s.mendT ?? 0) - dt)) === 0 && s.hp < T.need) {
+    if (s.dealtSince) { s.mendFloor = Math.min(s.mendFloor ?? T.need, s.hp + T.mendShare * s.dealtSince); s.dealtSince = 0; }
+    const top = s.mendFloor ?? T.need;
+    if (s.hp < top) { s.hp = Math.min(top, s.hp + P(T.decay, s) * dt); s.mended = true; }
+  }
   const toward = (y: number, k = 4) => { s.y += (y - s.y) * Math.min(1, k * dt); };
   if (s.mode === 'flare') { s.waves[0] -= T.waveSpeed * dt; s.waves[1] += T.waveSpeed * dt; }
   const lo = arena.x0 + 3, hi = arena.x1 - 2.5;
@@ -120,7 +128,7 @@ export function hitHeart(s: HeartState, xa: number, xb: number, y: number, amoun
   markStruck(s, id);
   amount = capOpening(s, amount, HEART.need * OPENING_SHARE); if (amount <= 0) return 0;
   const dealt = Math.min(amount, s.hp);
-  s.hp -= dealt; s.mendT = HEART.mendPause; s.mended = false;
+  s.hp -= dealt; s.mendT = HEART.mendPause; s.mended = false; s.dealtSince = (s.dealtSince ?? 0) + dealt;
   if (s.hp <= 0) { enter(s, 'dead'); s.marks.length = 0; return dealt; }
   s.phase = Math.max(s.phase, heartPhase(s.hp));
   return dealt;
@@ -128,7 +136,7 @@ export function hitHeart(s: HeartState, xa: number, xb: number, y: number, amoun
 
 export function resetHeart(s: HeartState, x: number): void {
   enter(s, 'dormant');
-  Object.assign(s, { hp: HEART.need, phase: 0, x, y: HEART.high, dir: -1, count: 0, lastStrike: -1, waves: [x, x] });
+  Object.assign(s, { hp: HEART.need, phase: 0, x, y: HEART.high, dir: -1, count: 0, lastStrike: -1, waves: [x, x], mendFloor: undefined, dealtSince: 0, mendT: 0, mended: false });
   s.marks.length = 0;
 }
 

@@ -297,8 +297,8 @@ for (const [name, patch] of mutants) {
   }
   const nn = fightH(1, { arc: true, well: true, nova: false }, 300), sw = fightH(1, { arc: false, well: false, nova: false }, 300);
   // Its prompts name Nova or a Well to open it, then Strike and Arc: the Well route must win in bounded time too (it mends
-  // only after six seconds unstruck). Swings alone never open it.
-  assert.ok(nn.won && nn.time <= 240, `the prompted kit without Nova must out-shine the Heart within 240 s (${say(nn)})`); assert.ok(!sw.won, 'swings alone must not out-shine the Heart');
+  // only after six seconds unstruck, and never back past 40 % of the light last poured in).
+  assert.ok(nn.won && nn.time <= 240, `the prompted kit without Nova must out-shine the Heart within 240 s (${say(nn)})`); assert.ok(!sw.won || sw.time > fightH(1, all).time * 1.5, 'swings alone may win (the ratchet: every hit is kept in part), but far slower than the full kit');
   console.log(`check-boss: Dimming Heart without Nova: ${say(nn)}; swings alone: ${say(sw)}`);
   const savedH = structuredClone(Ht.HEART);
   for (const [name, patch] of [['a wave taller than the jump', { waveH: 3.0 }], ['cinders leaving no gap', { rainN: [12, 12, 12], rainGap: 1.4 }], ['a heart that never opens', { open: [0, 0, 0], wellReach: -1 }]] as [string, Partial<typeof Ht.HEART>][]) {
