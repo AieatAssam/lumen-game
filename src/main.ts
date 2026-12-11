@@ -441,7 +441,7 @@ async function runBiome(): Promise<() => void> {
     wellFx?.step(DT, game.well);
     motes.step(DT, game.x, game.y, onMote, game.ups.has('magnet') ? BOON.magnet : undefined);
     // Crossed within reach in x, at any height a jump or dash carries the body over it (not only touching it).
-    for (const u of pickups) if (u.m.visible && (Math.min(game.prevX, game.x) - BOON.pickR < u.x && Math.max(game.prevX, game.x) + BOON.pickR > u.x) && Math.abs(game.y + 0.6 - u.m.position.y) < 3.5) takeUp(u);
+    for (const u of pickups) if (u.m.visible && (Math.min(game.prevX, game.x) - BOON.pickR < u.x && Math.max(game.prevX, game.x) + BOON.pickR > u.x) && Math.abs(game.y + 0.6 - u.m.position.y) < 3.5 && !(u.kind === 'phoenix' && game.ups.has('phoenix'))) takeUp(u); // a second Phoenix waits (one revive is held at a time)
     relightNear(stream.landmarks.values(), game.x, game.dashing, progression.relit, onRelit);
   };
   let bossDeadT = -1;
@@ -841,6 +841,17 @@ async function runBiome(): Promise<() => void> {
   const relightFx = new RelightFx(fx, scene, (x) => { const h = world.ground.height(x); return h < world.ground.killY(x) + 0.3 ? NaN : h; }, ({ forest: new THREE.Color(0.3, 0.48, 0.15), city: new THREE.Color(0.28, 0.42, 0.2), caverns: new THREE.Color(0.2, 0.42, 0.5), peaks: new THREE.Color(0.36, 0.44, 0.24), core: new THREE.Color(0.7, 0.36, 0.12) } as const)[biome]); // plants regrow: moss, weeds, glow-fronds, alpine grass, ember flowers
   const levelMotes: { id: string; x: number; y: number }[] = [];
   for (let i = 0; i < LEVEL_CHUNKS; i++) for (const x of world.level.chunk(i).motes) levelMotes.push({ id: `${biome === 'forest' ? '' : biome + ':'}m${x.toFixed(2)}`, x, y: world.level.height(x) + 1.1 });
+  // An older save's taken ids from a generator that placed a mote elsewhere (the one-metre spacing moved some): each
+  // id no current mote has marks the nearest untaken mote within 12 m taken, so a pickup is never paid twice.
+  {
+    const pre = `${biome === 'forest' ? '' : biome + ':'}m`, ids = new Set(levelMotes.map((m) => m.id));
+    for (const id of [...progression.taken]) {
+      if (!id.startsWith(pre) || ids.has(id) || !/^-?\d+(\.\d+)?$/.test(id.slice(pre.length))) continue;
+      const x = Number(id.slice(pre.length));
+      const near = levelMotes.filter((m) => !progression.taken.has(m.id) && Math.abs(m.x - x) < 12).sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0];
+      if (near) progression.taken.add(near.id);
+    }
+  }
   let fxNext = 0.4;
   if (fxMode === 'stress') {
     const life = 3;
@@ -1195,7 +1206,7 @@ async function runBiome(): Promise<() => void> {
     }
     const nearSh = shrines.some((sh) => sh.g.visible && Math.abs(sh.x - game.x) < 1.8);
     touch.update(running && !leaving, { pause: !endingActive(), dash: game.dashUnlocked, arc: game.arcLevel > 0, well: game.wellLevel > 0, time: game.dilateLevel > 0, nova: game.novaLevel > 0, interact: nearSh && !endingActive() },
-      { arc: game.arcCd === 0, well: game.wellCd === 0 && !game.well, time: game.dilation.cd === 0, nova: game.nova.cd === 0 });
+      { dash: game.combat.dashCd === 0, arc: game.arcCd === 0, well: game.wellCd === 0 && !game.well, time: game.dilation.cd === 0, nova: game.nova.cd === 0 });
     trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
     if (running) {
       for (const m of levelMotes) if (Math.abs(m.x - game.x) < 36 && !progression.taken.has(m.id)) motes.spawnLevel(m.id, m.x, m.y);
@@ -1281,7 +1292,7 @@ async function runBiome(): Promise<() => void> {
     if (frames > 20 && glide >= 0) streamStats.work.push(t0 - w0);
     renderer.info.reset();
     // A boss phase that needs the Well: where to cast it, as wide as the player's Well reaches (the rule's own radius).
-    const cue = ptNeed?.act === 'well' && game.wellLevel > 0 ? [{ z: { x0: boss.s.x - wellRadius(game.wellLevel), x1: boss.s.x + wellRadius(game.wellLevel), h: 0, from: 0, cue: true }, floor: arena.floor }] : [];
+    const cue = (ptNeed?.act === 'well' || ptNeed?.also === 'well') && game.wellLevel > 0 ? [{ z: { x0: boss.s.x - wellRadius(game.wellLevel), x1: boss.s.x + wellRadius(game.wellLevel), h: 0, from: 0, cue: true }, floor: arena.floor }] : [];
     tele.update(dt, [...cue, ...(game.boss && !game.boss.dead ? game.boss.zones().map((z) => ({ z, floor: game.boss!.floor })) : []), ...crawlers.zones()]);
     stepWhenClear();
     placeBlobs(!quality.moonShadow);

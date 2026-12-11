@@ -4,7 +4,7 @@ import { Player } from '../render/player';
 import { LEVEL, type Ground } from '../world/terrain';
 import { GUST, gustAt, newMoveState, stepController, TUNING, tuningFor, type Events, type Input, type MoveState } from './controller';
 import { LEVEL_CHUNKS, LIFT_THICK, liftTop, resumeInLevel, RESUME_MIN, RESUME_MAX, type Lift } from '../world/levelgen';
-import { CHAR_FOOT, moveBody, Physics } from './physics';
+import { CHAR_FOOT, CHAR_HALF_HEIGHT, CHAR_RADIUS, moveBody, Physics } from './physics';
 import type { RawInput } from './input';
 import { COMBAT, dashMotion, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
 import type { Crawlers, CrawlerHit } from './crawler';
@@ -23,12 +23,34 @@ const NO_EVENTS: Events = { jump: false, wallJump: false, land: false };
 
 export const DT = 1 / 60;
 
+/** The body's centre y for a spawn at x: on the ground, or on top of a block whose solid reaches into the space a
+ * figure standing on the ground there would fill (a raised ledge: on it, never inside its rock). */
+export function spawnY(level: Ground['level'], x: number): number {
+  let feet = level.height(x);
+  const p = level.pitAt(x), lethal = !!p && !p.shallow;
+  const i = Math.floor((x - level.chunk(0).x0) / (level.chunk(1).x0 - level.chunk(0).x0));
+  for (let pass = 0; pass < 3; pass++) for (const j of [i - 1, i, i + 1]) {
+    if (j < 0 || j >= LEVEL_CHUNKS) continue;
+    for (const b of level.chunk(j).boxes) {
+      if (Math.abs(x - b.cx) >= b.hx + CHAR_RADIUS) continue;
+      const top = b.cy + b.hy, bottom = b.cy - b.hy;
+      // Over a lethal pit any deck is the floor (a bridge high over the bed); elsewhere a block counts when the body
+      // standing below would overlap it.
+      if (top > feet && (lethal || bottom < feet + 2 * (CHAR_HALF_HEIGHT + CHAR_RADIUS))) feet = top;
+    }
+  }
+  return feet + CHAR_FOOT;
+}
+
 /** Where a figure may stand and resume (review 25: the one rule for the quit and the loader). y is the body's centre.
  * Ground outside lethal pits (a wading pool is ground), or a static box over a pit: a bridge deck, a platform. A lift
  * is never kept: it moves on. The level's resume range bounds x. */
 export function standable(level: Ground['level'], x: number, y: number): boolean {
   if (!resumeInLevel(x) || !Number.isFinite(y)) return false;
   const feet = y - CHAR_FOOT, p = level.pitAt(x);
+  // Never inside a block: a body there is pushed out (or falls) on the first tick.
+  const i = Math.floor((x - level.chunk(0).x0) / (level.chunk(1).x0 - level.chunk(0).x0));
+  for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < LEVEL_CHUNKS && level.chunk(j).boxes.some((b) => Math.abs(x - b.cx) < b.hx + CHAR_RADIUS - 0.05 && b.cy + b.hy > feet + 0.05 && b.cy - b.hy < feet + 2 * (CHAR_HALF_HEIGHT + CHAR_RADIUS))) return false;
   if (level.boxUnder(x, feet)) return true; // a deck within 0.3 m of the feet
   // Off lethal pits: the ground, or anything on it (a rock, a stump), up to 4 m; resuming there over safe ground can
   // at worst drop the figure onto that ground.
@@ -161,7 +183,10 @@ export class Game {
   onTeleport?: (x: number) => void;
   constructor(private readonly ground: Ground, private readonly player: Player, private readonly camera: THREE.PerspectiveCamera, startX: number, startY?: number) {
     this.baseZ = camera.position.z;
-    const y0 = startY ?? ground.height(startX) + CHAR_FOOT;
+    // One spawn position (review 26): the body, the game's position and its previous one, the camera and the pose all
+    // start from it. (Only Rapier had the saved height; the rest started at the terrain, so the first tick fell into
+    // the pit under a bridge, or the capsule sat inside a ledge's rock.)
+    const y0 = startY ?? spawnY(ground.level, startX);
     this.phys = new Physics(startX, y0 - CHAR_FOOT);
     this.checkpoint = this.safeX = startX; this.safeY = y0; this.checkpointY = startY;
     // Rest spots, and the boss arena's own checkpoint just inside its entrance.
@@ -170,10 +195,10 @@ export class Game {
     for (let i = 0; i < LEVEL_CHUNKS; i++) for (const l of ground.level.chunk(i).lifts) { const top = liftTop(l, 0); this.lifts.push({ l, top, prevTop: top, body: this.phys.addLift(l.cx, top - LIFT_THICK / 2, l.hx, LIFT_THICK / 2) }); }
     player.reset(startX);
     this.x = this.prevX = startX;
-    this.y = this.prevY = ground.height(startX) + CHAR_FOOT;
+    this.y = this.prevY = y0;
     this.camX = this.prevCamX = startX;
-    this.camY = this.prevCamY = ground.height(startX) + 1.7;
-    this.camFeetY = ground.height(startX);
+    this.camY = this.prevCamY = y0 - CHAR_FOOT + 1.7;
+    this.camFeetY = y0 - CHAR_FOOT;
   }
 
   /** The core's lifts: their tops now and last tick (rendering interpolates), and their kinematic bodies. */
@@ -513,16 +538,17 @@ export class Game {
   quitPoint(): { x: number; y?: number } {
     const lv = this.ground.level;
     if (standable(lv, this.safeX, this.safeY)) return { x: this.safeX, y: Math.abs(this.safeY - CHAR_FOOT - lv.height(this.safeX)) < 0.05 ? undefined : this.safeY };
-    // Outside the resume range (the end wall): the nearest standable ground inside it.
+    // Outside the resume range (the end wall), or a footing no longer standable: the nearest spawn (the ground or the
+    // block on it) that is.
     const x = Math.min(RESUME_MAX, Math.max(RESUME_MIN, this.safeX));
-    for (let d = 0; d <= 8; d += 0.25) for (const t of [x - d, x + d]) if (standable(lv, t, lv.height(t) + CHAR_FOOT)) return { x: t };
+    for (let d = 0; d <= 8; d += 0.25) for (const t of [x - d, x + d]) { const y = spawnY(lv, t); if (standable(lv, t, y)) return Math.abs(y - CHAR_FOOT - lv.height(t)) < 0.05 ? { x: t } : { x: t, y }; }
     return { x: this.checkpoint, y: this.checkpointY };
   }
 
 
   respawn(at = this.checkpoint, onY: number | undefined = at === this.checkpoint ? this.checkpointY : undefined): void {
     this.respawns++;
-    const x = at, y = onY ?? this.ground.height(x) + CHAR_FOOT;
+    const x = at, y = onY ?? spawnY(this.ground.level, x);
     this.onTeleport?.(x);
     this.player.reset(x);
     this.phys.teleport(x, y);

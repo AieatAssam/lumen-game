@@ -448,7 +448,7 @@ await scenario('r23 major 3: once a boss wakes the arena is sealed, and a passiv
       out.minX = +minX.toFixed(2); out.heldIn = minX > a.x0;
       // Coverage: a player standing still at each spot in the sealed arena is hit within 45 s.
       out.safe = [];
-      for (let x = a.x0 + 0.8; x < a.x1 - 1; x += 3) {
+      for (const x of [...Array(Math.ceil((a.x1 - 1 - a.x0 - 0.8) / 3)).keys()].map((k) => a.x0 + 0.8 + k * 3).concat([a.x1 - 0.3])) { // to the far wall
         g.combat.hp = 5; g.combat.invuln = 0; put(x);
         let t = 0; const hp0 = g.combat.hp;
         while (t < 45 * 60 && g.combat.hp >= hp0 && g.sealed) { g.step(idle); t++; if (Math.abs(g.x - x) > 0.6) put(x); }
@@ -456,10 +456,18 @@ await scenario('r23 major 3: once a boss wakes the arena is sealed, and a passiv
         if (g.combat.hp >= hp0) out.safe.push(+x.toFixed(1));
         if (!g.sealed) { out.unsealed = +x.toFixed(1); break; }
       }
+      // Cleanup: the player's death lowers the seal; so does the boss's (it rises again only on a new waking).
+      g.combat.hp = 5; put(a.x0 + 12); for (let i = 0; i < 120 && !g.sealed; i++) g.step(idle);
+      g.combat.invuln = 0; g.combat.hp = 1; g.damagePlayer(1, g.x + 1); for (let i = 0; i < 5; i++) g.step(idle);
+      out.afterDeath = g.sealed;
+      put(a.x0 + 12); for (let i = 0; i < 240 && !g.sealed; i++) g.step(idle);
+      out.resealed = g.sealed;
+      g.boss.s.hp = 0; g.boss.s.mode = 'dead'; for (let i = 0; i < 5; i++) { g.combat.invuln = 99; g.step(idle); }
+      out.afterBossDeath = g.sealed;
       return out;
     });
     check(`r23 major 3 ${biome}: the seal rises on waking, shows, and holds the player in`, r.sealedAfter < 600 && r.sealVisible && r.heldIn, JSON.stringify(r));
-    check(`r23 major 3 ${biome}: no spot in the sealed arena is safe from the boss (passive player hit within 45 s at every 3 m)`, r.safe.length === 0 && r.unsealed === undefined, JSON.stringify(r));
+    check(`r23 major 3 ${biome}: no spot in the sealed arena is safe from the boss (passive player hit within 45 s at every 3 m)`, r.safe.length === 0 && r.unsealed === undefined && r.afterDeath === false && r.resealed === true && r.afterBossDeath === false, JSON.stringify(r));
   }
 });
 await scenario('r23 major 2: no menu opens during the Core ending (Kindle at the shrine, Pause, Escape)', { stored: run({ biome: 'core', bossDown: true, rev: 9, powers: ['dash', 'arc', 'well'] }) }, async ({ page, ready, pt }) => {
@@ -598,8 +606,66 @@ await scenario('r25 major b: quit on the Peaks rope bridge and continue resumes 
   await page.evaluate(() => window.__lumen.pt.menu.hooks.quit());
   await page.waitForTimeout(1500); await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(800);
   const after = await pt(() => { const g = window.__lumen.pt.game; return { x: g.x, y: g.y, respawns: g.respawns }; });
-  check('r25 major b: the bridge quit at x=689 resumes on the deck within 5 m, not at the shrine', before.pit && before.grounded && Math.abs(after.x - before.x) < 5 && Math.abs(after.y - before.y) < 0.5, JSON.stringify({ before, after }));
+  check('r25 major b: the bridge quit at x=689 resumes on the deck within 5 m, not at the shrine, and never dies (review 26)', before.pit && before.grounded && Math.abs(after.x - before.x) < 5 && Math.abs(after.y - before.y) < 0.5 && after.respawns === 0, JSON.stringify({ before, after }));
 });
+await scenario('r26 major: continue on any surface spawns cleanly (no death, HP or power-up change in 2 s, never inside rock)', {}, async ({ page, ready, pt }) => {
+  for (const biome of ['forest', 'caverns', 'city', 'peaks', 'core']) for (const seed of [1, 7, 15]) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=${seed}&r=q5`); await ready(); await page.waitForTimeout(400);
+    const res = await pt(() => {
+      const p = window.__lumen.pt, g = p.game, L = p.level, idle = { move: 0, jumpPressed: false, jumpHeld: false, attack: false };
+      for (const e of [...p.crawlers.list, ...p.flyers.list]) { e.active = false; e.mesh.visible = false; try { e.collider.setEnabled(false); } catch {} }
+      const out = { n: 0, kinds: {}, bad: [] };
+      const boxes = [], lifts = [];
+      for (let i = 0; i < 80; i++) { let c; try { c = L.chunk(i); } catch { break; } boxes.push(...c.boxes); lifts.push(...c.lifts); }
+      const W = g.phys.world, C = g.phys.collider, S = C.shape, small = new S.constructor(S.halfHeight, S.radius - 0.06);
+      const inside = () => { let hit = false; W.intersectionsWithShape(C.translation(), C.rotation(), small, () => { hit = true; return false; }, undefined, undefined, C); return hit; };
+      for (let x = 2; x <= 1310; x += 2) {
+        const tops = [], pit = L.pitAt(x);
+        if (!pit || pit.shallow) tops.push([pit ? 'pool' : 'ground', L.height(x)]);
+        for (const b of boxes) if (Math.abs(x - b.cx) < b.hx - 0.2) tops.push([pit ? 'bridge' : 'platform', b.cy + b.hy]);
+        for (const l of lifts) if (Math.abs(x - l.cx) < l.hx - 0.2) tops.push(['lift', null]);
+        for (const [kind, top] of tops) {
+          let y;
+          if (kind === 'lift') { const L2 = g.lifts.find((q) => Math.abs(q.l.cx - x) < q.l.hx); if (!L2) continue; y = L2.top + 0.62; } else y = top + 0.62;
+          if (kind !== 'lift' && !p.standable(x, y)) continue; // inside a block: nowhere a player stands
+          g.respawn(x, y); g.checkpoint = 0; g.checkpointY = undefined; g.combat.invuln = 99;
+          let sx = x; while (sx > 2 && !p.standable(sx, L.height(sx) + 0.62)) sx -= 0.25; g.safeX = sx; g.safeY = L.height(sx) + 0.62;
+          for (let i = 0; i < 6; i++) g.step(idle);
+          if (!(g.move.grounded && g.phys.contacts.grounded) || Math.abs(g.x - x) > 0.6) continue;
+          // Quit here, then continue: the loader's path (a respawn at the saved footing), with Phoenix held.
+          const q = g.quitPoint(), at = q.y !== undefined && p.standable(q.x, q.y) ? q : { x: p.resumeX(q.x) };
+          g.respawn(at.x, at.y); g.combat.invuln = 0; g.ups.add('phoenix');
+          const r0 = g.respawns, hp0 = g.combat.hp; let rock = false; // the collider's pose follows a teleport at the next step
+          for (let i = 0; i < 120; i++) { g.step(idle); if (i < 3 || i % 30 === 0) rock ||= inside(); }
+          out.n++; out.kinds[kind] = (out.kinds[kind] ?? 0) + 1;
+          if (g.respawns !== r0 || g.combat.hp !== hp0 || !g.ups.has('phoenix') || rock) out.bad.push([kind, x, at, { died: g.respawns - r0, hp: g.combat.hp - hp0, phoenix: g.ups.has('phoenix'), rock }]);
+        }
+      }
+      return out;
+    });
+    check(`r26 major ${biome} seed ${seed}: continue on every surface every 2 m (${res.n} ${JSON.stringify(res.kinds)}): no death, HP or power-up change in 2 s, never inside rock`, res.n > 200 && res.bad.length === 0, JSON.stringify(res.bad.slice(0, 4)));
+  }
+});
+for (const [biome, x, extra] of [['peaks', 689.21, ''], ['caverns', 818.25, ''], ['forest', 106, '']]) {
+  await scenario(`r26 major reload: ${biome} quit at x=${x} and continue with Phoenix held`, {}, async ({ page, ready, pt }) => {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=1&at=${x - 30}${extra}`); await ready(); await page.waitForTimeout(600);
+    await pt((x) => {
+      const p = window.__lumen.pt, g = p.game, L = p.level, idle = { move: 0, jumpPressed: false, jumpHeld: false, attack: false };
+      const b = [...Array(80).keys()].flatMap((i) => L.chunk(i).boxes).filter((q) => Math.abs(x - q.cx) < q.hx).sort((a, c) => (c.cy + c.hy) - (a.cy + a.hy))[0];
+      const y = (b && (L.pitAt(x) || b.cy - b.hy < L.height(x) + 1.6) ? b.cy + b.hy : L.height(x)) + 0.62;
+      g.respawn(x, y); for (let i = 0; i < 30; i++) g.step(idle);
+      g.ups.add('phoenix'); p.progression.ups.add('phoenix');
+    }, x);
+    await page.evaluate(() => window.__lumen.pt.menu.hooks.quit()); await page.waitForTimeout(1500);
+    await page.goto(`${base}?menu=0&tier=low`); await ready();
+    const r = await pt(async () => {
+      const p = window.__lumen.pt, g = p.game, r0 = g.respawns, hp0 = g.combat.hp, x0 = g.x, y0 = g.y;
+      const t0 = performance.now(); while (performance.now() - t0 < 2500) await new Promise((r) => requestAnimationFrame(r));
+      return { x0, y0, x: g.x, y: g.y, died: g.respawns - r0, r0, hp: g.combat.hp - hp0, phoenix: g.ups.has('phoenix'), deaths: p.events.filter?.((e) => e.type === 'death').length };
+    });
+    check(`r26 major reload ${biome} x=${x}: resumes in place, no death, HP or Phoenix lost`, Math.abs(r.x0 - x) < 5 && r.died === 0 && r.hp === 0 && r.phoenix, JSON.stringify(r));
+  });
+}
 await scenario('r13 major 2: a fresh run that walks into the first foes without ever jumping sees Strike before first contact', {}, async ({ page, ready, pt }) => {
   await page.goto(`${base}?menu=0&tier=low&biome=forest&r=nojump`); await ready(); await page.waitForTimeout(800);
   const r = await pt(async () => {

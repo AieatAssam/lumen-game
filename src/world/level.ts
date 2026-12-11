@@ -93,9 +93,10 @@ function* blockGeometry(b: Box, seed: number, front = FRONT, depthOver?: number)
     if (e.y > 0) dy += w(e.y) * (free || b.kind === 'overhang' ? 1.3 * Math.max(0, f + 0.6) + 0.15 * fine : 0.05 * fine + 1.4 * behind ** 2 * Math.max(0, f + 0.6));
     // Underside: roofs sag unevenly (15 cm at the front edge, up to 0.7 m behind); buried bottoms stay put.
     else if (roof) dy -= w(e.y) * (0.05 + 0.3 * fine + 0.2 * f + 1.1 * behind ** 1.5 * Math.abs(f)); // front edge within -0.15..+0.3
-    // Scallops up into the roof along its length (never down: the collider's underside is the headroom), so a long
-    // overhang's front edge is not one straight line across the frame.
-    if (roof && e.y < 0) dy += w(e.y) * Math.min(0.35, b.hy * 0.3) * THREE.MathUtils.smoothstep(fbm2(n, wx * 0.95 + 3.3, 11.7, 2), -0.2, 0.3);
+    // Scallops up into the roof along its length, so a long overhang's edge is not one straight line. Deep only behind
+    // the play plane: at the front, where a jumping head meets it, they stay within 5 cm of the collider's underside
+    // (35 cm there showed headroom that was not there).
+    if (roof && e.y < 0) dy += w(e.y) * Math.min(0.35, b.hy * 0.3) * (0.14 + 0.86 * behind) * THREE.MathUtils.smoothstep(fbm2(n, wx * 0.95 + 3.3, 11.7, 2), -0.2, 0.3);
     // Back: free to wander.
     dz -= w(Math.min(e.z, 0)) * 0.5 * Math.abs(f);
     if (free) dx += p.x * 0.18 * (-p.y / h.y) + 0.6 * fbm2(n, wy * 0.25 + 31, p.z * 0.2, 2); // wider foot, leaning crest
