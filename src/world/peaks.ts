@@ -335,6 +335,11 @@ export function buildPeaks(seed: number): Peaks {
         if (blocked(x, z, 1.2)) continue;
         put(`crag${k % crags.length}`, { x, y: g.groundY(x, z) - 0.6, z, s: range(rng, 0.8, 2.4), ry: rng() * 6.28, tilt: range(rng, -0.15, 0.15) });
       }
+      // A second rank of crags down the valley side, in the cloud: the stretch between the lip and the far ranges read empty.
+      for (let k = 0; k < 3; k++) {
+        const z = -range(rng, 22, 34), x = range(rng, d.x0, d.x1);
+        put(`cragFar${k % crags.length}`, { x, y: g.groundY(x, -2) - range(rng, 4, 6), z, s: range(rng, 3.5, 6.5), ry: rng() * 6.28, tilt: range(rng, -0.12, 0.12) });
+      }
       // Cairns, flag lines strung between rocks, a broken mast with its cable now and then.
       if (rng() < 0.7) { const x = range(rng, d.x0 + 2, d.x1 - 2), z = -range(rng, 2.2, 4); if (!blocked(x, z, 0.6)) put(`cairn${Math.floor(rng() * cairns.length)}`, { x, y: g.groundY(x, z) - 0.05, z, s: range(rng, 0.8, 1.4), ry: rng() * 6.28 }); }
       for (let k = 0; k < 2; k++) if (rng() < 0.6) {
