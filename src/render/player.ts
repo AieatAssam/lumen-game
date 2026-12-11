@@ -379,7 +379,7 @@ export class Player {
       for (const c of gltf.animations) { const a = this.mixer.clipAction(c); a.play(); a.setEffectiveWeight(0); this.actions.set(c.name as Clip, a); this.weights.set(c.name as Clip, 0); }
       for (const c of ['jump', 'land', 'strike'] as Clip[]) { const a = this.actions.get(c); if (a) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } }
       for (const c of ['walk', 'run'] as Clip[]) this.actions.get(c)!.timeScale = 0; // timed by the phase, not the clock
-      this.hero = root;
+      this.hero = root; this.torso0 = 0;
       this.minFoot = Infinity;
       this.walkDist = this.strideOf('walk'); this.runDist = this.strideOf('run');
       this.footRest = this.minFoot; // a foot this close to its lowest point in the gait is on the ground
@@ -896,6 +896,10 @@ export class Player {
   /** Height the feet stand on at world x: terrain, or the top of a level box the feet are at or above. */
   private surface(wx: number, feetY: number): number { return surfaceAt(this.ground, wx, feetY); }
 
+  /** The drape is fitted to the hero's own torso as first posed (its idle at spawn), not the stick figure's: only a stretch or squash from that moves the hood, kept within 15%. */
+  private torso0 = 0;
+  private torsoK(len: number): number { this.torso0 ||= len; return Math.min(1.15, Math.max(0.85, len / this.torso0)); }
+
   private clothBody(p: Pose): ClothBody {
     // The skeleton is in the body's frame; the cloak hangs in the group's, which the hero's root turns and mirrors against.
     const k = this.skel, H = this.heroLocal(p.turn, new THREE.Matrix4()), v = new THREE.Vector3();
@@ -905,7 +909,7 @@ export class Player {
     return {
       hipX: hip.x, hipY: hip.y, lean: this.hero ? Math.atan2(sh.x - hip.x, sh.y - hip.y) : p.lean,
       head: this.hero ? Math.atan2(hd.x - sh.x, hd.y - sh.y) - Math.atan2(sh.x - hip.x, sh.y - hip.y) : p.head, shapeK: 1 - 0.6 * p.air, // looser in the air, so it bends and billows instead of holding the drape
-      torsoK: this.hero ? Math.hypot(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) / TORSO : 1,
+      torsoK: this.hero ? this.torsoK(Math.hypot(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y)) : 1,
       colliders: [
         cap(k.hip, k.shoulder, 0, 0.2),
         cap(k.hip, k.knee[0], -LEG_Z, 0.1), cap(k.knee[0], k.foot[0], -LEG_Z, 0.085),
