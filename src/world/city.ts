@@ -350,9 +350,34 @@ export function buildCity(seed: number): City {
   const band = (key: string, geo: THREE.BufferGeometry, mat: THREE.Material, cap: number, shadows: boolean) => bands.push({ key, geo, mat, cap, shadows });
   near.forEach((b, i) => { band(`near${i}`, b.shell, facade, 24, true); band(`nearIron${i}`, b.iron, iron, 24, true); });
   midB.forEach((b, i) => { band(`mid${i}`, b.shell, facade, 96, false); band(`midIron${i}`, b.iron, iron, 96, false); });
-  // A lit doorway: the door stands open on a warm room (the opening glows, brighter at the fanlight).
-  const doorLit = new THREE.MeshBasicMaterial({ color: worldUniforms.uSodium.value.clone().multiplyScalar(1.5), toneMapped: false });
-  band('doorLight', clean(mergeGeometries([new THREE.BoxGeometry(1.2, 0.2, 0.02).translate(0.625, 2.74, 0.34), new THREE.BoxGeometry(1.15, 2.5, 0.02).translate(0.625, 1.3, 0.42)])!), doorLit, 24, false);
+  // A lit doorway: the door stands open on a warm hall. Painted once: frame and threshold, a fanlight with glazing
+  // bars, the light brightest at the floor, the dark leaf swung in on its hinge, a stair climbing the back wall. And
+  // the hall's light spilling out over the wet pavement (a fan, additive).
+  const doorTex = (() => {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 160; const x = c.getContext('2d')!;
+    x.fillStyle = '#000'; x.fillRect(0, 0, 64, 160);
+    const g = x.createLinearGradient(0, 30, 0, 160); g.addColorStop(0, '#5a3a18'); g.addColorStop(0.6, '#c88a3c'); g.addColorStop(1, '#ffd08a');
+    x.fillStyle = g; x.fillRect(5, 30, 54, 128); // the opening
+    x.fillStyle = '#e8b064'; x.fillRect(5, 4, 54, 20); // the fanlight
+    x.fillStyle = '#000'; for (const bx of [18, 32, 46]) x.fillRect(bx - 1, 4, 3, 20); x.fillRect(0, 24, 64, 6); // its bars and the transom
+    x.fillStyle = '#2a1a0c'; // the stair rising to the right along the back wall
+    x.beginPath(); x.moveTo(28, 158); for (let i = 0; i < 8; i++) { x.lineTo(28 + i * 4, 146 - i * 11); x.lineTo(32 + i * 4, 146 - i * 11); } x.lineTo(59, 58); x.lineTo(59, 158); x.fill();
+    x.fillStyle = '#120a04'; x.fillRect(5, 30, 17, 128); // the leaf, open inward
+    x.fillStyle = '#7a5428'; x.fillRect(21, 30, 2, 128); // light on its edge
+    x.fillStyle = '#000'; x.fillRect(0, 0, 5, 160); x.fillRect(59, 0, 5, 160); x.fillRect(0, 0, 64, 4); // the frame
+    x.fillStyle = '#ffe0a8'; x.fillRect(5, 156, 54, 4); // the threshold, lit
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
+  const doorLit = new THREE.MeshBasicMaterial({ map: doorTex, color: new THREE.Color(1.6, 1.4, 1.2), toneMapped: false });
+  band('doorLight', new THREE.PlaneGeometry(1.25, 2.9).translate(0.625, 1.45, 0.42), doorLit, 24, false);
+  const spillTex = (() => {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 64; const x = c.getContext('2d')!;
+    const g = x.createLinearGradient(0, 0, 0, 64); g.addColorStop(0, 'rgba(255,190,110,1)'); g.addColorStop(1, 'rgba(255,190,110,0)');
+    x.fillStyle = g; x.beginPath(); x.moveTo(20, 0); x.lineTo(44, 0); x.lineTo(64, 64); x.lineTo(0, 64); x.fill();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
+  const spill = new THREE.MeshBasicMaterial({ map: spillTex, color: new THREE.Color(2.4, 1.8, 1.1), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  band('doorSpill', new THREE.PlaneGeometry(2.4, 2.6).rotateX(-Math.PI / 2).translate(0.625, 0.08, 1.75), spill, 24, false);
   band('streetLamp', lamp.post, iron, 24, true);
   band('streetLamp:2', lamp.lens, glass, 24, false);
   band('bgLamp', lamp.post, iron, 48, false);
@@ -379,6 +404,7 @@ export function buildCity(seed: number): City {
           // At the street, not the block's footing: blocks sit on the storey grid, often a storey below the pavement.
           const dx = x + b.door, sy = Math.max(Math.floor(gy / FLOOR) * FLOOR, g.groundY(dx + 0.6, z + 0.5) - 0.05);
           put('doorLight', { x: dx, y: sy, z, s: 1, ry: 0 });
+          put('doorSpill', { x: dx, y: g.groundY(dx + 0.6, z + 1.5), z, s: 1, ry: 0 });
         }
         x += b.w + COL * Math.floor(rng() * 2);
       }

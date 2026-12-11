@@ -93,7 +93,8 @@ const SURFACES: Record<SurfaceKind, string> = {
     vec2 in2 = smoothstep(lo2, lo2 + fw, cf) * (1.0 - smoothstep(hi2 - fw, hi2, cf));
     float pane = in2.x * in2.y * facing;
     float frame = win - pane;
-    float mull = pane * max(1.0 - smoothstep(0.0, fw.x * 1.2 + 0.012, abs(cf.x - 0.5)), 1.0 - smoothstep(0.0, fw.y * 1.2 + 0.01, abs(cf.y - 0.6)));
+    // Glazing bars wide enough to survive the depth of field: a centre mullion, a transom, a sash bar below it.
+    float mull = pane * max(max(1.0 - smoothstep(0.022, 0.022 + fw.x, abs(cf.x - 0.5)), 1.0 - smoothstep(0.018, 0.018 + fw.y, abs(cf.y - 0.6))), 1.0 - smoothstep(0.012, 0.012 + fw.y, abs(cf.y - 0.42)));
     // Storey bands and pilasters in relief; grime running down from each sill.
     float band = (1.0 - smoothstep(0.0, 0.05 + fw.y, cf.y)) * facing;
     float pil = (1.0 - smoothstep(0.06, 0.06 + fw.x, min(cf.x, 1.0 - cf.x))) * facing;
@@ -115,7 +116,12 @@ const SURFACES: Record<SurfaceKind, string> = {
     vec3 glassC = mix(vec3(0.012, 0.014, 0.016), vec3(0.002), broken);
     lAlbedo = mix(wall, mix(glassC, render * 0.7, frame + mull), win);
     lRough = mix(mix(0.9, 0.45, uWetness * smoothstep(-0.2, 0.6, streak)), mix(mix(0.05, 1.0, broken), 0.6, frame + mull), win);
-    lEmit = lamp * lit * pane * (1.0 - broken * 0.6) * roomDepth * (1.0 - 0.75 * blind) * 1.1;
+    // A room behind the glass: lit brightest low (the lamp on a table), and in some a shelf or a cupboard in silhouette.
+    float sy0 = (cf.y - lo.y) / max(hi.y - lo.y, 1e-3), sx0 = (cf.x - lo.x) / max(hi.x - lo.x, 1e-3);
+    float shelf = step(0.45, fract(h * 7.0)) * max(1.0 - smoothstep(0.0, 0.03, abs(sy0 - 0.55)), 1.0 - smoothstep(0.0, 0.03, abs(sy0 - 0.3))) * step(0.15, sx0) * step(sx0, 0.55);
+    float cupboard = step(0.7, fract(h * 13.0)) * step(0.62, sx0) * step(sy0, 0.7);
+    float room = (1.25 - 0.6 * sy0) * (1.0 - 0.85 * max(shelf, cupboard));
+    lEmit = lamp * lit * pane * (1.0 - broken * 0.6) * roomDepth * room * (1.0 - 0.75 * blind) * 1.1;
     lEmit += vec3(0.004, 0.016, 0.017) * pane * (1.0 - min(lit, 1.0)) * (1.0 - broken) * smoothstep(0.3, 0.8, cf.y); // dead glass holds the teal sky
     // Sills, lintels and hoods (the relief's horizontal faces): pale wet stone against the wall, so they catch the lamps'
     // and the hero's light as ledges; their undersides hold a little street-lamp warmth, their tops the teal sky.
@@ -265,7 +271,9 @@ const SURFACES: Record<SurfaceKind, string> = {
     // where a bed juts, so the face reads as layered rock instead of one dark slab.
     float face = smoothstep(0.55, 0.9, side);
     // Cold bounce off the cloud sea below: the key light is behind the ledge, so without it the face is unlit black.
-    float below = smoothstep(0.3, 1.5, uHero.y - 1.0 - vLWorld.y); // the cliff under the ledge, not rocks standing on it
+    float below = smoothstep(0.05, 0.6, uHero.y - 1.0 - vLWorld.y); // the cliff under the ledge (from just under the lip), not rocks standing on it
+    // The bounce reaches any slope, not only the steep beds: the cliff's top metres lean back toward the ledge (side ~0.3).
+    float wall = smoothstep(0.12, 0.45, side) * below;
     if (uHero.w > 0.0) { // uHero.w is 0 on the low tier: the beds and the hero's rim are skipped there, the bounce kept flat
       float strata = sin(P.y * 3.2 + n * 2.4 + P.x * 0.07);
       rockC = mix(rockC, vec3(0.075, 0.08, 0.095) * (0.55 + 0.9 * smoothstep(-0.4, 0.9, strata)) * (0.85 + 0.3 * d), face);
@@ -274,10 +282,10 @@ const SURFACES: Record<SurfaceKind, string> = {
       // The hero's light grazing the face below it (a faint warm rim on the beds and shelves nearest the figure).
       float heroD = length(vLWorld - uHero.xyz);
       lEmit += vec3(1.0, 0.72, 0.45) * uHero.w * face * (0.25 + 0.75 * shelf + 0.4 * smoothstep(0.3, 0.9, strata)) * 0.5 * exp(-heroD * heroD / 40.0);
-      lEmit += vec3(0.35, 0.42, 0.55) * face * below * (0.22 + 0.5 * smoothstep(-0.2, 0.9, strata) + 0.6 * shelf); // a cool ambient: the beds read without the hero
+      lEmit += vec3(0.35, 0.42, 0.55) * wall * (0.22 + 0.5 * smoothstep(-0.2, 0.9, strata) + 0.6 * shelf); // a cool ambient: the beds read without the hero
     } else {
       snow = max(snow, rime);
-      lEmit += vec3(0.35, 0.42, 0.55) * face * below * 0.45;
+      lEmit += vec3(0.35, 0.42, 0.55) * wall * 0.45;
     }
     lAlbedo = mix(rockC, snowC, snow);
     float sparkle = pow(max(0.0, snoise(P * 38.0)), 12.0) * snow;
