@@ -115,6 +115,7 @@ export class TempestActor {
   private readonly hit: CrawlerHit = { x: 0, y: 0, killed: false };
   onSlam?: (x: number, y: number) => void;
   onDeath?: (x: number, y: number) => void;
+  private readonly uTime = { value: 0 };
   /** A bolt of its calling struck the floor at x (the frame loop flashes the sky and plays thunder). */
   onBolt?: (x: number) => void;
 
@@ -122,14 +123,16 @@ export class TempestActor {
     this.s = newTempest(homeX, seed);
     this.rig = new LimbRig(LEGS, () => (this.grounded ? arena.floor : this.bodyY - 2.1));
     // Storm-dark plumage, smooth-shaded and barely metallic: faceted metal caught the sky facet by facet, a checkerboard.
-    const plumage = new THREE.MeshStandardMaterial({ color: 0x4a515e, roughness: 0.78, metalness: 0.12 });
+    // Pass: darker slate with a blue cast, a cold rim of storm light on the silhouette, and faint charge shimmering
+    // in bands along the feathers (world-space stripes drifting with time), so it is not a grey paper cut-out.
+    const plumage = stormPlumage(new THREE.MeshStandardMaterial({ color: 0x2c3342, roughness: 0.62, metalness: 0.15 }), this.uTime);
     const iron = new THREE.MeshStandardMaterial({ color: 0x8a92a0, roughness: 0.35, metalness: 0.9 });
     this.mesh = new THREE.Mesh(hawkBody(), plumage);
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     const crest = new THREE.Mesh(crestGeometry(), iron); crest.castShadow = true; this.mesh.add(crest);
     this.tipMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 1.3, 2), toneMapped: false });
     this.tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), this.tipMat); this.tip.position.copy(CREST_TIP); this.mesh.add(this.tip);
-    const wingGeo = wingGeometry(), wingMat = new THREE.MeshStandardMaterial({ color: 0x565e6c, roughness: 0.75, metalness: 0.12, side: THREE.DoubleSide });
+    const wingGeo = wingGeometry(), wingMat = stormPlumage(new THREE.MeshStandardMaterial({ color: 0x343c4d, roughness: 0.6, metalness: 0.15, side: THREE.DoubleSide }), this.uTime);
     for (const side of [1, -1]) {
       const pivot = new THREE.Group(); pivot.position.set(0.2, 0.45, 0.35 * side);
       const w = new THREE.Mesh(wingGeo, wingMat); w.castShadow = true; w.scale.z = side; pivot.add(w);
@@ -200,7 +203,7 @@ export class TempestActor {
     }
     if (entered === 'gale') this.onSlam?.(s.x, f + s.y);
     if (entered === 'dead') { this.shatter(); this.onDeath?.(this.heartP.x, this.heartP.y); }
-    this.bolts.update(dt);
+    this.bolts.update(dt); this.uTime.value += dt;
 
     // Pose and wings: a slow soaring beat; raised high and held to telegraph (the silhouette towers); swept back in
     // the dive; spread and pinned in the snow when down; a hard downstroke for the gale.
@@ -333,3 +336,18 @@ export class TempestActor {
   }
 }
 const _v = new THREE.Vector3();
+
+/** Storm plumage: a cold Fresnel rim on the silhouette and faint charge bands running along the feathers. */
+function stormPlumage(m: THREE.MeshStandardMaterial, uTime: { value: number }): THREE.MeshStandardMaterial {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uStormT = uTime;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vStormP;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvStormP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vStormP; uniform float uStormT;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float fres = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0);
+        float band = pow(0.5 + 0.5 * sin(vStormP.x * 5.0 + vStormP.y * 2.0 - uStormT * 3.0), 12.0);
+        totalEmissiveRadiance += vec3(0.25, 0.45, 0.9) * (fres * 0.9 + band * 0.12 * (0.4 + fres));`);
+  };
+  return m;
+}
