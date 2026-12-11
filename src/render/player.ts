@@ -96,7 +96,10 @@ const ARC_A0 = 2.0, ARC_A1 = -0.45; // world angles of the swing's start (up and
 export const CLOAK_LAYER = 1;
 /** Offset inertialisation: an unplanted foot's target may move FOOT_CAP + FOOT_CAP_K x the body's ground speed (m/s) relative
  *  to the body; a faster jump is absorbed and eased out. Above a normal walk or run swing, so only a discontinuity is caught. */
-export const FOOT_CAP = 1.5, FOOT_CAP_K = 2.6, FOOT_EASE = 0.1, HIP_DROP = 0.1; // run swings peak at 0.6 + 2.25 v m/s (10.2 at 4.3 m/s): 24% or more below the cap
+export const FOOT_CAP = 2.5, FOOT_CAP_K = 1, FOOT_EASE = 0.1, HIP_DROP = 0.12;
+/** The most an unplanted ankle may move against the body in one frame: it grows with the body's speed up to a run, never past
+ *  it (a dash's speed does not widen it). */
+export const footCap = (speed: number, dt: number): number => (FOOT_CAP + FOOT_CAP_K * Math.min(speed, TUNING.maxSpeed)) * dt; // the review's rule: 2.5 m/s plus the body's speed
 const TURN = 0.35; // three-quarter turn of the figure towards its direction of travel
 const LEG = 0.42, ARM_UP = 0.3, ARM_LO = 0.27, TORSO = 0.52, HIP_H = 0.82, NECK = 0.2;
 const LEG_Z = 0.07, ARM_Z = 0.15; // far-side limbs sit behind the body plane, near-side limbs in front
@@ -501,10 +504,10 @@ export class Player {
       if (commit && contact && !L.on && !L.wait) { L.on = true; L.off.set(0, 0, 0); L.w.copy(this.drawn[i] ?? cur.clone().add(delta).applyMatrix4(G)); } // held where it was last drawn
       if (L.on) {
         delta.subVectors(this.held(L.w, cur, d[i] * k + drop, G, Gi), cur);
-        // Let go once the clip lifts the foot, or once the held spot is 65 cm from the clip's foot along the ground in
+        // Let go once the clip lifts the foot, or once the held spot is 60 cm from the clip's foot along the ground in
         // world space (the root frame squeezes depth during a turn).
         const gap = cur.clone().add(delta).applyMatrix4(G).sub(cur.clone().applyMatrix4(G));
-        if (commit && (!contact || Math.hypot(gap.x, gap.z) > 0.65)) letGo[i] = true;
+        if (commit && (!contact || Math.hypot(gap.x, gap.z) > 0.6)) letGo[i] = true;
       }
       if (commit && !L.on) { // height first, so the heel peels with the clip; along the ground only once the clip's foot is in its swing
         const clear = this.onGround ? sstep(f[i].y, this.footRest + 0.08, this.footRest + 0.16) : 1; // in the air it eases out too
@@ -546,7 +549,7 @@ export class Player {
     root.updateMatrixWorld(true); this.invRoot.copy(root.matrixWorld).invert();
     const Z = new THREE.Vector3(0, 0, 1), Y = new THREE.Vector3(0, 1, 0);
     const streak = this.dashAge >= COMBAT.dashWindup && this.dashAge < this.dashLen;
-    this.dashK = approach(this.dashK, streak ? 1 : 0, dt / 0.06);
+    this.dashK = approach(this.dashK, streak ? 1 : 0, dt / (streak ? 0.06 : 0.18)); // into the dash pose at once; out of it over 180 ms, never in one frame
     const dk = this.dashK * this.dashK * (3 - 2 * this.dashK);
     if (dk > 0) {
       this.turn('DEF-spine001', Z, -0.3 * dk); this.turn('DEF-spine003', Z, -0.25 * dk);
@@ -902,7 +905,7 @@ export class Player {
     const root = this.hero!;
     root.updateMatrixWorld(true); this.invRoot.copy(root.matrixWorld).invert();
     const body = new THREE.Vector3().setFromMatrixPosition(root.matrixWorld);
-    const sides = ['L', 'R'] as const, anks: THREE.Vector3[] = [], cap = (FOOT_CAP + FOOT_CAP_K * this.fspeed) * this.fdt;
+    const sides = ['L', 'R'] as const, anks: THREE.Vector3[] = [], cap = footCap(this.fspeed, this.fdt);
     sides.forEach((side, i) => {
       const ank = new THREE.Vector3().setFromMatrixPosition(this.bones[`DEF-foot${side}`].matrixWorld); anks.push(ank);
       const rel = ank.clone().sub(body), pr = this.prevRel[i], off = this.foff[i];
@@ -928,7 +931,7 @@ export class Player {
     sides.forEach((side, i) => {
       if (this.foff[i].lengthSq() < 1e-8 && !this.lock[i].on) return;
       const hip = new THREE.Vector3().setFromMatrixPosition(this.bones[`DEF-thigh${side}`].matrixWorld), knee = new THREE.Vector3().setFromMatrixPosition(this.bones[`DEF-shin${side}`].matrixWorld);
-      const t = anks[i].clone().add(this.foff[i]), len = (hip.distanceTo(knee) + knee.distanceTo(anks[i])) * 0.98, dx = t.x - hip.x, dz = t.z - hip.z;
+      const t = this.target(i, anks[i]), len = (hip.distanceTo(knee) + knee.distanceTo(anks[i])) * 0.98, dx = t.x - hip.x, dz = t.z - hip.z;
       need = Math.max(need, (hip.y - t.y) - Math.sqrt(Math.max(0, len * len - dx * dx - dz * dz)));
     });
     this.hipDrop = Math.min(HIP_DROP, Math.max(need > 0 ? need + 0.01 : 0, this.hipDrop * Math.exp(-this.fdt / FOOT_EASE))); // a few cm at most
@@ -941,7 +944,7 @@ export class Player {
       if (off.lengthSq() > 1e-8 || this.hipDrop > 1e-4) {
         // Re-solve the leg to the filtered spot (a planted foot to where it was held). A spot past the leg's reach is drawn
         // short; then aim again nearer last frame's, so the miss is not a jump. The offset becomes what was drawn.
-        const pd = this.prevDrawn[i], want = ank.clone().add(off), now = new THREE.Vector3();
+        const pd = this.prevDrawn[i], want = this.target(i, ank), now = new THREE.Vector3();
         for (let it = 0; it < 8; it++) {
           now.setFromMatrixPosition(bone.matrixWorld);
           this.twoBoneIK(this.bones[`DEF-thigh${side}`], this.bones[`DEF-shin${side}`], bone, want.clone().applyMatrix4(this.invRoot).sub(now.applyMatrix4(this.invRoot)));
@@ -957,6 +960,14 @@ export class Player {
       if (!this.prevDrawn[i] || this.fdt > 0) this.prevDrawn[i] = ank.clone().sub(body).add(off);
     });
     this.group.updateMatrixWorld(true);
+  }
+
+  /** Where the last stage aims a foot: a planted one at its held spot along the ground (the earlier solve may have fallen
+   *  short of it), an unplanted one at its filtered spot. */
+  private target(i: number, ank: THREE.Vector3): THREE.Vector3 {
+    const t = ank.clone().add(this.foff[i]), L = this.lock[i];
+    if (L.on) { t.x = L.w.x; t.z = L.w.z; }
+    return t;
   }
 
   private syncPose(p: Pose, alpha: number): void {

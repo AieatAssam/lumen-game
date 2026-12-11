@@ -1,7 +1,7 @@
 // Hero feet, measured as a player sees them: the real Game (controller, Rapier, combat) drives the shipped rig on the
 // seed-1 forest, and every rendered frame reads each ankle bone's final world position against the body's. No exclusions:
 //   unplanted - an ankle not held by a lock moves relative to the body no more than the foot filter's cap for that frame
-//               (FOOT_CAP + FOOT_CAP_K x the body's ground speed, times the frame's dt) plus 1 cm;
+//               (FOOT_CAP + FOOT_CAP_K x the body's ground speed up to a run, times the frame's dt) plus 1 cm;
 //   drift     - a planted ankle stays within 3 cm of where it planted (world x, z);
 // over a randomized sweep of transition timings per case (run reversal, ground dash, jump and landing, creep either way),
 // on both heroes, at 60 and 30 Hz displays. Run via `npm run check`; SWEEP=n sets the timings per case (default 200).
@@ -21,7 +21,9 @@ import { forestDressing, type StreamAssets } from '../src/world/forestDressing.t
 import { runtime } from '../src/render/quality.ts';
 
 const mod = await import(process.env.PLAYER_FILE ? `../src/render/${process.env.PLAYER_FILE}` : '../src/render/player.ts');
-const { Player } = mod; const FOOT_CAP: number = mod.FOOT_CAP ?? 2.5, FOOT_CAP_K: number = mod.FOOT_CAP_K ?? 1;
+const { Player } = mod;
+// The review's rule, fixed here (not read from the code under test): 2.5 m/s plus the body's speed up to a run, not a dash.
+const footCap = (v: number, dt: number) => (2.5 + Math.min(v, 4.3)) * dt;
 const load = (file: string) => { const buf = readFileSync(new URL(`../public/models/${file}`, import.meta.url));
   return new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((res, rej) =>
     new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '', res as never, rej)); };
@@ -71,7 +73,7 @@ for (const tier of ['high', 'low'] as const) for (const hz of [60, 30]) {
       const ank = [0, 1].map((k) => new THREE.Vector3().setFromMatrixPosition(P.bones[k ? 'DEF-footR' : 'DEF-footL'].matrixWorld));
       const rel = ank.map((v) => v.clone().sub(root));
       if (prevRel && prevRoot) {
-        const fdt = 1 / hz, cap = (FOOT_CAP + FOOT_CAP_K * Math.abs(root.x - prevRoot.x) / fdt) * fdt + 0.01;
+        const fdt = 1 / hz, cap = footCap(Math.abs(root.x - prevRoot.x) / fdt, fdt) + 0.01;
         for (const k of [0, 1]) {
           const on = P.lock[k].on;
           if (!on) { const d = rel[k].distanceTo(prevRel[k]); dmax = Math.max(dmax, d); if (d - cap > over) { over = d - cap; at = `t=${t.toFixed(3)} ${k ? 'R' : 'L'} ${(d * 100).toFixed(1)} cm vs cap ${(cap * 100).toFixed(1)}, body ${((root.x - prevRoot.x) * 100).toFixed(1)} cm, ankle ${((ank[k].x - (prevRel[k].x + prevRoot.x)) * 100).toFixed(1)} cm x, y ${(ank[k].y * 100).toFixed(0)}, was ${wasOn[k] ? 'planted' : 'free'}${P.lock[k].wait ? ' wait' : ''}, off ${((P.foff?.[k].length() ?? 0) * 100).toFixed(1)} cm, turn ${P.cur.turn.toFixed(2)}`; } }

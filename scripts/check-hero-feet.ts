@@ -21,7 +21,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { Player, FOOT_CAP, FOOT_CAP_K } from '../src/render/player.ts';
+const mod = await import(process.env.PLAYER_FILE ? `../src/render/${process.env.PLAYER_FILE}` : '../src/render/player.ts'); const { Player } = mod; const footCap = (v: number, dt: number) => (2.5 + Math.min(v, 4.3)) * dt; // the review's rule
 import { CHAR_FOOT } from '../src/game/physics.ts';
 import { TUNING } from '../src/game/controller.ts';
 import { COMBAT } from '../src/game/combat.ts';
@@ -41,13 +41,13 @@ for (const slope of [0, 0.3, -0.3]) for (const v of [0.2, 1, 2.5, 4.3]) {
   const P = player as unknown as Internals, dt = 1 / 60, w = new THREE.Vector3();
   const foot = (k: number) => { player.group.updateMatrixWorld(true); return w.setFromMatrixPosition(P.bones[k ? 'DEF-footR' : 'DEF-footL'].matrixWorld).clone(); };
   let x = 0, drift = 0, snap = 0, squat = 0, low = Infinity;
-  const on = [0, 0], stances = [0, 0], anchor: (THREE.Vector3 | null)[] = [null, null], prev: THREE.Vector3[] = [], since = [99, 99], stanceLow: number[] = [], cur = [Infinity, Infinity];
+  const on = [0, 0], stances = [0, 0], anchor: (THREE.Vector3 | null)[] = [null, null], prev: THREE.Vector3[] = [], since = [99, 99], stanceLow: number[] = [], cur = [Infinity, Infinity], partial = [false, false];
   const ticks = v < 1 ? 1500 : 360; // a crawl's walk cycle takes several seconds
   player.reset(x);
   for (let i = 0; i < ticks; i++) {
     x += v * dt;
     player.tick(dt, { x, y: height(x) + CHAR_FOOT, vx: v, vy: 0, grounded: true, wall: 0, wallSliding: false, jumped: false, landed: false, maxSpeed: TUNING.maxSpeed });
-    if (i < 60) { player.render(1); for (const k of [0, 1]) prev[k] = foot(k); continue; } // settle into the gait
+    if (i < 60) { player.render(1); for (const k of [0, 1]) { prev[k] = foot(k); partial[k] = P.lock[k].on; } continue; } // settle into the gait
     if (slope === 0) squat = Math.max(squat, P.modelY - P.model.position.y);
     player.render(0.5); const mid = [foot(0), foot(1)];
     player.render(1);
@@ -61,7 +61,8 @@ for (const slope of [0, 0.3, -0.3]) for (const v of [0.2, 1, 2.5, 4.3]) {
         drift = Math.max(drift, Math.hypot(anchor[k]!.x - f.x, anchor[k]!.z - f.z), Math.hypot(anchor[k]!.x - mid[k].x, anchor[k]!.z - mid[k].z));
         since[k] = 0;
       } else {
-        if (anchor[k]) { stanceLow.push(cur[k]); cur[k] = Infinity; }
+        if (anchor[k] && !partial[k]) stanceLow.push(cur[k]); // a stance planted before measuring began is seen only in part
+        if (anchor[k]) { cur[k] = Infinity; partial[k] = false; }
         anchor[k] = null;
       }
       prev[k] = f;
@@ -142,7 +143,7 @@ for (const [sc, hz] of runs) {
       // An unplanted foot (swinging, released, in the air; no exclusions): its motion relative to the body is within the
       // offset-inertialisation cap for this frame, at the body's own speed, plus 1 cm.
       if (lastRel && lastRoot) {
-        const body = Math.abs(root.x - lastRoot.x), cap = (FOOT_CAP + FOOT_CAP_K * body / fdt) * fdt + 0.01;
+        const body = Math.abs(root.x - lastRoot.x), cap = footCap(body / fdt, fdt) + 0.01;
         for (const k of [0, 1]) if (!P.lock[k].on) { const d = rel[k].distanceTo(lastRel[k]); swing = Math.max(swing, d); over = Math.max(over, d - cap); }
       }
       for (const k of [0, 1]) { // a creep's planted feet hold (its swing is slower than the threshold)
