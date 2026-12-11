@@ -107,6 +107,13 @@ export class GeodeActor {
     this.mesh = new THREE.Mesh(geodeBody(), stone);
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.crestMat = new THREE.MeshStandardMaterial({ color: 0x5a46b8, emissive: 0x7a5cff, emissiveIntensity: 0.5, roughness: 0.12, metalness: 0.1, flatShading: true });
+    // Pass: light inside the crystals. Each flat facet glows by how squarely it faces the eye (so neighbouring facets
+    // differ and the cut reads), with a bright rim where the crystal thins at its silhouette.
+    this.crestMat.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float facing = saturate(dot(normal, normalize(vViewPosition)));
+        totalEmissiveRadiance += vec3(0.55, 0.4, 1.4) * (pow(facing, 4.0) * 0.9 + pow(1.0 - facing, 3.0) * 0.6);`);
+    };
     this.crest = new THREE.Mesh(ridge(), this.crestMat);
     this.crest.castShadow = true;
     this.mesh.add(this.crest);
