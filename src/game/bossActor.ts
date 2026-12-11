@@ -49,7 +49,8 @@ export class BossActor {
   readonly mesh: THREE.Mesh;
   readonly core: THREE.Mesh;
   readonly limbs: THREE.InstancedMesh;
-  private readonly u: CharUniforms = { uHeat: { value: 0.3 }, uDissolve: { value: 0 }, uDissolveY: { value: 0.6 }, uBend: { value: 0 } };
+  // A pale moonlit rim and plate seams: its silhouette holds against the forest fog, apart from the lava seams.
+  private readonly u: CharUniforms = { uHeat: { value: 0.3 }, uDissolve: { value: 0 }, uDissolveY: { value: 0.6 }, uBend: { value: 0 }, uRim: { value: new THREE.Color(0.05, 0.055, 0.075) } };
   private readonly coreMat: THREE.MeshBasicMaterial;
   private readonly legs: LimbRig;
   private readonly arms: LimbRig;
@@ -76,7 +77,7 @@ export class BossActor {
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 2.2, 0.5) });
     this.core = new THREE.Mesh(new THREE.SphereGeometry(0.3, 20, 14), this.coreMat);
-    const legMat = proceduralMaterial('char', 0.03, { roughness: 1 }, true, { uHeat: this.u.uHeat, uDissolve: this.u.uDissolve, uDissolveY: { value: 0 }, uBend: { value: 0 } });
+    const legMat = proceduralMaterial('char', 0.03, { roughness: 1 }, true, { uHeat: this.u.uHeat, uDissolve: this.u.uDissolve, uDissolveY: { value: 0 }, uBend: { value: 0 }, uRim: { value: new THREE.Color(0.012, 0.014, 0.019) } }); // thin legs: a quarter of the rim
     this.limbs = new THREE.InstancedMesh(segmentGeometry(), legMat, SEGS);
     this.limbs.frustumCulled = false;
     this.limbs.castShadow = this.limbs.receiveShadow = true;
