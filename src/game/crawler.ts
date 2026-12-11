@@ -120,7 +120,7 @@ export function eyes(x: number, y: number): THREE.Mesh {
 }
 /** The eye glow for a heat level: a dim ember at rest, bright through the windup, white-hot in the attack. */
 export function eyeGlow(m: THREE.Mesh, tele: number, attack: boolean, flash: number): void {
-  (m.material as THREE.MeshBasicMaterial).color.setRGB(1, 0.42, 0.14).multiplyScalar(0.7 + 14 * tele * tele + (attack ? 10 : 0) + 3 * flash);
+  (m.material as THREE.MeshBasicMaterial).color.setRGB(1, 0.42, 0.14).multiplyScalar(2.2 + 14 * tele * tele + (attack ? 10 : 0) + 3 * flash);
 }
 /** Stormstrider: a small body high on stilt legs (long shins, knees well above the body). */
 const STRIDE_LIMBS: LimbSpec[] = LIMBS.map((l) => ({ ...l, footZ: l.footZ * 1.5, l1: l.l1 * 1.55, l2: l.l2 * 1.9, r: l.r * 0.8 }));
@@ -184,10 +184,11 @@ class Crawler {
     this.mesh = new THREE.Mesh(geo, proceduralMaterial('char', 0.05, { roughness: 1 }, true, this.u));
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     if (spineMat) { this.spines = new THREE.Mesh(SPINES ??= spineGeometry(), spineMat); this.spines.castShadow = true; this.mesh.add(this.spines); }
-    if (kind === 'crawler') {
-      const crest = new THREE.Mesh(CREST ??= crestGeometry('crawler'), this.mesh.material); crest.castShadow = true; this.mesh.add(crest);
-      this.eyes = eyes(0.56, 0.05); this.mesh.add(this.eyes);
-    }
+    // Every kind wears the crawler's tell: two ember eyes that heat through the windup and go white in the attack, so
+    // a shard, a strider or one of a swarm reads its threat the same way. The swarm's small bodies take the crest too
+    // (a ridged back: a silhouette, not a dark lump); the shard's spines and the strider's rod are their own.
+    if (kind === 'crawler' || kind === 'swarm') { const crest = new THREE.Mesh(CREST ??= crestGeometry('crawler'), this.mesh.material); crest.castShadow = kind === 'crawler'; this.mesh.add(crest); }
+    this.eyes = eyes(kind === 'shard' ? 0.68 : 0.56, kind === 'strider' ? 0.1 : kind === 'shard' ? 0.1 : 0.05); this.mesh.add(this.eyes);
     if (kind === 'strider') {
       this.rod = new THREE.Mesh(ROD ??= rodGeometry(), mats.rod); this.rod.castShadow = true; this.mesh.add(this.rod);
       this.tip = new THREE.Mesh(TIP ??= new THREE.OctahedronGeometry(0.06, 0), (mats.tip as THREE.MeshBasicMaterial).clone());
