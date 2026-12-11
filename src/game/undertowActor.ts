@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { hitUndertow, newUndertow, resetUndertow, stepUndertow, undertowCoreX, undertowHits, undertowZones, undertowOpen, UNDERTOW, type UndertowMode, type UndertowState } from './undertow';
 import type { Arena } from './boss';
-import { bodyGeometry, type CrawlerHit } from './crawler';
+import { bodyGeometry, eyes, type CrawlerHit } from './crawler';
 import { LimbRig, segmentGeometry, type LimbSpec } from '../render/limbRig';
 import { proceduralMaterial, type CharUniforms } from '../render/materials';
 import { Spring } from '../render/player';
@@ -23,6 +23,7 @@ const sstep = THREE.MathUtils.smoothstep, lerp = THREE.MathUtils.lerp;
 const _p = spawnParams();
 
 export class UndertowActor {
+  private readonly eyes: THREE.Mesh[];
   readonly s: UndertowState;
   readonly mesh: THREE.Mesh;
   readonly core: THREE.Mesh;
@@ -60,6 +61,11 @@ export class UndertowActor {
     this.limbs = new THREE.InstancedMesh(segmentGeometry(), mat, SEGS);
     this.limbs.frustumCulled = false;
     this.limbs.castShadow = true;
+    // A face on the bulk (it read as scaffolding round an orb): two pairs of cold eyes on its brow, dim at rest, flaring
+    // in every wind-up like the seams. Children of the bulk: they rise, breathe and turn with it.
+    this.eyes = [eyes(0.56, 0.05), eyes(0.5, 0.15)];
+    this.eyes[1].scale.setScalar(0.7);
+    for (const e of this.eyes) this.mesh.add(e);
     scene.add(this.mesh, this.core, this.limbs);
     this.place();
   }
@@ -106,7 +112,7 @@ export class UndertowActor {
 
     // The bulk rises from the flood when it wakes, rears in a telegraph, sinks while the head is out.
     const t = s.t;
-    const riseT = s.mode === 'dormant' ? -1.6 : s.mode === 'dead' ? -2.5 : s.mode === 'surface' ? -0.4 : s.mode === 'fenceTele' || s.mode === 'roar' ? 1.1 : 0.6;
+    const riseT = s.mode === 'dormant' ? -1.6 : s.mode === 'dead' ? -2.5 : s.mode === 'surface' ? -0.4 : s.mode === 'fenceTele' || s.mode === 'roar' ? 1.4 : 1.0; // its brow and eyes clear the water
     this.bodyY = f + this.rise.step(riseT + 0.1 * Math.sin(this.age * 0.9), 30, 7, dt);
     Object.assign(this.arms, { x: s.x, y: this.bodyY, pitch: 0.05 * Math.sin(this.age * 0.7), face: s.dir });
 
@@ -146,7 +152,9 @@ export class UndertowActor {
     const pulse = open ? 1.6 + 0.5 * Math.sin(this.age * 9) : 0.35;
     this.coreMat.color.setRGB(1.2, 4.5, 4.0).multiplyScalar(pulse + this.hitFlash); this.hotMat.opacity = 0.6 * Math.min(1, pulse + this.hitFlash);
     // Seams glow and breathe; every wind-up (a *Tele mode) flares them: the tell reads on the whole body.
-    this.u.uHeat.value = 1.6 + 0.5 * Math.sin(this.age * 2.1) + (this.s.mode.endsWith('Tele') ? 3 : 0) + 2 * this.hitFlash;
+    const tell = this.s.mode.endsWith('Tele') ? 1 : 0;
+    this.u.uHeat.value = 1.6 + 0.5 * Math.sin(this.age * 2.1) + 3 * tell + 2 * this.hitFlash;
+    for (const e of this.eyes) (e.material as THREE.MeshBasicMaterial).color.setRGB(0.3, 1.6, 1.5).multiplyScalar(1.5 + 0.4 * Math.sin(this.age * 3) + 6 * tell + 3 * this.hitFlash);
     if (s.mode === 'dead') this.dying(dt);
   }
 
