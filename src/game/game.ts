@@ -298,6 +298,7 @@ export class Game {
     this.enemies?.step(wdt, this.x, this.y, this.combat.hp > 0, this.hurtFn, this.move.grounded);
     if (this.respawns === lives) this.flyers?.step(wdt, this.x, this.y, this.combat.hp > 0, this.hurtFn);
     if (this.respawns === lives) this.boss?.step(wdt, this.x, this.y - CHAR_FOOT, this.combat.hp > 0, this.hurtFn);
+    this.updateSeal();
     this.worldTime += wdt;
     if (this.respawns !== lives) { this.tick++; return; }
     if (this.tick % 6 === 0) { // the figure's head follows the nearest enemy within 6 m
@@ -534,6 +535,24 @@ export class Game {
   }
   /** After a respawn (the boss goes back to sleep). */
   onRespawn?: () => void;
+  /** Review 23: the arena entrance (main.ts sets it). Once the boss wakes, a wall stands here until it dies or the
+   *  player falls, so the fight cannot be fought, or fled, from outside. onSeal shows and hides its light. */
+  sealX?: number;
+  onSeal?: (on: boolean) => void;
+  private seal?: ReturnType<Physics['addBox']>;
+  get sealed(): boolean { return !!this.seal; }
+  private updateSeal(): void {
+    // The wall burns: hugging it is no refuge from attacks that do not reach the entrance (a hit, pushed away from it).
+    if (this.seal && this.x < this.sealX! + 1.8 && this.combat.invuln <= 0 && this.combat.hp > 0) this.damagePlayer(1, this.sealX!);
+    const mode = (this.boss?.s as { mode?: string } | undefined)?.mode;
+    const want = this.sealX !== undefined && !!mode && mode !== 'dormant' && mode !== 'dead' && this.combat.hp > 0;
+    if (want === !!this.seal) return;
+    // Down into the ground and well above any jump; thick enough that no dash crosses it in one tick. (A bottom edge
+    // raised just above the ground caught the figure under its corner when knocked into it and pressed it through.)
+    if (want) this.seal = this.phys.addBox(this.sealX!, this.ground.height(this.sealX!) + 9, 0.5, 11);
+    else { this.phys.remove(this.seal!); this.seal = undefined; }
+    this.onSeal?.(want);
+  }
 
   // Spring follow with look-ahead: the target leads the player along its velocity; the spring overshoots slightly.
   private stepCamera(): void {

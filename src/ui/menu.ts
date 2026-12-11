@@ -12,7 +12,7 @@ export type Screen = 'main' | 'pause' | 'controls' | 'settings' | 'shrine' | 'co
 interface Item { text: () => string; act: () => void; enabled?: () => boolean; adjust?: (d: number) => void }
 /** Shrine hooks: the upgrade rows, the mote count, and a purchase (the menu rebuilds after it). */
 export interface ShrineHooks { rows(): ShrineRow[]; motes(): number; buy(id: string): void }
-export interface MenuHooks { newGame(): void; newGamePlus?(): void; canNewGamePlus?(): boolean; continueGame(): void; canContinue(): boolean; resume(): void; quit(): void; shrine?: ShrineHooks }
+export interface MenuHooks { /** True while no menu may open (the Core ending): the one guard. */ blocked?(): boolean; newGame(): void; newGamePlus?(): void; canNewGamePlus?(): boolean; continueGame(): void; canContinue(): boolean; resume(): void; quit(): void; shrine?: ShrineHooks }
 
 
 import { actionKeys } from './keys';
@@ -36,7 +36,7 @@ export class Menu {
 
   get open(): boolean { return this.screen !== null; }
 
-  show(s: Screen): void { this.stack = []; this.screen = s; this.sel = 0; this.build(); logEvent('menu', { screen: s }); }
+  show(s: Screen): void { if (this.hooks.blocked?.()) { logEvent('menuBlocked', { screen: s }); return; } this.stack = []; this.screen = s; this.sel = 0; this.build(); logEvent('menu', { screen: s }); }
   close(): void { if (this.screen) logEvent('menuClose', { screen: this.screen }); this.screen = null; this.clear(); }
 
   private go(s: Screen): void { this.stack.push(this.screen!); this.screen = s; this.sel = 0; this.build(); }

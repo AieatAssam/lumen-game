@@ -432,6 +432,54 @@ await scenario('r19 major: stopping at any shrine makes it the checkpoint; quit 
   }
 });
 
+await scenario('r23 major 3: once a boss wakes the arena is sealed, and a passive player anywhere inside is hit', {}, async ({ page, ready, pt }) => {
+  for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core']) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=1&r=q5&at=1262`); await ready(); await page.waitForTimeout(1500);
+    const r = await pt(() => {
+      const p = window.__lumen.pt, g = p.game, a = p.arena, L = p.level, out = { biome: p.biome, x0: a.x0, x1: a.x1 };
+      const idle = { move: 0, jumpPressed: false, jumpHeld: false, attack: false };
+      const put = (x) => { const y = L.height(x) + 0.62; g.x = x; g.phys.teleport(x, y); g.y = y; };
+      put(a.x0 + 12);
+      let k = 0; while (!g.sealed && k++ < 600) g.step(idle);
+      out.sealedAfter = k; out.sealVisible = p.sealMesh.visible;
+      // Try to leave: run and dash west into the seal for 4 s.
+      const orig = g.onRespawn; g.onRespawn = () => { (out.resp ??= []).push([+g.x.toFixed(1), +g.y.toFixed(1), /\.die /.test(new Error().stack) ? 'fall' : 'hit']); orig?.(); };
+      let minX = Infinity; for (let i = 0; i < 240; i++) { g.combat.hp = 5; g.step({ move: -1, jumpPressed: i % 40 === 0, jumpHeld: i % 40 < 20, attack: false, dash: i % 30 === 0 }); minX = Math.min(minX, g.x); if (!g.sealed && out.drop === undefined) out.drop = { i, x: +g.x.toFixed(2), y: +g.y.toFixed(2), prev: [+g.prevX.toFixed(2), +g.prevY.toFixed(2)], kill: +L.killY(g.prevX).toFixed(2), h: +L.height(g.prevX).toFixed(2), cp: g.checkpoint, mode: g.boss?.s?.mode, hp: g.combat.hp }; }
+      out.minX = +minX.toFixed(2); out.heldIn = minX > a.x0;
+      // Coverage: a player standing still at each spot in the sealed arena is hit within 45 s.
+      out.safe = [];
+      for (let x = a.x0 + 0.8; x < a.x1 - 1; x += 3) {
+        g.combat.hp = 5; g.combat.invuln = 0; put(x);
+        let t = 0; const hp0 = g.combat.hp;
+        while (t < 45 * 60 && g.combat.hp >= hp0 && g.sealed) { g.step(idle); t++; if (Math.abs(g.x - x) > 0.6) put(x); }
+        (out.s ??= []).push([+x.toFixed(1), +(t / 60).toFixed(1), g.combat.hp, g.respawns, +g.x.toFixed(2), g.sealed]);
+        if (g.combat.hp >= hp0) out.safe.push(+x.toFixed(1));
+        if (!g.sealed) { out.unsealed = +x.toFixed(1); break; }
+      }
+      return out;
+    });
+    check(`r23 major 3 ${biome}: the seal rises on waking, shows, and holds the player in`, r.sealedAfter < 600 && r.sealVisible && r.heldIn, JSON.stringify(r));
+    check(`r23 major 3 ${biome}: no spot in the sealed arena is safe from the boss (passive player hit within 45 s at every 3 m)`, r.safe.length === 0 && r.unsealed === undefined, JSON.stringify(r));
+  }
+});
+await scenario('r23 major 2: no menu opens during the Core ending (Kindle at the shrine, Pause, Escape)', { stored: run({ biome: 'core', bossDown: true, rev: 9, powers: ['dash', 'arc', 'well'] }) }, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low`); await ready();
+  const r = await pt(async () => {
+    const p = window.__lumen.pt, g = p.game, t0 = performance.now(); let opened = 0, samples = 0, tried = 0, nearShrine = 0;
+    const sh = p.shrines.filter((s) => s.g.visible).sort((a, b) => Math.abs(a.x - g.x) - Math.abs(b.x - g.x))[0];
+    const key = (code) => { window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code === 'KeyE' ? 'e' : code })); window.dispatchEvent(new KeyboardEvent('keyup', { code, key: code === 'KeyE' ? 'e' : code })); };
+    while (performance.now() - t0 < 30000 && window.__lumen?.pt === p) {
+      key(samples % 2 ? 'KeyE' : 'Escape');
+      if (window.__lumen?.pt !== p) break; // the ending is over: the title page
+      if (p.menu.open) opened++;
+      for (const sc of ['pause', 'shrine', 'settings', 'controls', 'confirm', 'main']) { p.menu.show(sc); tried++; if (p.menu.open) { opened++; p.menu.close(); } }
+      await new Promise((r) => setTimeout(r, 250)); samples++;
+      if (p.menu.open) opened++;
+    }
+    return { opened, samples, tried, shrine: sh?.x };
+  });
+  check('r23 major 2: Kindle, Pause and every menu screen, tried every 0.25 s through the ending, open nothing: the one guard turned each away', r.opened === 0 && r.tried > 300 && r.samples > 60, JSON.stringify(r));
+});
 await scenario('r22 major 2: no pause opens during the Core ending', { stored: run({ biome: 'core', bossDown: true, rev: 9, powers: ['dash', 'arc', 'well'] }) }, async ({ page, ready, pt }) => {
   await page.goto(`${base}?menu=0&tier=low`); await ready();
   // The ending starts on load (the boss is down); pause keys and taps every 0.25 s must not open the menu.
@@ -645,7 +693,20 @@ await scenario('A4 transition freezes the world', { stored: run({ bossDown: true
 await scenario('A6 out-of-level checkpoint', { stored: run({ checkpoint: 1e100, rev: 2 }) }, async ({ page, ready, pt }) => {
   await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(1500);
   const s = await pt(() => ({ x: window.__lumen.pt.game.x, g: window.__lumen.pt.game.move.grounded, d: window.__lumen.pt.events.filter((e) => e.type === 'death').length }));
-  check('A6: a checkpoint of 1e100 starts on the ground at the level start', s.x < 1000 && s.g && s.d === 0, JSON.stringify(s));
+  // Review 23: a number outside the range is clamped into it (the biome start only when there is no number at all).
+  check('A6: a checkpoint of 1e100 is clamped into the level and starts on the ground', s.x > 1200 && s.x <= 1308.01 && s.g && s.d === 0, JSON.stringify(s));
+});
+await scenario('r23 major 1: an old save at x=1309.01 resumes at the end wall, not the biome start', { stored: run({ biome: 'forest', checkpoint: 1309.01, rev: 3 }) }, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(1500);
+  const s = await pt(() => ({ x: window.__lumen.pt.game.x, g: window.__lumen.pt.game.move.grounded }));
+  check('r23 major 1: the stored x=1309.01 resumes within 10 m of the end of the range, grounded', s.x > 1298 && s.x <= 1308.01 && s.g, JSON.stringify(s));
+});
+await scenario('r23 major 1b: every biome clamps stale positions', {}, async ({ page, ready, pt }) => {
+  for (const biome of ['forest', 'caverns', 'city', 'peaks', 'core']) {
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=1&r=q5`); await ready(); await page.waitForTimeout(400);
+    const r = await pt(() => { const p = window.__lumen.pt; return [1309.01, 1320, 5000, -40, -1e9, 1e100, 640.5].map((v) => { const x = p.resumeX(v), c = Math.min(p.resumeMax, Math.max(-30, v)); return { v, x: +x.toFixed(2), ok: p.resumeOK(x) && Math.abs(x - c) <= 64 && !(v > 100 && x < 50) }; }); });
+    check(`r23 major 1 ${biome}: out-of-range and stale positions clamp into the level, never to the start`, r.every((e) => e.ok), JSON.stringify(r.filter((e) => !e.ok)));
+  }
 });
 
 await scenario('A2 periodic save and A19 drops in flight', { stored: run({ rev: 2 }) }, async ({ page, ready, pt, storedRun }) => {
