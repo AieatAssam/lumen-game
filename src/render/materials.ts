@@ -276,16 +276,16 @@ const SURFACES: Record<SurfaceKind, string> = {
     float wall = smoothstep(0.12, 0.45, side) * below;
     if (uHero.w > 0.0) { // uHero.w is 0 on the low tier: the beds and the hero's rim are skipped there, the bounce kept flat
       float strata = sin(P.y * 3.2 + n * 2.4 + P.x * 0.07);
-      rockC = mix(rockC, vec3(0.075, 0.08, 0.095) * (0.55 + 0.9 * smoothstep(-0.4, 0.9, strata)) * (0.85 + 0.3 * d), face);
-      float shelf = face * smoothstep(0.84, 0.96, strata) * smoothstep(-0.3, 0.4, drift + 0.2);
-      snow = max(max(snow, rime), shelf);
+      rockC = mix(rockC, vec3(0.075, 0.08, 0.095) * (0.55 + 0.9 * smoothstep(-0.4, 0.9, strata)) * (0.85 + 0.3 * d), max(face, wall)); // the cliff under the lip is bare banded rock at any slope
+      float shelf = max(face, wall) * smoothstep(0.84, 0.96, strata) * smoothstep(-0.3, 0.4, drift + 0.2);
+      snow = mix(max(max(snow, rime), shelf), shelf, wall); // snow only on the shelves under the lip: the ledge above stays the brightest ground
       // The hero's light grazing the face below it (a faint warm rim on the beds and shelves nearest the figure).
       float heroD = length(vLWorld - uHero.xyz);
       lEmit += vec3(1.0, 0.72, 0.45) * uHero.w * face * (0.25 + 0.75 * shelf + 0.4 * smoothstep(0.3, 0.9, strata)) * 0.5 * exp(-heroD * heroD / 40.0);
-      lEmit += vec3(0.35, 0.42, 0.55) * wall * (0.22 + 0.5 * smoothstep(-0.2, 0.9, strata) + 0.6 * shelf); // a cool ambient: the beds read without the hero
+      lEmit += vec3(0.06, 0.08, 0.11) * wall * (0.25 + 0.75 * smoothstep(-0.3, 0.5, strata)) * (1.0 - 0.6 * snow); // a dim cool ambient, darker between the beds: the lit ledge stays the brightest ground
     } else {
-      snow = max(snow, rime);
-      lEmit += vec3(0.35, 0.42, 0.55) * wall * 0.45;
+      snow = max(snow, rime) * (1.0 - 0.8 * wall);
+      lEmit += vec3(0.06, 0.08, 0.11) * wall * 0.6;
     }
     lAlbedo = mix(rockC, snowC, snow);
     float sparkle = pow(max(0.0, snoise(P * 38.0)), 12.0) * snow;
