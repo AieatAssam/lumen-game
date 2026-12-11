@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { Player } from '../render/player';
 import { LEVEL, type Ground } from '../world/terrain';
 import { GUST, gustAt, newMoveState, stepController, TUNING, tuningFor, type Events, type Input, type MoveState } from './controller';
-import { LEVEL_CHUNKS, LIFT_THICK, liftTop, type Lift } from '../world/levelgen';
+import { LEVEL_CHUNKS, LIFT_THICK, liftTop, resumeInLevel, RESUME_MIN, RESUME_MAX, type Lift } from '../world/levelgen';
 import { CHAR_FOOT, moveBody, Physics } from './physics';
 import type { RawInput } from './input';
 import { COMBAT, dashMotion, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
@@ -493,9 +493,11 @@ export class Game {
   quitPoint(): number {
     // Grounded on footing recorded as safe: resume exactly there. Otherwise the nearest safe footing within 4 m, behind
     // or ahead (a pool is ground; a lethal pit is not). Only when neither exists, the checkpoint.
-    const ok = (t: number) => this.footingSafe(t, this.ground.level.height(t) + CHAR_FOOT) && !this.lifts.some((L) => Math.abs(L.l.cx - t) < L.l.hx + 0.3);
-    if (this.phys.contacts.grounded && ok(this.x)) return this.x;
-    for (let d = 0.25; d <= 4; d += 0.25) for (const t of [this.x - d, this.x + d]) if (ok(t)) return t;
+    // The loader's rule (resumeInLevel) is part of validity: a position it would reject is clamped into range first.
+    const ok = (t: number) => resumeInLevel(t) && this.footingSafe(t, this.ground.level.height(t) + CHAR_FOOT) && !this.lifts.some((L) => Math.abs(L.l.cx - t) < L.l.hx + 0.3);
+    const x = Math.min(RESUME_MAX, Math.max(RESUME_MIN, this.x));
+    if (this.phys.contacts.grounded && ok(x)) return x;
+    for (let d = 0.25; d <= 4; d += 0.25) for (const t of [x - d, x + d]) if (ok(t)) return t;
     return this.checkpoint;
   }
 

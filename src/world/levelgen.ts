@@ -24,6 +24,9 @@ export const ARENA_CHUNKS = 2;
 export const CITY_INTRO = 4;
 export const LEVEL_X1 = LEVEL_X0 + LEVEL_CHUNKS * CHUNK;
 export const START_X = 0;
+/** The one validity rule for a resume position: the saver clamps to it and the loader rejects outside it. */
+export const RESUME_MIN = START_X - 30, RESUME_MAX = LEVEL_X1 - 4;
+export const resumeInLevel = (x: number): boolean => x >= RESUME_MIN && x <= RESUME_MAX;
 /** Flat run-up at both ends of every generated chunk: no obstacle crosses a seam. */
 const PAD = 4;
 /** Pits drop this far below the lower rim; falling 4 m into one kills. */

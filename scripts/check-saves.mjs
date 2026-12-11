@@ -432,6 +432,22 @@ await scenario('r19 major: stopping at any shrine makes it the checkpoint; quit 
   }
 });
 
+await scenario('r22 major 2: no pause opens during the Core ending', { stored: run({ biome: 'core', bossDown: true, rev: 9, powers: ['dash', 'arc', 'well'] }) }, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low`); await ready();
+  // The ending starts on load (the boss is down); pause keys and taps every 0.25 s must not open the menu.
+  const r = await pt(async () => {
+    const p = window.__lumen.pt, t0 = performance.now(); let opened = 0, samples = 0, flood = 0;
+    const fl = [...document.body.children].find((e) => e.style.background === 'rgb(255, 246, 230)' || e.style.background === '#fff6e6');
+    while (performance.now() - t0 < 30000) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape' }));
+      await new Promise((r) => setTimeout(r, 250)); samples++;
+      if (p.menu.open) opened++;
+      flood = Math.max(flood, Number(fl?.style.opacity || 0));
+    }
+    return { opened, samples, flood };
+  });
+  check('r22 major 2: no pause opens during the Core ending (every 0.25 s for 30 s)', r.opened === 0 && r.flood > 0.5, JSON.stringify(r));
+});
 await scenario('r21 major 1: Enter on the title never deletes a save without confirmation', { stored: run({ biome: 'core', done: true, bossDown: true, rev: 9, powers: ['dash', 'arc', 'well'] }) }, async ({ page, ready, pt, storedRun }) => {
   await page.goto(`${base}?tier=low`); await ready();
   // The finished save: Enter (New Game's position) must open the confirmation, not begin anew.
@@ -455,11 +471,11 @@ await scenario('r21 major 2: a quit while grounded resumes within 5 m, every 5 m
     await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=${seed}&r=q5`); await ready(); await page.waitForTimeout(400);
     const res = await pt(() => {
       const p = window.__lumen.pt, g = p.game, L = p.level, out = { n: 0, bad: [] };
-      const end = Math.min(L.constructor.indexAt ? 1300 : 1300, 1280);
+      const end = 1330; // past the end wall: arenas sit at the level's far end (review 22: a quit at x=1309)
       for (let x = 10; x <= end; x += 5) {
         g.respawn(x); g.x = x; g.phys.teleport(x, L.height(x) + 0.62); g.y = L.height(x) + 0.62; g.phys.contacts = { ...g.phys.contacts, grounded: true };
-        const q = g.quitPoint(), r = p.resumeX(q), dist = Math.abs(r - x);
-        out.n++; if (dist > 5) out.bad.push([x, q, r]);
+        const q = g.quitPoint(), r = p.resumeX(q), ref = Math.min(x, p.resumeMax), dist = Math.abs(r - ref); // past the end wall the quit clamps to it
+        out.n++; if (dist > 5 || !p.resumeOK(q)) out.bad.push([x, q, r]);
       }
       return out;
     });

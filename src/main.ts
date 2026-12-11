@@ -9,7 +9,7 @@ import { WaterPass, waterQuality, setWaterSSR, waterMatCount } from './render/wa
 import { QUALITY, DynamicResolution, TARGET_MS, autoTier, setAutoTier, tierSetting, runtime, TIERS } from './render/quality';
 import { route, aheadTech, nearTech, type Crossing, type Tech } from './world/route';
 import { ENVELOPE } from './world/envelope';
-import { LevelData, normalizeSeed, START_X, LEVEL_CHUNKS, LEVEL_X1, type Biome } from './world/levelgen';
+import { LevelData, normalizeSeed, START_X, LEVEL_CHUNKS, LEVEL_X1, resumeInLevel, RESUME_MAX, type Biome } from './world/levelgen';
 import { fatal, probeCaps } from './render/caps';
 import { TouchControls } from './ui/touch';
 import { logEvent, playtest } from './playtest';
@@ -542,13 +542,13 @@ async function runBiome(): Promise<() => void> {
   // A saved point already on safe footing (a quit from a pool, a bridge's edge) is resumed exactly; only a checkpoint
   // that is not safe is searched forward.
   function resumeX(x: number): number {
-    if (!(x >= START_X - 30 && x <= LEVEL_X1 - 4)) return safeStart(x); // out of the level: the start, as safeStart does
+    if (!resumeInLevel(x)) return safeStart(x); // out of the level: the checkpoint's fallback, as safeStart does
     const p = world.level.pitAt(x);
     const safe = !p || !!p.shallow || world.level.boxUnder(x, world.level.height(x));
     return safe ? x : safeStart(x);
   }
   function safeStart(x: number): number {
-    if (!(x >= START_X - 30 && x <= LEVEL_X1 - 4)) x = START_X; // a saved checkpoint outside the level (1e100): the start
+    if (!resumeInLevel(x)) x = START_X; // a saved checkpoint outside the level (1e100): the start
     for (let t = x; t < x + 64; t += 0.25) {
       const c = world.level.chunk(LevelData.indexAt(t)), h = world.level.height(t);
       if (c.pits.some((p) => t > p.x0 - 1 && t < p.x1 + 1)) continue;
@@ -836,7 +836,7 @@ async function runBiome(): Promise<() => void> {
   const ptPx = new Uint8Array(4); let ptLum = -1;
   // Playtest API: what the in-page agent and the harness read (game state, level data, this biome's boss fighter).
   (window.__lumen as unknown as Record<string, unknown>).pt = {
-    game, level: world.level, arena, biome, tier, boss, resumeX, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
+    game, level: world.level, arena, biome, tier, boss, resumeX, resumeOK: (x: number) => resumeInLevel(x), resumeMax: RESUME_MAX, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
     drop, save, load: playtest.load, events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
     music, get leaving() { return leaving; }, get techs() { return [...progression.techs]; }, get promptText() { return promptHUD.text; }, get promptRect() { return promptHUD.rect; }, get promptPx() { return promptHUD.px; }, get tierDue() { return tierDue; }, needMissed: () => [...needTimer.missed], crawlerXs: () => crawlers.list.filter((k) => k.s.mode !== 'dead').map((k) => k.x),
     forcePrompt: (t: string) => { promptHUD.forced = t; },
@@ -878,6 +878,8 @@ async function runBiome(): Promise<() => void> {
   document.body.appendChild(flood);
   let creditLabel: FireLabel | undefined, creditAlpha = 0;
   let endedAt = -1, relitAll = false;
+  // The ending plays from the heart's fall to the fade out: no pause then (review 22: the white flood sits over the menu).
+  const endingPlaying = (): boolean => (endedAt >= 0 || (biome === 'core' && bossDeadT >= 0)) && !leaving; // from load too: the Core's boss can be down already
   function ending(dt: number): void {
     if (endedAt < 0) endedAt = game.simTime - bossDeadT;
     const t = bossDeadT = game.simTime - endedAt, H = HEART.deathTime; // on the simulation clock (step captures advance it in leaps)
@@ -904,7 +906,7 @@ async function runBiome(): Promise<() => void> {
     live.clear();
     if (document.hidden && leaving) hidDuringSwap = true;
     if (document.hidden && started && !leaving) save(); // motes and relights since the last checkpoint are kept
-    if (document.hidden && started && !menu.open && !leaving) menu.show('pause');
+    if (document.hidden && started && !menu.open && !leaving && !endingPlaying()) menu.show('pause');
   });
   // Everything Luminance drives: the player light (intensity, radius, colour), the mote trail, bloom, the grade's
   // saturation (rebuilt only when it moves by 0.02), the world's glow, the music. Called only while the value changes.
@@ -946,7 +948,7 @@ async function runBiome(): Promise<() => void> {
     // during a transition, whose fade owns the screen).
     for (const p of live.presses()) {
       if (menu.open) { if (p.menu) menu.handle(p.menu); }
-      else if (started && p.pause && !leaving) menu.show('pause');
+      else if (started && p.pause && !leaving && !endingPlaying()) menu.show('pause');
     }
     if (menu.open && !menuWasOpen) game.interrupt();
     menuWasOpen = menu.open;
