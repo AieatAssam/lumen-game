@@ -10,7 +10,8 @@ import type { Box } from '../world/level';
 // lifts on a fall and swings after a stop, while staying exact under the body's own pose.
 
 const PROFILE: [number, number][] = [[0.44, 0.16], [0.39, 0.34], [0.32, 0.6], [0.27, 0.95], [0.27, 1.3], [0.25, 1.42], [0.17, 1.53], [0.21, 1.66], [0.22, 1.78], [0.18, 1.9], [0.08, 1.98]];
-const OPENING = 1.0; // radians of the front opening, centred on +z
+const OPENING = 1.0; // radians of the front opening below the waist, centred on +z
+const OPENING_CHEST = 0.4; // ...and round the chest and shoulders
 const FACE = 1.9; // the hood's opening round the face, wider than the cloak's front
 const PANELS = 9, U = 4; // cells across a panel
 const ROWS = 19;
@@ -64,7 +65,8 @@ export class Cloth {
         const { x: r0, y: y0 } = prof[r];
         const low = Math.max(0, 1 - y0 / 1.3);
         const gap = 0.1 * Math.pow(low, 1.4) - 0.01 * (1 - low);
-        const open = OPENING + (FACE - OPENING) * THREE.MathUtils.smoothstep(y0, 1.5, 1.66), sp = (Math.PI * 2 - open) / PANELS;
+        // Wrapped close round the chest and shoulders, open wider below the waist and round the face.
+        const open = OPENING_CHEST + (OPENING - OPENING_CHEST) * (1 - THREE.MathUtils.smoothstep(y0, 0.8, 1.05)) + (FACE - OPENING_CHEST) * THREE.MathUtils.smoothstep(y0, 1.5, 1.66), sp = (Math.PI * 2 - open) / PANELS;
         const a0 = open / 2 + k * sp + gap / 2, a1 = open / 2 + (k + 1) * sp - gap / 2;
         for (let c = 0; c < cols; c++) {
           const t = c / U, phi = a0 + (a1 - a0) * t;

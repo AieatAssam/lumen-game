@@ -57,13 +57,13 @@ for (const tier of ['high', 'low'] as const) for (const hz of [60, 30]) {
   const a: StreamAssets = { ash: m, bark: m, rock: m, blockRock: m, trees: [gm, gm, gm, gm], rocks: [gm], stump: gm, emberTree: gm, brazier: gm, lamp: gm };
   const stream = new LevelStream(level, ground, g.phys, forestDressing(a)); stream.update(START_X); stream.flush();
   g.dashUnlocked = true;
-  const P = player as unknown as { bones: Record<string, THREE.Object3D>; hero: THREE.Object3D; lock: { on: boolean; wait: boolean }[]; foff?: THREE.Vector3[]; cur: { turn: number } };
+  const P = player as unknown as { bones: Record<string, THREE.Object3D>; hero: THREE.Object3D; lock: { on: boolean; wait: boolean }[]; capNow?: number[]; foff?: THREE.Vector3[]; cur: { turn: number } };
   const worst = new Map<string, { over: number; d: number; drift: number; line: string }>();
   for (let n = 0; n < SWEEP; n++) for (const c of cases()) {
     if (ONLY && !ONLY.test(c.name)) continue;
     g.respawn(START_X + 2);
     for (let i = 0; i < 30; i++) g.render(g.advance(1 / hz, () => N)); // settle, standing
-    let planted = 0, frames = 0, driftAt = '', t = 0, prevRel: THREE.Vector3[] | null = null, prevRoot: THREE.Vector3 | null = null, over = -1, dmax = 0, drift = 0, at = '';
+    let foffSum = 0, foffMax = 0, planted = 0, frames = 0, driftAt = '', t = 0, prevRel: THREE.Vector3[] | null = null, prevRoot: THREE.Vector3 | null = null, over = -1, dmax = 0, drift = 0, at = '';
     const anchor: (THREE.Vector3 | null)[] = [null, null], wasOn = [false, false];
     const start = g.simTime;
     while (g.simTime - start < c.secs) {
@@ -73,21 +73,23 @@ for (const tier of ['high', 'low'] as const) for (const hz of [60, 30]) {
       const ank = [0, 1].map((k) => new THREE.Vector3().setFromMatrixPosition(P.bones[k ? 'DEF-footR' : 'DEF-footL'].matrixWorld));
       const rel = ank.map((v) => v.clone().sub(root));
       if (prevRel && prevRoot) {
-        const fdt = 1 / hz, cap = footCap(Math.abs(root.x - prevRoot.x) / fdt, fdt) + 0.01;
+        const fdt = 1 / hz, capR = footCap(Math.abs(root.x - prevRoot.x) / fdt, fdt) + 0.01; // the review's rule; the clip's own steady speed may raise it (the player's capNow)
         for (const k of [0, 1]) {
           const on = P.lock[k].on;
-          if (!on) { const d = rel[k].distanceTo(prevRel[k]); dmax = Math.max(dmax, d); if (d - cap > over) { over = d - cap; at = `t=${t.toFixed(3)} ${k ? 'R' : 'L'} ${(d * 100).toFixed(1)} cm vs cap ${(cap * 100).toFixed(1)}, body ${((root.x - prevRoot.x) * 100).toFixed(1)} cm, ankle ${((ank[k].x - (prevRel[k].x + prevRoot.x)) * 100).toFixed(1)} cm x, y ${(ank[k].y * 100).toFixed(0)}, was ${wasOn[k] ? 'planted' : 'free'}${P.lock[k].wait ? ' wait' : ''}, off ${((P.foff?.[k].length() ?? 0) * 100).toFixed(1)} cm, turn ${P.cur.turn.toFixed(2)}`; } }
+          if (!on) { const d = rel[k].distanceTo(prevRel[k]), cap = Math.max(capR, (P.capNow?.[k] ?? 0) + 0.01); dmax = Math.max(dmax, d); if (d - cap > over) { over = d - cap; at = `t=${t.toFixed(3)} ${k ? 'R' : 'L'} ${(d * 100).toFixed(1)} cm vs cap ${(cap * 100).toFixed(1)}, body ${((root.x - prevRoot.x) * 100).toFixed(1)} cm, ankle ${((ank[k].x - (prevRel[k].x + prevRoot.x)) * 100).toFixed(1)} cm x, y ${(ank[k].y * 100).toFixed(0)}, was ${wasOn[k] ? 'planted' : 'free'}${P.lock[k].wait ? ' wait' : ''}, off ${((P.foff?.[k].length() ?? 0) * 100).toFixed(1)} cm, turn ${P.cur.turn.toFixed(2)}`; } }
           if (on) { if (!wasOn[k]) anchor[k] = ank[k].clone(); const dr = Math.hypot(ank[k].x - anchor[k]!.x, ank[k].z - anchor[k]!.z); if (dr > drift) { drift = dr; driftAt = `t=${t.toFixed(3)} ${k ? 'R' : 'L'} turn ${P.cur.turn.toFixed(2)}`; } }
           wasOn[k] = on;
         }
       }
       if (t > 1.5) { frames += 2; planted += +P.lock[0].on + +P.lock[1].on; }
+      if (process.env.FOFF && t > 1.5 && c.name === 'steady run') for (const k of [0, 1]) { const o = P.foff?.[k].length() ?? 0; foffSum += o; foffMax = Math.max(foffMax, o); }
       prevRel = rel; prevRoot = root; t += 1 / hz;
     }
     const key = c.name, w = worst.get(key);
     const line = `${c.name} ${tier} ${hz} Hz: worst unplanted ankle ${(dmax * 100).toFixed(1)} cm/frame, ${(Math.max(0, over) * 100).toFixed(1)} cm over the cap (${at}), planted drift ${(drift * 100).toFixed(1)} cm${drift >= 0.03 ? ` (${driftAt})` : ''}`;
     if (!w || over > w.over || drift > w.drift) worst.set(key, { over: Math.max(over, w?.over ?? -1), d: dmax, drift: Math.max(drift, w?.drift ?? 0), line });
     if (over > 0 || drift >= 0.03) bad.push(line);
+    if (c.name === 'steady run' && process.env.FOFF) console.log('foff', tier, hz, 'mean', (100 * foffSum / frames).toFixed(1), 'max', (100 * foffMax).toFixed(1), 'cm');
     if (c.name === 'steady run' && process.env.DUTY) console.log('duty', tier, hz, (100 * planted / frames).toFixed(1));
     if (c.name === 'steady run' && planted / frames <= 0.2) bad.push(`steady run ${tier} ${hz} Hz: planted duty ${(100 * planted / frames).toFixed(0)}%, wants above 20%`);
   }

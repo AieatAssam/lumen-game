@@ -55,8 +55,8 @@ const CORE_FRAG = /* glsl */ `
 const HERO_VERT = /* glsl */ `
   #include <common>
   #include <skinning_pars_vertex>
-  uniform mat4 uInvGroup; uniform float uHeadBone;
-  varying vec3 vN; varying vec3 vV; varying vec3 vL; varying float vHead;
+  uniform mat4 uInvGroup; uniform float uHeadBone; uniform float uExt[6];
+  varying vec3 vN; varying vec3 vV; varying vec3 vL; varying float vHead; varying float vExt;
   void main() {
     #include <skinbase_vertex>
     #include <begin_vertex>
@@ -66,6 +66,10 @@ const HERO_VERT = /* glsl */ `
     // The head's share of this vertex, from its skin weights: the face is darkened by it in the fragment.
     vHead = (abs(skinIndex.x - uHeadBone) < 0.5 ? skinWeight.x : 0.0) + (abs(skinIndex.y - uHeadBone) < 0.5 ? skinWeight.y : 0.0)
       + (abs(skinIndex.z - uHeadBone) < 0.5 ? skinWeight.z : 0.0) + (abs(skinIndex.w - uHeadBone) < 0.5 ? skinWeight.w : 0.0);
+    // ...and that of the hands and feet, which fade out.
+    vExt = 0.0;
+    for (int j = 0; j < 6; j++) vExt += (abs(skinIndex.x - uExt[j]) < 0.5 ? skinWeight.x : 0.0) + (abs(skinIndex.y - uExt[j]) < 0.5 ? skinWeight.y : 0.0)
+      + (abs(skinIndex.z - uExt[j]) < 0.5 ? skinWeight.z : 0.0) + (abs(skinIndex.w - uExt[j]) < 0.5 ? skinWeight.w : 0.0);
     vec4 w = modelMatrix * vec4(transformed, 1.0);
     vec4 mv = viewMatrix * w;
     vN = normalize(normalMatrix * objectNormal); vV = normalize(-mv.xyz);
@@ -224,6 +228,8 @@ export class Player {
   private drawn: (THREE.Vector3 | null)[] = [null, null];
   /** Offset inertialisation per foot: the offset that keeps the drawn foot continuous through a jump in its target, which then decays. */
   private foff = [new THREE.Vector3(), new THREE.Vector3()]; private prevRel: (THREE.Vector3 | null)[] = [null, null]; private prevDrawn: (THREE.Vector3 | null)[] = [null, null]; private hipDrop = 0; private still = 0;
+  /** Per foot: its unfiltered speed against the body over the last two frames, and this frame's cap. */
+  private rawV = [[0, 0], [0, 0]]; readonly capNow = [0, 0];
   private readonly tm = new THREE.Matrix4();
   /** Drawn frames: sim time of the last one, its dt, and the body's ground speed over it. */
   private simT = 0; private simPrev = 0; private fT = NaN; private fdt = 0; private fspeed = 0; private fRx = NaN;
@@ -315,19 +321,29 @@ export class Player {
     // The head glows far less than the body: under the hood it reads as a face in shadow, not a bloom blob.
     // On a respawn the body gathers out of light from the feet up: unformed parts are discarded, the forming front burns.
     const frag = core.fragmentShader.replace('uniform vec3 uHot', 'uniform float uNeckY, uForm; varying float vHead; uniform vec3 uHot')
-      // One smooth light: no dark turning edge (none at the seams where the segments meet), a floor under the glow, and a soft rim lifts the silhouette.
+      .replace('uniform float uNeckY, uForm; varying float vHead;', 'uniform float uNeckY, uForm; varying float vHead, vExt;')
+      // A body of light, not lit skin: no shading by the facing (one smooth light, no dark turning edge at the seams). A white-gold
+      // core runs down the chest and spine and falls off to a warm glow at the limbs; a soft halo brightens the silhouette.
       .replace('float edge = smoothstep(0.0, 0.55, f);', 'float edge = 1.0;')
-      .replace('float e = pow(body, 2.5)', 'float e = 0.25 + pow(body, 2.5) + 0.6 * pow(1.0 - f, 2.0)')
+      .replace('float e = pow(body, 2.5) * (0.1 + 1.2 * flow * flow + 1.6 * veins) + hot * body * 2.5;', `float r = length(vL.xz);
+    float torso = smoothstep(uNeckY - 0.75, uNeckY - 0.45, vL.y) * (1.0 - smoothstep(uNeckY - 0.05, uNeckY + 0.05, vL.y));
+    float core = exp(-r * r * 45.0) * torso;
+    float halo = pow(1.0 - f, 2.0);
+    float e = 0.3 + 2.6 * core + 1.0 * hot + 0.3 * flow * flow + 0.5 * veins + 1.1 * halo;`)
+      .replace('vec3 c = mix(uEdge, uHot, clamp(hot * 2.0 + veins * 0.5, 0.0, 1.0));', 'vec3 c = mix(uEdge, uHot, clamp(core * 1.5 + hot * 1.5 + veins * 0.3, 0.0, 1.0));')
       .replace('gl_FragColor = vec4(c * e * edge', `e *= 1.0 - 0.8 * smoothstep(uNeckY - 0.02, uNeckY + 0.1, vL.y);
     float front = uForm * 2.6 - vL.y - 0.35 * snoise(vL * 7.0);
     if (front < 0.0) discard;
     e += 6.0 * (1.0 - smoothstep(0.0, 0.12, front)) * step(uForm, 0.999);
-    // The head is a near-black shape inside the hood: albedo and emissive down 90%, a faint warm glow left.
+    // The head is a near-black shape inside the hood: albedo and emissive nearly gone, a faint warm glow left.
     float hm = smoothstep(0.15, 0.6, vHead);
-    e *= 1.0 - 0.9 * hm; c *= 1.0 - 0.9 * hm;
+    // Hands and feet thin out: their light fades towards the tips.
+    float xt = smoothstep(0.2, 0.95, vExt);
+    e *= 1.0 - 0.75 * xt;
+    e *= 1.0 - 0.95 * hm; c *= 1.0 - 0.9 * hm;
     c = mix(c, vec3(1.0, 0.9, 0.62), 0.3);
     gl_FragColor = vec4(c * e * edge + vec3(1.0, 0.8, 0.5) * 0.1 * hm`);
-    const mat = new THREE.ShaderMaterial({ uniforms: { ...this.coreUniforms, uNeckY: this.neckY, uForm: this.form, uHeadBone: { value: -1 } }, vertexShader: HERO_VERT, fragmentShader: frag });
+    const mat = new THREE.ShaderMaterial({ uniforms: { ...this.coreUniforms, uNeckY: this.neckY, uForm: this.form, uHeadBone: { value: -1 }, uExt: { value: [-1, -1, -1, -1, -1, -1] } }, vertexShader: HERO_VERT, fragmentShader: frag });
     new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(new URL(this.low ? 'models/hero-low.glb' : 'models/hero.glb', document.baseURI).href,
       (gltf) => this.attachHero(gltf, mat), undefined, (e) => console.warn('hero model failed to load; keeping the procedural figure', e));
   }
@@ -342,7 +358,7 @@ export class Player {
       model.traverse((o) => { if ((o as THREE.Mesh).isMesh) { const m = o as THREE.Mesh; m.material = mat; m.frustumCulled = false; m.renderOrder = 2; } });
       // The head's index in the skeleton, for the head mask in the shader.
       const hu = (mat as THREE.ShaderMaterial).uniforms?.uHeadBone;
-      if (hu) model.traverse((o) => { const sk = (o as THREE.SkinnedMesh).isSkinnedMesh ? (o as THREE.SkinnedMesh).skeleton : null; if (sk) hu.value = sk.bones.findIndex((b) => b.name === 'DEF-head'); });
+      if (hu) model.traverse((o) => { const sk = (o as THREE.SkinnedMesh).isSkinnedMesh ? (o as THREE.SkinnedMesh).skeleton : null; if (sk) { hu.value = sk.bones.findIndex((b) => b.name === 'DEF-head'); (mat as THREE.ShaderMaterial).uniforms.uExt.value = ['handL', 'handR', 'footL', 'footR', 'toeL', 'toeR'].map((n) => sk.bones.findIndex((b) => b.name === `DEF-${n}`)); } });
       model.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(model);
       const root = new THREE.Group();
@@ -636,7 +652,7 @@ export class Player {
       gm?.uniforms?.uInvGroup?.value.copy(g.root.matrix).invert(); // its light and its burn read the body where it fell
     }
     for (const L of this.lock) { L.on = false; L.wait = false; L.off.set(0, 0, 0); }
-    this.drawn = [null, null]; this.foff = [new THREE.Vector3(), new THREE.Vector3()]; this.prevRel = [null, null]; this.prevDrawn = [null, null]; this.hipDrop = 0; this.fT = NaN; this.fRx = NaN;
+    this.drawn = [null, null]; this.foff = [new THREE.Vector3(), new THREE.Vector3()]; this.prevRel = [null, null]; this.prevDrawn = [null, null]; this.rawV = [[0, 0], [0, 0]]; this.hipDrop = 0; this.fT = NaN; this.fRx = NaN;
     this.facing = 1; this.form.value = 0; this.hurtT = 0; this.dashK = 0;
     if (!this.mixer) this.solve(p, this.skel);
     this.cloth.reset(this.clothBody(p), { ox: p.rx, oy: p.ry - CHAR_FOOT, facing: 1, turn: TURN });
@@ -905,11 +921,17 @@ export class Player {
     const root = this.hero!;
     root.updateMatrixWorld(true); this.invRoot.copy(root.matrixWorld).invert();
     const body = new THREE.Vector3().setFromMatrixPosition(root.matrixWorld);
-    const sides = ['L', 'R'] as const, anks: THREE.Vector3[] = [], cap = footCap(this.fspeed, this.fdt);
+    const sides = ['L', 'R'] as const, anks: THREE.Vector3[] = [];
     sides.forEach((side, i) => {
       const ank = new THREE.Vector3().setFromMatrixPosition(this.bones[`DEF-foot${side}`].matrixWorld); anks.push(ank);
       const rel = ank.clone().sub(body), pr = this.prevRel[i], off = this.foff[i];
+      // The cap never clips the clip's own steady motion (a run's swing outpaces the rule): it is at least 1.15 x the unfiltered
+      // foot's speed carried on from the two frames before (last frame's, or its trend if rising), so only a jump out of line
+      // with them (a transition) is absorbed. A spike last frame is not carried on.
+      const [v1, v2] = this.rawV[i], clipV = v1 > 2 * v2 + 1 ? v2 : Math.max(v1, 2 * v1 - v2);
+      const cap = this.capNow[i] = Math.max(footCap(this.fspeed, this.fdt), 1.15 * clipV * this.fdt);
       if (pr && this.fdt > 0) {
+        this.rawV[i] = [rel.distanceTo(pr) / this.fdt, this.rawV[i][0]];
         let moved = 0;
         if (this.lock[i].on) { off.x = 0; off.z = 0; } else {
           const dl = rel.clone().sub(pr), n = dl.length();
@@ -944,7 +966,7 @@ export class Player {
       if (off.lengthSq() > 1e-8 || this.hipDrop > 1e-4) {
         // Re-solve the leg to the filtered spot (a planted foot to where it was held). A spot past the leg's reach is drawn
         // short; then aim again nearer last frame's, so the miss is not a jump. The offset becomes what was drawn.
-        const pd = this.prevDrawn[i], want = this.target(i, ank), now = new THREE.Vector3();
+        const pd = this.prevDrawn[i], want = this.target(i, ank), now = new THREE.Vector3(), cap = this.capNow[i];
         for (let it = 0; it < 8; it++) {
           now.setFromMatrixPosition(bone.matrixWorld);
           this.twoBoneIK(this.bones[`DEF-thigh${side}`], this.bones[`DEF-shin${side}`], bone, want.clone().applyMatrix4(this.invRoot).sub(now.applyMatrix4(this.invRoot)));

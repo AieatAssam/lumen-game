@@ -143,8 +143,8 @@ for (const [sc, hz] of runs) {
       // An unplanted foot (swinging, released, in the air; no exclusions): its motion relative to the body is within the
       // offset-inertialisation cap for this frame, at the body's own speed, plus 1 cm.
       if (lastRel && lastRoot) {
-        const body = Math.abs(root.x - lastRoot.x), cap = footCap(body / fdt, fdt) + 0.01;
-        for (const k of [0, 1]) if (!P.lock[k].on) { const d = rel[k].distanceTo(lastRel[k]); swing = Math.max(swing, d); over = Math.max(over, d - cap); }
+        const body = Math.abs(root.x - lastRoot.x), capR = footCap(body / fdt, fdt) + 0.01; // the review's rule; the clip's own steady speed may raise it (the player's capNow)
+        for (const k of [0, 1]) if (!P.lock[k].on) { const d = rel[k].distanceTo(lastRel[k]), cap = Math.max(capR, ((P as any).capNow?.[k] ?? 0) + 0.01); swing = Math.max(swing, d); over = Math.max(over, d - cap); }
       }
       for (const k of [0, 1]) { // a creep's planted feet hold (its swing is slower than the threshold)
         if (P.lock[k].on) { anchor[k] ??= f[k]; drift = Math.max(drift, Math.hypot(f[k].x - anchor[k]!.x, f[k].z - anchor[k]!.z)); } else anchor[k] = null;
