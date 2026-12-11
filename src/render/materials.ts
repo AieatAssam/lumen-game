@@ -3,7 +3,7 @@ import { noiseGLSL } from '../shaders/noise.glsl';
 
 export const RELIT_SLOTS = 8;
 /** Contact shadows where no shadow maps run (low tier): the hero and nearby foes. */
-export const BLOB_SLOTS = 12;
+export const BLOB_SLOTS = 6; // the hero and the five nearest foes
 
 // Uniforms shared by every procedural material, so the world can change as the player relights it.
 export const worldUniforms = {

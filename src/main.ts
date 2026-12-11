@@ -34,7 +34,8 @@ import { applyUpgrades, shrineRows } from './game/upgrades';
 import { UPGRADES } from './game/progression';
 import { buildShrine } from './render/shrine';
 import { MoteCounter } from './ui/moteCounter';
-import { COMBAT } from './game/combat';
+import { COMBAT, dashReady } from './game/combat';
+import { surfaceAt } from './world/level';
 import { Crawlers } from './game/crawler';
 import { Flyers } from './game/flyer';
 import { relightNear, RELIGHT_MOTES } from './game/relight';
@@ -412,14 +413,16 @@ async function runBiome(): Promise<() => void> {
     const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,0.9)'); g.addColorStop(0.3, 'rgba(255,255,255,0.25)'); g.addColorStop(1, 'rgba(255,255,255,0)');
     x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
   })();
+  const upHaloGeo = new THREE.PlaneGeometry(1.6, 1.6);
   const upRing = new THREE.TorusGeometry(0.42, 0.006, 4, 56);
   const plinthGeo = new THREE.CylinderGeometry(0.2, 0.3, 0.45, 7).translate(0, 0.22, 0);
-  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x3a3836, roughness: 0.9, flatShading: true });
+  const plinthMat = world.stone;
   const pickups = (demo || fxMode ? [] : world.level.powerUps()).map((u) => {
     const c = UP_LOOK[u.kind][1], m = new THREE.Group();
     m.add(new THREE.Mesh(UP_LOOK[u.kind][0], upMat(c)));
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: upHalo, color: c.clone().multiplyScalar(0.12), blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-    halo.scale.setScalar(1.6); m.add(halo);
+    // A plane, not a Sprite: the normal pass draws every object, and a Sprite is a shader variant nothing else needs.
+    const halo = new THREE.Mesh(upHaloGeo, new THREE.MeshBasicMaterial({ map: upHalo, color: c.clone().multiplyScalar(0.12), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    m.add(halo);
     for (const [rx, rz] of [[1.2, 0.3], [1.9, -0.5]]) { const r = new THREE.Mesh(upRing, upMat(c.clone().multiplyScalar(0.22))); r.rotation.set(rx, 0, rz); m.add(r); }
     m.position.set(u.x, world.level.height(u.x) + 1.2, 0); scene.add(m);
     const plinth = new THREE.Mesh(plinthGeo, plinthMat); plinth.position.set(u.x, world.level.height(u.x) - 0.05, 0); plinth.castShadow = plinth.receiveShadow = true; scene.add(plinth);
@@ -561,6 +564,7 @@ async function runBiome(): Promise<() => void> {
     return { ...bossAgent(boss.s as BossState, game.x, game.facing, arena, f), dash: false };
   };
   const sample = (t: number): RawInput => {
+    if (endingActive()) return { move: 0, jump: false, attack: false, dash: false }; // the Core ending owns the screen: the hero stands
     if (fxMode === 'nova') return { move: 0, jump: false, attack: false, dash: false, nova: t > 0.5 && t < 2.1 }; // ?fx=nova&nova=1: one scripted burst
     if (demo === 'boss') return { ...bossAgent(boss.s as BossState, game.x, game.facing, arena, Math.round(t * 60)), dash: false };
     if (q.get('agent') === 'undertow' && biome === 'city') return undertowAgent(boss.s as UndertowState, game.x, game.facing, arena, Math.round(t * 60));
@@ -718,11 +722,12 @@ async function runBiome(): Promise<() => void> {
   // is washed out by the fog pass that follows). Elsewhere the shadow maps carry them.
   const placeBlobs = (on: boolean): void => {
     const slots = worldUniforms.uBlobs.value; let n = 0;
-    const put = (x: number, y: number, z: number, r: number) => { const gy = world.ground.height(x), h = Math.max(0, y - gy); if (n < slots.length && h < 3) slots[n++].set(x, gy, z, r / (1 + h * 0.3)); };
+    const put = (x: number, y: number, z: number, r: number) => { const gy = surfaceAt(world.ground, x, y), // the deck, ledge or lift it stands over, not the pit bed
+      h = Math.max(0, y - gy); if (n < slots.length && h < 3) slots[n++].set(x, gy, z, r / (1 + h * 0.3)); };
     if (on) {
       const gp = world.player.group.position; put(gp.x, gp.y, gp.z, 0.6);
       const cx = gp.x;
-      for (const e of [...crawlers.list, ...flyers.list].filter((e) => e.active && e.mesh.visible && e.s.mode !== 'dead').sort((a, b) => Math.abs(a.mesh.position.x - cx) - Math.abs(b.mesh.position.x - cx))) put(e.mesh.position.x, e.mesh.position.y, e.mesh.position.z, 0.95);
+      for (const e of [...crawlers.list, ...flyers.list].filter((e) => e.active && e.mesh.visible && e.s.mode !== 'dead' && Math.abs(e.mesh.position.x - cx) < 14).sort((a, b) => Math.abs(a.mesh.position.x - cx) - Math.abs(b.mesh.position.x - cx))) put(e.mesh.position.x, e.mesh.position.y, e.mesh.position.z, 0.95);
     }
     for (let i = n; i < slots.length; i++) slots[i].w = 0;
   };
@@ -865,6 +870,7 @@ async function runBiome(): Promise<() => void> {
       const x = Number(id.slice(pre.length));
       const near = levelMotes.filter((m) => !progression.taken.has(m.id) && Math.abs(m.x - x) < 12).sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0];
       if (near) progression.taken.add(near.id);
+      progression.taken.delete(id); // migrated once: kept, it would claim another mote on every load
     }
   }
   let fxNext = 0.4;
@@ -1221,7 +1227,7 @@ async function runBiome(): Promise<() => void> {
     }
     const nearSh = shrines.some((sh) => sh.g.visible && Math.abs(sh.x - game.x) < 1.8);
     touch.update(running && !leaving, { pause: !endingActive(), dash: game.dashUnlocked, arc: game.arcLevel > 0, well: game.wellLevel > 0, time: game.dilateLevel > 0, nova: game.novaLevel > 0, interact: nearSh && !endingActive() },
-      { dash: game.combat.dashCd === 0, arc: game.arcCd === 0, well: game.wellCd === 0 && !game.well, time: game.dilation.cd === 0, nova: game.nova.cd === 0 });
+      { dash: dashReady(game.combat), arc: game.arcCd === 0, well: game.wellCd === 0 && !game.well, time: game.dilation.cd === 0, nova: game.nova.cd === 0 });
     trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
     if (running) {
       for (const m of levelMotes) if (Math.abs(m.x - game.x) < 36 && !progression.taken.has(m.id)) motes.spawnLevel(m.id, m.x, m.y);
@@ -1266,7 +1272,7 @@ async function runBiome(): Promise<() => void> {
       if (ch > 0 && running) { Object.assign(novaP, { x: game.x, y: game.y + 0.3, z: 0, bx: 2.5, by: 2, bz: 0.5, vx: 0, vy: 0, vz: 0, velSpread: 0.3, temperature: 5500, brightness: 25 * ch, life: 0.35, size: 0.006 }); fx.burst('mote', 4, novaP); }
     }
     if (game.burn && running) { const b = game.burn; Object.assign(novaP, { x: b.x, y: b.y - 0.5, z: 0, bx: 4.5, by: 0.2, bz: 0.6, vx: 0, vy: 2.2, vz: 0, velSpread: 0.6, temperature: 3800, brightness: 20, life: 0.6, size: 0.009 }); fx.burst('ember', 6, novaP); }
-    for (const u of pickups) if (u.m.visible) { u.m.rotation.y = worldT * 1.5; u.m.position.y = world.level.height(u.x) + 1.2 + 0.1 * Math.sin(worldT * 2 + u.x); }
+    for (const u of pickups) if (u.m.visible) { u.m.rotation.y = worldT * 1.5; u.m.children[1].rotation.y = -u.m.rotation.y; /* the halo faces the camera */ u.m.position.y = world.level.height(u.x) + 1.2 + 0.1 * Math.sin(worldT * 2 + u.x); }
     if (boon && running && !(crossNear && (crossNear !== 'jumpdash' || game.dashUnlocked)) && (boonT += dt) >= 7) { seen.add(`up-${boon}`); boon = null; } // deferred while a crossing's lesson is up
     const pp0 = world.player.group.position;
     swarmBits.forEach((m, i) => { m.visible = game.ups.has('swarm'); const a = worldT * 2.4 + i * 2.094; m.position.set(pp0.x + Math.cos(a) * 0.8, pp0.y + 0.9 + Math.sin(a * 1.3) * 0.25, Math.sin(a) * 0.8); });

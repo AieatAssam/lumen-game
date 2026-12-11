@@ -41,6 +41,9 @@ const SEEDS = Number(process.env.TEACH_SEEDS ?? 12);
 let taught = 0;
 for (let seed = 1; seed <= SEEDS; seed++) { const learned = new Set<Tech>(); for (const b of BIOMES) taught += walk(seed, b, learned); }
 // The review's instances.
+// Review 27: terrain rising through a ledge's top (forest 1993950256, x 106.3) once split the walk there; the search
+// stopped and the level lost every route lesson.
+assert.ok(route(new LevelData(1993950256, 'forest')).some((k) => k.x0 > 100), 'forest 1993950256: the route continues past the ledge at x 106');
 const c1 = route(new LevelData(1, 'caverns'));
 assert.ok(!c1.some((k) => k.tech === 'jumpdash' && k.x0 < 100), `caverns 1: the crystal bridge near x 72 needs no jump-dash: ${JSON.stringify(c1.filter((k) => k.x0 < 100))}`);
 assert.ok(c1.some((k) => k.tech === 'jumpdash' && k.x0 <= 655 && k.x1 >= 657), 'caverns 1: the chasm at 654-658 is a jump-dash');

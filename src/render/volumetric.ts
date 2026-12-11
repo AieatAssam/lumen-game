@@ -222,7 +222,7 @@ void main() {
   if (uBlobs[0].w > 0.0) {
     vec3 wp = (uCamWorld * vec4(viewPos(vUv, texture(tDepth, vUv).r), 1.0)).xyz;
     for (int i = 0; i < ${BLOB_SLOTS}; i++) {
-      vec4 b = uBlobs[i]; if (b.w <= 0.0) continue;
+      vec4 b = uBlobs[i]; if (b.w <= 0.0) break; // filled in order: the first empty slot ends them
       vec3 q = wp - b.xyz; float r = length(vec2(q.x / b.w, q.z / (b.w * 2.6)));
       sh *= 1.0 - 0.8 * (1.0 - smoothstep(0.0, 1.0, r)) * (1.0 - smoothstep(0.1, 0.45, abs(q.y)));
     }

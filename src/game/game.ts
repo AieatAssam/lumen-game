@@ -25,6 +25,14 @@ export const DT = 1 / 60;
 
 /** The body's centre y for a spawn at x: on the ground, or on top of a block whose solid reaches into the space a
  * figure standing on the ground there would fill (a raised ledge: on it, never inside its rock). */
+/** Place the rig's pose at the resolved spawn (x, y), not at the terrain under x (a bridge deck or a ledge top sits
+ * above it). ponytail: Player.reset reads ground.height itself and lives in the hero's file; this lends it the spawn
+ * height for that one call. Give reset a y and drop the shim when that file is free. */
+function poseAt(player: Player, ground: Ground, x: number, y: number): void {
+  const h = ground.height;
+  ground.height = (q: number) => (q === x ? y - CHAR_FOOT : h(q));
+  try { player.reset(x); } finally { ground.height = h; }
+}
 export function spawnY(level: Ground['level'], x: number): number {
   let feet = level.height(x);
   const p = level.pitAt(x), lethal = !!p && !p.shallow;
@@ -193,7 +201,7 @@ export class Game {
     this.rests = [...ground.level.restSpots(), ground.level.arena.x0 + 2].sort((a, b) => a - b);
     ground.lifts = this.lifts;
     for (let i = 0; i < LEVEL_CHUNKS; i++) for (const l of ground.level.chunk(i).lifts) { const top = liftTop(l, 0); this.lifts.push({ l, top, prevTop: top, body: this.phys.addLift(l.cx, top - LIFT_THICK / 2, l.hx, LIFT_THICK / 2) }); }
-    player.reset(startX);
+    poseAt(player, ground, startX, y0);
     this.x = this.prevX = startX;
     this.y = this.prevY = y0;
     this.camX = this.prevCamX = startX;
@@ -550,7 +558,7 @@ export class Game {
     this.respawns++;
     const x = at, y = onY ?? spawnY(this.ground.level, x);
     this.onTeleport?.(x);
-    this.player.reset(x);
+    poseAt(this.player, this.ground, x, y);
     this.phys.teleport(x, y);
     this.x = this.prevX = x; this.y = this.prevY = y; this.safeX = x; this.safeY = y; this.jumpAir = false;
     this.camX = this.prevCamX = x; this.camY = this.prevCamY = y - CHAR_FOOT + 1.7;

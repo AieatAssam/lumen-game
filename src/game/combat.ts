@@ -52,6 +52,10 @@ export function resetCombat(s: CombatState): void {
 }
 
 /** Advances timers by dt seconds. Never negative. */
+/** Whether a dash would start now (ground rules aside): cooled down, or inside a chain's continuation window. */
+export function dashReady(s: CombatState): boolean {
+  return s.dashT === 0 && (s.dashCd === 0 || (s.dashUses > 0 && s.dashUses < COMBAT.dashChain && s.dashCd <= CHAIN_WINDOW));
+}
 export function tickCombat(s: CombatState, dt: number): void {
   s.invuln = Math.max(0, s.invuln - dt);
   s.attackCd = Math.max(0, s.attackCd - dt);

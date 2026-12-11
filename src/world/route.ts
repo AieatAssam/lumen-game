@@ -76,7 +76,8 @@ export function searchLevel(lv: LevelData, dash = lv.biome !== 'forest', gust = 
   const boxSurfs: number[][] = boxes.map(() => []);
   boxes.forEach((b, i) => {
     if (b.kind === 'end') return;
-    const top = b.cy + b.hy, ok = (x: number) => hAt(x) < top - 0.05 && overlap(x - BW, x + BW, top + 0.02, top + CLEAR) < 0;
+    const top = b.cy + b.hy, ok = (x: number) => hAt(x) < top + 0.02 && // up to where the terrain rises through the top: the walk continues onto it
+      overlap(x - BW, x + BW, top + 0.02, top + CLEAR) < 0;
     const xs: number[] = [];
     for (let x = b.cx - b.hx + 0.05; x <= b.cx + b.hx - 0.05 + 1e-9; x += STEP / 2) xs.push(x);
     xs.push(b.cx + b.hx - 0.05);
