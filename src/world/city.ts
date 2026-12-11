@@ -51,7 +51,7 @@ interface Building { shell: THREE.BufferGeometry; iron: THREE.BufferGeometry; w:
  * One building from the grammar: x 0..cols*COL, z 0..-dcols*COL, storeys from y 0 (with a footing 8 m below, so it can
  * stand in water or on a slope). Shell parts take the facade material, iron parts the metal.
  */
-function building(rng: Rng, cols: number, dcols: number, floors: number, far = false): Building {
+function building(rng: Rng, cols: number, dcols: number, floors: number, far = false, relief = false): Building {
   const W = cols * COL, D = dcols * COL, H = floors * FLOOR;
   const shell: THREE.BufferGeometry[] = [], iron: THREE.BufferGeometry[] = [];
   const ruin = !far && rng() < 0.45;
@@ -97,6 +97,35 @@ function building(rng: Rng, cols: number, dcols: number, floors: number, far = f
     iron.push(boxAt(dx - 0.12, dx + dw + 0.12, 0, 2.9, 0, 0.32)); // frame, proud of the wall
     iron.push(boxAt(dx, dx + dw, 0, 2.6, 0, 0.4));                 // door leaf
     shell.push(boxAt(dx - 0.35, dx + dw + 0.35, 0, 0.18, 0, 0.7)); // stoop
+  }
+  // The street face in real relief, on the shader's window grid (columns of COL, storeys of FLOOR; windows fill
+  // 0.24..0.76 of a column and 0.26..0.8 of a storey): stone sills under every window, and per block a style of
+  // surround (none, jambs and a head, or a heavy hood), so the glass sits back in the wall and the hero's light
+  // rakes across ledges. A few windows boarded over. Shop fronts: a fascia board over the ground floor, an awning,
+  // a blade sign standing out from the wall.
+  if (relief) { // the near row only: the mid band is too far to show it and too many instances to pay for it
+    const style = Math.floor(rng() * 3), cols = Math.round(W / COL);
+    for (let f = 0; f < keep; f++) for (let c = 0; c < cols; c++) {
+      const x0 = c * COL + COL * 0.24, x1 = c * COL + COL * 0.76, y0 = f * FLOOR + FLOOR * 0.26, y1 = f * FLOOR + FLOOR * 0.8;
+      if (f === 0 && rng() < 0.5) continue; // ground floors: shop fronts and doors, fewer sills
+      shell.push(boxAt(x0 - 0.16, x1 + 0.16, y0 - 0.24, y0, 0, 0.42)); // chunky enough to survive the depth of field
+      if (style === 1) shell.push(boxAt(x0 - 0.22, x0, y0, y1, 0, 0.24), boxAt(x1, x1 + 0.22, y0, y1, 0, 0.24), boxAt(x0 - 0.22, x1 + 0.22, y1, y1 + 0.26, 0, 0.3));
+      if (style === 2) shell.push(boxAt(x0 - 0.26, x1 + 0.26, y1 + 0.04, y1 + 0.36, 0, 0.6));
+      if (rng() < 0.1) for (let k = 0; k < 3; k++) { const yy = y0 + 0.2 + k * (y1 - y0 - 0.4) / 2; shell.push(boxAt(x0 - 0.06, x1 + 0.06, yy - 0.09, yy + 0.09, 0.03, 0.11)); }
+    }
+    if (rng() < 0.45) {
+      shell.push(boxAt(0.2, W - 0.2, 2.72, 3.1, 0, 0.16)); // fascia board
+      if (rng() < 0.6) { // awning: a sloped slab on two struts
+        const ax = W * 0.1 + rng() * W * 0.3, aw = Math.min(W - ax - 0.2, 2.6 + rng() * 2.4);
+        const a = new THREE.BoxGeometry(aw, 0.06, 1.5); a.rotateX(0.32); a.translate(ax + aw / 2, 2.55, 0.72); iron.push(clean(a));
+        for (const sx of [ax + 0.15, ax + aw - 0.15]) iron.push(rod(new THREE.Vector3(sx, 2.0, 0.05), new THREE.Vector3(sx, 2.32, 1.4), 0.03, 4));
+      }
+    }
+    if (keep >= 2 && rng() < 0.4) { // blade sign out from the wall at the first floor, on an iron bracket
+      const sx = COL * (1 + Math.floor(rng() * Math.max(1, cols - 1)));
+      shell.push(boxAt(sx - 0.05, sx + 0.05, FLOOR + 0.3, FLOOR + 2.0, 0.25, 1.15));
+      iron.push(rod(new THREE.Vector3(sx, FLOOR + 2.15, 0), new THREE.Vector3(sx, FLOOR + 2.15, 1.25), 0.03, 4));
+    }
   }
   // Drainpipes down the street face (iron, off the doorway) and planks over a ground-floor opening on some blocks.
   if (!far && W > 3 && rng() < 0.7) {
@@ -307,8 +336,10 @@ export function buildCity(seed: number): City {
   });
 
   // Streamed kinds: buildings (near row casting shadows; mid band only receiving), lamps, cables, debris.
-  const near = Array.from({ length: 6 }, () => building(rng, 3 + Math.floor(rng() * 4), 3 + Math.floor(rng() * 3), 2 + Math.floor(rng() * 4)));
-  const midB = Array.from({ length: 8 }, () => building(rng, 3 + Math.floor(rng() * 6), 3 + Math.floor(rng() * 5), 4 + Math.floor(rng() * 12)));
+  // The gameplay camera is low (18 degree field): a near row of two or three storeys puts its roofline inside the
+  // frame, and the mid band rises behind it in steps (low rows first, towers deeper), silhouettes against the sky.
+  const near = Array.from({ length: 6 }, () => building(rng, 3 + Math.floor(rng() * 4), 3 + Math.floor(rng() * 3), 2 + Math.floor(rng() * 2), false, true));
+  const midB = Array.from({ length: 8 }, (_, i) => building(rng, 3 + Math.floor(rng() * 6), 3 + Math.floor(rng() * 5), i < 4 ? 3 + Math.floor(rng() * 4) : 7 + Math.floor(rng() * 12)));
   const lamp = streetLamp();
   const cables = [cable(10, 0.6, 0.5, false), cable(13, 1.1, -1, false), cable(8, 0.4, 0.8, true), cable(11, 0.8, 0, false, 0.03)];
   const rubbles = Array.from({ length: 4 }, () => rubble(rng));
@@ -373,7 +404,7 @@ export function buildCity(seed: number): City {
       const rows = [-34, -48, -64, -84, -108, -138, -172, -212];
       for (const z0 of rows) {
         for (let x = snapTo(d.x0, COL); x < d.x1;) {
-          const k = Math.floor(rng() * nM), b = midB[k];
+          const k = (z0 > -70 ? 0 : 4) + Math.floor(rng() * 4), b = midB[k]; // low blocks in the first rows, towers behind
           if (rng() < 0.3) { x += COL * (1 + Math.floor(rng() * 3)); continue; }
           const z = snapTo(z0 - rng() * 8, COL), y = Math.floor(Math.min(g.groundY(x, z), SEA_Y) / FLOOR) * FLOOR;
           put(`mid${k}`, { x, y, z, s: 1, ry: 0 }); put(`midIron${k}`, { x, y, z, s: 1, ry: 0 });
