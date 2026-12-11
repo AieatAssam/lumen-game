@@ -66,6 +66,10 @@ function lavaMaterial(): THREE.ShaderMaterial {
         float n = fbm(p, 4);
         float seam = pow(max(0.0, 1.0 - abs(snoise(p * 1.8 + vec3(0.0, 0.0, uTime * 0.03)))), 10.0);
         float crust = smoothstep(-0.05, 0.4, n);
+        // In front of the strip (toward the lens) the river crusts over in big dark plates with bright cracks between
+        // them: open molten lava there filled the frame's foot with one bloomed orange band.
+        float front = smoothstep(1.5, 5.0, vW.z);
+        crust = mix(crust, smoothstep(-0.32, -0.12, n), front);
         float heat = mix(0.8, 0.05, crust) + seam * 0.75 * crust + 0.12 * snoise(p * 6.0) + 0.6 * pow(max(0.0, snoise(p * 0.5 + 3.0)), 3.0) * (1.0 - crust);
         heat = max(heat, 0.0);
         float dist = length(vW - cameraPosition);
