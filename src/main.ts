@@ -1307,7 +1307,7 @@ async function runBiome(): Promise<() => void> {
     if (game.ups.has('overcharge') && running) { Object.assign(novaP, { x: pp0.x, y: pp0.y + 0.9, z: 0, bx: 0.3, by: 0.6, bz: 0.2, vx: 0, vy: 0.8, vz: 0, velSpread: 0.5, temperature: 4500, brightness: 12, life: 0.5, size: 0.006 }); fx.burst('spark', 2, novaP); }
     if (novaOrb.visible) {
       novaOrb.scale.setScalar(1 + 0.15 * Math.sin(worldT * 4));
-      // Passed by (jumped or dashed over), the orb follows the figure until taken: the final fight needs Nova.
+      // Passed by (jumped or dashed over), the orb follows the figure until taken: Nova is the Heart's quickest opener (a Well and strikes win too, slower).
       const op = novaOrb.position;
       // It follows fast enough to close on a running figure (lag 0.7 m at full speed, inside the 1.6 m reach); at the
       // arena's edge, before the Heart can wake, it is taken whatever the gap.
