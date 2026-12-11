@@ -10,6 +10,8 @@ export interface Ground {
   height: (x: number) => number;
   /** Ground surface everywhere: equals height(x) on the play strip, roughens and rises behind it. */
   groundY: (x: number, z: number) => number;
+  /** Forest only: switch the near ground to the Low tier's steep fall (a live step down; chunks streamed after it). */
+  setSteep?: (on: boolean) => void;
   /** Feet below this die (pits). */
   killY: (x: number) => number;
   /** Blocks of the chunks loaded now (walls, steps, overhangs), kept current by the stream. */
@@ -52,7 +54,7 @@ export function makeGround(level: LevelData, steep = false): Ground {
     else { y -= front * front * 0.012; y += rough * Math.min(front, 8) * 0.09; }
     return y;
   };
-  return { height, groundY, killY: (x) => level.killY(x), boxes: [], level };
+  return { height, groundY, setSteep: (on) => { steep = on; }, killY: (x) => level.killY(x), boxes: [], level };
 }
 
 /** Drowned-city water level: the drowned districts behind the streets, and the sea the far buildings stand in. */

@@ -41,7 +41,7 @@ export interface BossState {
   slamX: number; marks: number[];
   waves: Wave[];
   /** Attacks done, for the cycle; strike id that last hit; damage since the last stagger. */
-  count: number; lastStrike: number; recent?: number[]; open?: { m: string; t: number; d: number }; sinceStagger: number;
+  count: number; lastStrike: number; recent?: number[]; win?: number; open?: { w: number; d: number }; sinceStagger: number;
   /** This attack already hurt the player. */
   landed: boolean;
   rng: () => number;
@@ -53,7 +53,7 @@ export function newBoss(x: number, seed: number): BossState {
   return { mode: 'dormant', t: 0, hp: BOSS.hp, phase: 0, x, dir: -1, slamX: x, marks: [], waves: [], count: 0, lastStrike: -1, sinceStagger: 0, landed: false, rng: mulberry32(seed ^ 0xb055) };
 }
 
-function enter(s: BossState, m: BossMode): void { s.mode = m; s.t = 0; s.landed = false; }
+function enter(s: BossState, m: BossMode): void { s.mode = m; s.t = 0; s.landed = false; s.win = (s.win ?? 0) + 1; }
 const P = (a: number[], s: BossState) => a[Math.min(a.length - 1, s.phase)];
 
 /** The core is open to strikes. */

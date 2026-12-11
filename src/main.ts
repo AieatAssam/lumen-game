@@ -509,6 +509,7 @@ async function runBiome(): Promise<() => void> {
   const echoes = Array.from({ length: 8 }, () => { const m = new THREE.Mesh(echoGeo, echoMat.clone()); m.visible = false; scene.add(m); return m; });
   if (q.get('well')) { progression.powers.add('well'); for (let k = 1; k < Number(q.get('well')); k++) progression.upgrades[k === 1 ? 'wellRadius' : 'wellShield'] = 1; }
   // Gravity Well: its core, debris and light exist only in the caverns (other biomes' light count is unchanged).
+  worldUniforms.uLip.value = game.y - CHAR_FOOT; // the spawn's footing from the first frame, the title's included (no jump in the cliff's light as play starts)
   const wellFx = biome === 'caverns' || biome === 'peaks' || biome === 'core' ? new WellFx(scene, game.phys, fx, world.ground, game.lifts) : null;
   game.onWell = (kind, x, y) => {
     const o = music.effectsBus();
@@ -759,8 +760,9 @@ async function runBiome(): Promise<() => void> {
   /** A cheaper tier, now, without a reload: the passes it drops go off, the shadows it drops stop (the moon's map
    * shrinks); fog resolution and SSR materials follow at the next load, when the stored automatic tier is read. */
   function stepTier(to: Tier): void {
-    // The Forest's near ground keeps the shape it was built with: its Low variant (steeper, cheaper) needs a rebuild of
-    // the terrain and its colliders, so a live step down saves the rest and takes it on the next load.
+    // The Forest's near ground falls away steeply on Low (cheaper): chunks streamed from now on take it (the play strip
+    // and its colliders are untouched: only the ground in front of it, z > 2.5, changes).
+    if (to === 'low') world.ground.setSteep?.(true);
     if (to === 'low' && plinths.length) { for (const p of plinths.splice(0)) scene.remove(p); plinthGeo.dispose(); }
     Object.assign(quality, QUALITY[to]); // post.motion() and every other reader see the new tier from this frame on
     post.passes.normal.enabled = post.passes.ssao.enabled = quality.ssao && runtime.caps.float32;

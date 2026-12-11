@@ -32,7 +32,7 @@ export interface GeodeState {
   x: number; dir: number;
   /** Shard marks; the two ring fronts; where the charge ends. */
   marks: number[]; rings: [number, number]; stop: number;
-  count: number; lastStrike: number; recent?: number[]; open?: { m: string; t: number; d: number }; sinceStagger: number;
+  count: number; lastStrike: number; recent?: number[]; win?: number; open?: { w: number; d: number }; sinceStagger: number;
   landed: boolean;
   rng: () => number;
 }
@@ -41,7 +41,7 @@ export function newGeode(x: number, seed: number): GeodeState {
   return { mode: 'dormant', t: 0, hp: GEODE.hp, phase: 0, x, dir: -1, marks: [], rings: [x, x], stop: x, count: 0, lastStrike: -1, sinceStagger: 0, landed: false, rng: mulberry32(seed ^ 0x6e0d) };
 }
 
-function enter(s: GeodeState, m: GeodeMode): void { s.mode = m; s.t = 0; s.landed = false; }
+function enter(s: GeodeState, m: GeodeMode): void { s.mode = m; s.t = 0; s.landed = false; s.win = (s.win ?? 0) + 1; }
 const P = (a: number[], s: GeodeState) => a[Math.min(a.length - 1, s.phase)];
 export const geodePhase = (hp: number): number => (hp > (GEODE.hp * 2) / 3 ? 0 : hp > GEODE.hp / 3 ? 1 : 2);
 

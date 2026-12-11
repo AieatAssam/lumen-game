@@ -62,6 +62,8 @@ export class LiveInput {
   private readonly fresh = new Set<string>();
   private readonly padPrev = new Map<number, boolean>();
   private readonly anyPrev: boolean[] = [];
+  /** The pad padPrev and anyPrev describe. */
+  private padIndex = -1;
   /** Last device the player touched. Prompts show that device's keys or buttons. */
   device: Device = 'keyboard';
   private queue: Press[] = [];
@@ -82,9 +84,10 @@ export class LiveInput {
     addEventListener('blur', () => { this.onBlur?.(); this.clear(); });
     // A pad pulled out: only its own state goes. A charge held on it is cancelled (it can never be released); held
     // keys and touches stay, and its cached buttons are forgotten so a press after a reconnect is a fresh edge.
-    addEventListener('gamepaddisconnected', () => {
-      if (this.device === 'gamepad') this.onBlur?.();
-      this.padPrev.clear(); this.anyPrev.length = 0;
+    addEventListener('gamepaddisconnected', (e) => {
+      if (e.gamepad.index !== this.padIndex) return; // a spare pad: the one in use keeps its edges
+      if (this.anyPrev.some(Boolean)) this.onBlur?.(); // it left holding a button (a Nova charge on D-pad Down): cancel, whatever device moved last
+      this.padPrev.clear(); this.anyPrev.length = 0; this.padIndex = -1;
     });
   }
 
@@ -116,6 +119,7 @@ export class LiveInput {
   presses(): Press[] {
     const pad = activePad();
     if (pad) {
+      if (pad.index !== this.padIndex) { this.padPrev.clear(); this.anyPrev.length = 0; this.padIndex = pad.index; }
       for (const b of PAD_TRACK) {
         const now = !!pad.buttons[b]?.pressed;
         if (now && !this.padPrev.get(b)) this.queue.push({ menu: PAD_MENU[b], pause: BINDINGS.pause.pad.includes(b) });

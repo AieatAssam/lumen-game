@@ -30,11 +30,12 @@ export const struckBy = (s: Struck, id: number): boolean => s.lastStrike === id 
 export function markStruck(s: Struck, id: number): void { s.lastStrike = id; (s.recent ??= []).push(id); if (s.recent.length > 8) s.recent.shift(); }
 
 /** One opening takes at most `max` (a share of the boss's whole): no single power, however upgraded, ends a fight
- * inside one opening. An opening is one stay in an open mode (entering any mode restarts its clock t). */
-export interface Opening { mode: string; t: number; open?: { m: string; t: number; d: number } }
+ * inside one opening. An opening is one stay in a mode: each boss's enter() counts `win` up, and a new count is a new
+ * budget (never inferred from hit timing: strikes at the same moment of each recovery are each a new opening). */
+export interface Opening { mode: string; t: number; win?: number; open?: { w: number; d: number } }
 export function capOpening(s: Opening, dmg: number, max: number): number {
-  if (!s.open || s.open.m !== s.mode || s.t < s.open.t) s.open = { m: s.mode, t: s.t, d: 0 };
-  s.open.t = s.t;
+  const w = s.win ?? 0;
+  if (!s.open || s.open.w !== w) s.open = { w, d: 0 };
   const d = Math.max(0, Math.min(dmg, max - s.open.d)); s.open.d += d;
   // Spent: the opening ends now, as its own clock would end it (every open mode leaves on s.t past its length), so
   // the boss never looks open, or is prompted as open, while it takes nothing.

@@ -58,9 +58,10 @@ export class WellFx {
 
   /** A well opened at (x, y): chips are torn from the floor around it. */
   cast(x: number, y: number, r: number): void {
+    const floor = footing(this.ground.level, x, y, this.lifts); // the ground under the well itself (a cast mid-jump stands over it)
     this.bodies.forEach((b, i) => {
       const bx = x + (this.rng() * 2 - 1) * r * 0.95, fy = footing(this.ground.level, bx, y, this.lifts), by = fy + this.size[i] + 0.02; // the deck or ledge under the well, not a pit bed
-      if (fy < y - 1.5) { b.setEnabled(false); return; } // no floor near the well there (a gap between decks): no chip to tear up
+      if (fy < floor - 1.5) { b.setEnabled(false); return; } // a gap there, well below the well's own floor (between decks): no chip
       b.setEnabled(true); b.setTranslation({ x: bx, y: by }, true); b.setLinvel({ x: 0, y: 2 + this.rng() * 3 }, true); b.setAngvel((this.rng() - 0.5) * 8, true);
       this.prev[i].set(bx, by, 0);
     });

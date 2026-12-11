@@ -28,7 +28,7 @@ export interface HeartState {
   mode: HeartMode; t: number; hp: number; phase: number;
   x: number; y: number; dir: number;
   marks: number[]; waves: [number, number];
-  count: number; lastStrike: number; recent?: number[]; open?: { m: string; t: number; d: number }; landed: boolean;
+  count: number; lastStrike: number; recent?: number[]; win?: number; open?: { w: number; d: number }; landed: boolean;
   rng: () => number;
 }
 
@@ -36,7 +36,7 @@ export function newHeart(x: number, seed: number): HeartState {
   return { mode: 'dormant', t: 0, hp: HEART.need, phase: 0, x, y: HEART.high, dir: -1, marks: [], waves: [x, x], count: 0, lastStrike: -1, landed: false, rng: mulberry32(seed ^ 0x4ea7) };
 }
 
-function enter(s: HeartState, m: HeartMode): void { s.mode = m; s.t = 0; s.landed = false; }
+function enter(s: HeartState, m: HeartMode): void { s.mode = m; s.t = 0; s.landed = false; s.win = (s.win ?? 0) + 1; }
 const P = (a: number[], s: HeartState) => a[Math.min(a.length - 1, s.phase)];
 export const heartPhase = (hp: number): number => (hp > (HEART.need * 2) / 3 ? 0 : hp > HEART.need / 3 ? 1 : 2);
 /** Low and open to every strike (after a flare, or dragged down by a well). */

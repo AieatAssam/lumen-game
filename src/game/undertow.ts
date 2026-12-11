@@ -34,7 +34,7 @@ export interface UndertowState {
   x: number; dir: number;
   /** Spear points; the sweep front; the fences (left, right) and where they meet. */
   spears: number[]; sweepX: number; fence: [number, number]; meet: number;
-  count: number; lastStrike: number; recent?: number[]; open?: { m: string; t: number; d: number }; sinceStagger: number;
+  count: number; lastStrike: number; recent?: number[]; win?: number; open?: { w: number; d: number }; sinceStagger: number;
   /** This attack already hurt the player (fences: either fence). */
   landed: boolean;
   rng: () => number;
@@ -44,7 +44,7 @@ export function newUndertow(x: number, seed: number): UndertowState {
   return { mode: 'dormant', t: 0, hp: UNDERTOW.hp, phase: 0, x, dir: -1, spears: [], sweepX: x, fence: [0, 0], meet: x, count: 0, lastStrike: -1, sinceStagger: 0, landed: false, rng: mulberry32(seed ^ 0x7d0e) };
 }
 
-function enter(s: UndertowState, m: UndertowMode): void { s.mode = m; s.t = 0; s.landed = false; }
+function enter(s: UndertowState, m: UndertowMode): void { s.mode = m; s.t = 0; s.landed = false; s.win = (s.win ?? 0) + 1; }
 const P = (a: number[], s: UndertowState) => a[Math.min(a.length - 1, s.phase)];
 export const undertowPhase = (hp: number): number => (hp > (UNDERTOW.hp * 2) / 3 ? 0 : hp > UNDERTOW.hp / 3 ? 1 : 2);
 
