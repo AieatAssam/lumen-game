@@ -513,6 +513,13 @@ await scenario('r21 major 1: Enter on the title never deletes a save without con
   const confirm = await page.getByRole('button', { name: /Begin anew/ }).count();
   check('r21 major 1: a finished save survives Enter on the title (the confirm screen opens)', confirm > 0 && raw && raw.includes('"done":true'), JSON.stringify({ confirm, kept: raw?.slice(0, 80) }));
 });
+await scenario('r28 minor 1: an old save’s moved mote marks only its replacement, once', { stored: run({ rev: 2, motes: 1, total: 1, taken: ['m238.10'] }) }, async ({ page, ready, pt }) => {
+  const look = async () => { await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(400); return pt(() => [...window.__lumen.pt.progression.taken]); };
+  const a = await look(); await pt(() => window.__lumen.pt.save?.()); const b = await look();
+  const ok = (t) => t.includes('m229.90') && !t.includes('m237.49') && !t.includes('m238.10');
+  check('r28 minor 1: m238.10 (moved by the spacing rule) marks m229.90 taken, not the unchanged m237.49, and stays spent on reload', ok(a) && ok(b) && a.length === 1 && b.length === 1, JSON.stringify({ a, b }));
+});
+
 await scenario('r24 major: a stale title never writes over a newer save', { stored: run({ biome: 'core', done: true, bossDown: true, rev: 9, powers: ['dash'] }) }, async ({ page, ready }) => {
   const res = [];
   let rev = 10;

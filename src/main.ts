@@ -35,7 +35,7 @@ import { UPGRADES } from './game/progression';
 import { buildShrine } from './render/shrine';
 import { MoteCounter } from './ui/moteCounter';
 import { COMBAT, dashReady } from './game/combat';
-import { surfaceAt } from './world/level';
+import { footing } from './world/level';
 import { Crawlers } from './game/crawler';
 import { Flyers } from './game/flyer';
 import { relightNear, RELIGHT_MOTES } from './game/relight';
@@ -294,6 +294,8 @@ async function runBiome(): Promise<() => void> {
   // the quit used); otherwise the x-only path.
   const startOn = q.get('at') === null && !demo && saved?.checkpoint !== undefined && saved.checkpointY !== undefined && standable(world.level, saved.checkpoint, saved.checkpointY);
   const game = startOn ? new Game(world.ground, world.player, camera, saved!.checkpoint!, saved!.checkpointY) : new Game(world.ground, world.player, camera, startX);
+  live.clear(); // a tap left queued from before (the ending, a menu) never reaches this game
+  live.onBlur = () => game.cancelNova();
   game.speed = speed;
   playtest.clock = () => game.simTime;
   const stream = streamLevel(world, game.phys, startX);
@@ -415,7 +417,7 @@ async function runBiome(): Promise<() => void> {
   })();
   const upHaloGeo = new THREE.PlaneGeometry(1.6, 1.6);
   const upRing = new THREE.TorusGeometry(0.42, 0.006, 4, 56);
-  const plinthGeo = new THREE.CylinderGeometry(0.2, 0.3, 0.45, 7).translate(0, 0.22, 0);
+  const plinthGeo = new THREE.CylinderGeometry(0.34, 0.4, 0.08, 9).translate(0, 0.02, 0); // a floor inlay, 6 cm proud: walked over, not through
   const plinthMat = world.stone;
   const pickups = (demo || fxMode ? [] : world.level.powerUps()).map((u) => {
     const c = UP_LOOK[u.kind][1], m = new THREE.Group();
@@ -425,7 +427,7 @@ async function runBiome(): Promise<() => void> {
     m.add(halo);
     for (const [rx, rz] of [[1.2, 0.3], [1.9, -0.5]]) { const r = new THREE.Mesh(upRing, upMat(c.clone().multiplyScalar(0.22))); r.rotation.set(rx, 0, rz); m.add(r); }
     m.position.set(u.x, world.level.height(u.x) + 1.2, 0); scene.add(m);
-    const plinth = new THREE.Mesh(plinthGeo, plinthMat); plinth.position.set(u.x, world.level.height(u.x) - 0.05, 0); plinth.castShadow = plinth.receiveShadow = true; scene.add(plinth);
+    if (quality.moonShadow) { const plinth = new THREE.Mesh(plinthGeo, plinthMat); plinth.position.set(u.x, world.level.height(u.x), 0); plinth.receiveShadow = true; scene.add(plinth); } // not on the low tier: a draw it can spare
     return { ...u, m };
   });
   // Power-ups last until the biome ends: held ones come back on Continue, and a taken pickup (Phoenix used too) stays taken.
@@ -720,14 +722,19 @@ async function runBiome(): Promise<() => void> {
 
   // Low tier: contact shadows under the hero and the nearest foes, drawn into the ground's own shader (an overlay mesh
   // is washed out by the fog pass that follows). Elsewhere the shadow maps carry them.
+  const blobNear: THREE.Object3D[] = [];
   const placeBlobs = (on: boolean): void => {
     const slots = worldUniforms.uBlobs.value; let n = 0;
-    const put = (x: number, y: number, z: number, r: number) => { const gy = surfaceAt(world.ground, x, y), // the deck, ledge or lift it stands over, not the pit bed
-      h = Math.max(0, y - gy); if (n < slots.length && h < 3) slots[n++].set(x, gy, z, r / (1 + h * 0.3)); };
+    const put = (x: number, y: number, z: number, r: number) => { const gy = footing(world.level, x, y, game.lifts), // the deck, ledge or lift it stands over, not the pit bed
+      h = Math.max(0, y - gy); if (h < 3) slots[n++].set(x, gy, z, r / (1 + h * 0.3)); };
     if (on) {
       const gp = world.player.group.position; put(gp.x, gp.y, gp.z, 0.6);
       const cx = gp.x;
-      for (const e of [...crawlers.list, ...flyers.list].filter((e) => e.active && e.mesh.visible && e.s.mode !== 'dead' && Math.abs(e.mesh.position.x - cx) < 14).sort((a, b) => Math.abs(a.mesh.position.x - cx) - Math.abs(b.mesh.position.x - cx))) put(e.mesh.position.x, e.mesh.position.y, e.mesh.position.z, 0.95);
+      // Only foes within 14 m are gathered (a handful), the nearest placed first, until the slots are full.
+      blobNear.length = 0;
+      for (const L of [crawlers.list, flyers.list] as { active: boolean; mesh: THREE.Object3D; s: { mode: string } }[][]) for (const e of L) if (e.active && e.mesh.visible && e.s.mode !== 'dead' && Math.abs(e.mesh.position.x - cx) < 14) blobNear.push(e.mesh);
+      blobNear.sort((a, b) => Math.abs(a.position.x - cx) - Math.abs(b.position.x - cx));
+      for (const m of blobNear) { if (n >= slots.length) break; put(m.position.x, m.position.y, m.position.z, 0.95); }
     }
     for (let i = n; i < slots.length; i++) slots[i].w = 0;
   };
@@ -861,16 +868,19 @@ async function runBiome(): Promise<() => void> {
   const relightFx = new RelightFx(fx, scene, (x) => { const h = world.ground.height(x); return h < world.ground.killY(x) + 0.3 ? NaN : h; }, ({ forest: new THREE.Color(0.3, 0.48, 0.15), city: new THREE.Color(0.28, 0.42, 0.2), caverns: new THREE.Color(0.2, 0.42, 0.5), peaks: new THREE.Color(0.36, 0.44, 0.24), core: new THREE.Color(0.7, 0.36, 0.12) } as const)[biome]); // plants regrow: moss, weeds, glow-fronds, alpine grass, ember flowers
   const levelMotes: { id: string; x: number; y: number }[] = [];
   for (let i = 0; i < LEVEL_CHUNKS; i++) for (const x of world.level.chunk(i).motes) levelMotes.push({ id: `${biome === 'forest' ? '' : biome + ':'}m${x.toFixed(2)}`, x, y: world.level.height(x) + 1.1 });
-  // An older save's taken ids from a generator that placed a mote elsewhere (the one-metre spacing moved some): each
-  // id no current mote has marks the nearest untaken mote within 12 m taken, so a pickup is never paid twice.
+  // An older save's taken ids from the generator before the one-metre spacing (it put some motes elsewhere): each such
+  // id marks taken the nearest current mote that layout did not have (its replacement), then is dropped, so it is
+  // spent once. A mote both layouts share keeps its own id and is never a replacement.
   {
-    const pre = `${biome === 'forest' ? '' : biome + ':'}m`, ids = new Set(levelMotes.map((m) => m.id));
+    const pre = `${biome === 'forest' ? '' : biome + ':'}m`, ids = new Set(levelMotes.map((m) => m.id)), old = new Set<string>();
+    for (let i = 0; i < LEVEL_CHUNKS; i++) for (const x of world.level.chunk(i).legacyMotes) old.add(`${pre}${x.toFixed(2)}`);
+    const fresh = levelMotes.filter((m) => !old.has(m.id));
     for (const id of [...progression.taken]) {
       if (!id.startsWith(pre) || ids.has(id) || !/^-?\d+(\.\d+)?$/.test(id.slice(pre.length))) continue;
       const x = Number(id.slice(pre.length));
-      const near = levelMotes.filter((m) => !progression.taken.has(m.id) && Math.abs(m.x - x) < 12).sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0];
+      const near = fresh.filter((m) => !progression.taken.has(m.id) && Math.abs(m.x - x) < 30).sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0];
       if (near) progression.taken.add(near.id);
-      progression.taken.delete(id); // migrated once: kept, it would claim another mote on every load
+      progression.taken.delete(id);
     }
   }
   let fxNext = 0.4;
@@ -974,7 +984,7 @@ async function runBiome(): Promise<() => void> {
     if (!creditLabel && t > H + 9) { creditMake = () => fitLabel('Lumen   ·   made by light and hand   ·   thank you for playing', endSize() * 0.6, styleForLuminance(1), window.innerWidth); creditLabel = creditMake(); }
     if (creditLabel) { creditAlpha = Math.min(1, creditAlpha + dt * 0.5); creditLabel.alpha = creditAlpha * (1 - THREE.MathUtils.smoothstep(t, H + 17, H + 19)); ft.add(creditLabel, window.innerWidth / 2, window.innerHeight * 0.4); }
     if (t > H + 19 && !leaving) {
-      leaving = true; logEvent('ending'); veil.style.transition = 'opacity 1.5s ease-in'; veil.style.opacity = '1';
+      leaving = true; live.clear(); logEvent('ending'); veil.style.transition = 'opacity 1.5s ease-in'; veil.style.opacity = '1';
       later(() => { go(`${location.pathname}?${carry}seed=${seed}`); }, 1600);
     }
   }
@@ -1227,7 +1237,7 @@ async function runBiome(): Promise<() => void> {
     }
     const nearSh = shrines.some((sh) => sh.g.visible && Math.abs(sh.x - game.x) < 1.8);
     touch.update(running && !leaving, { pause: !endingActive(), dash: game.dashUnlocked, arc: game.arcLevel > 0, well: game.wellLevel > 0, time: game.dilateLevel > 0, nova: game.novaLevel > 0, interact: nearSh && !endingActive() },
-      { dash: dashReady(game.combat), arc: game.arcCd === 0, well: game.wellCd === 0 && !game.well, time: game.dilation.cd === 0, nova: game.nova.cd === 0 });
+      { dash: dashReady(game.combat, game.grounded), arc: game.arcCd === 0, well: game.wellCd === 0 && !game.well, time: game.dilation.cd === 0, nova: game.nova.cd === 0 });
     trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
     if (running) {
       for (const m of levelMotes) if (Math.abs(m.x - game.x) < 36 && !progression.taken.has(m.id)) motes.spawnLevel(m.id, m.x, m.y);
@@ -1317,7 +1327,7 @@ async function runBiome(): Promise<() => void> {
     tele.update(dt, [...cue, ...(game.boss && !game.boss.dead ? game.boss.zones().map((z) => ({ z, floor: game.boss!.floor })) : []), ...crawlers.zones()]);
     stepWhenClear();
     placeBlobs(!quality.moonShadow);
-    { const gp = world.player.group.position; worldUniforms.uHero.value.set(gp.x, gp.y + 1.0, gp.z, 0.5 + luminance); }
+    { const gp = world.player.group.position; worldUniforms.uHero.value.set(gp.x, gp.y + 1.0, gp.z, quality.moonShadow ? 0.5 + luminance : 0); /* 0: the low tier draws the cheap slate */ }
     post.motion(camera, frames < 3);
     post.composer.render();
     ft.render(renderer);

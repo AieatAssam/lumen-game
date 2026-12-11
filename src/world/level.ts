@@ -1,10 +1,22 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm2, mulberry32, valueNoise2D } from '../rng.ts';
-import type { Box } from './levelgen';
+import { LevelData, LEVEL_CHUNKS, type Box } from './levelgen';
 import type { Ground } from './terrain';
 export type { Box };
 
+/** The footing under a figure at (x, y): the terrain, or the highest generated block top (a bridge deck, a ledge) or
+ * lift at x at or below y + 0.4. Read from the level itself, so it holds wherever the streamed colliders stand. */
+export function footing(level: LevelData, x: number, y: number, lifts?: readonly { l: { cx: number; hx: number }; top: number }[]): number {
+  let h = level.height(x);
+  const i = LevelData.indexAt(x);
+  for (let j = Math.max(0, i - 1); j <= Math.min(LEVEL_CHUNKS - 1, i + 1); j++) for (const b of level.chunk(j).boxes) {
+    const top = b.cy + b.hy;
+    if (Math.abs(x - b.cx) <= b.hx && top <= y + 0.4 && top > h) h = top;
+  }
+  if (lifts) for (const L of lifts) if (Math.abs(x - L.l.cx) <= L.l.hx && L.top <= y + 0.4 && L.top > h) h = L.top;
+  return h;
+}
 /** Height feet stand on at x: the terrain, or the top of a loaded block whose top is at or below feetY + 0.4. */
 export function surfaceAt(ground: Ground, x: number, feetY: number): number {
   let h = ground.height(x);

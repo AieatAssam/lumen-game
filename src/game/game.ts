@@ -125,6 +125,8 @@ export class Game {
   private swarmT = 0;
   onPhoenix?: (x: number, y: number) => void;
   readonly nova = { level: 0, cd: 0, t: -1 };
+  /** Drop a Nova being gathered without bursting (focus lost: the release was not the player's). */
+  cancelNova(): void { if (this.nova.t >= 0) { this.nova.t = -1; this.onNova?.('cancel', this.x, this.y); } }
   get novaLevel(): number { return this.nova.level; }
   set novaLevel(v: number) { this.nova.level = v; }
   get novaT(): number { return this.nova.t; }

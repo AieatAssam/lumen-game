@@ -247,6 +247,7 @@ class Crawler {
     const pitch = this.pitch.step(pitchT, 90, 9, dt);
     const ride = this.ride.step(rideT, 120, s.mode === 'dead' ? 9 : 13, dt);
     this.u.uBend.value = this.bend.step(bendT, 80, 10, dt);
+    if (this.eyes) this.eyes.position.y = 0.05 - this.u.uBend.value * 0.56 * 0.56; // the body's bend (y -= bend x^2) at the eyes
     const face = this.faceS.step(s.dir, 160, 24, dt);
     this.face = face;
 

@@ -3,6 +3,7 @@ import RAPIER from '@dimforge/rapier2d-compat';
 import type { Physics } from '../game/physics';
 import { WELL, wellPull } from '../game/combat';
 import type { Ground } from '../world/terrain';
+import { footing } from '../world/level';
 import { crystalCluster } from '../world/caverns';
 import { mulberry32 } from '../rng';
 import { spawnParams, type Particles } from './particles';
@@ -58,7 +59,7 @@ export class WellFx {
   /** A well opened at (x, y): chips are torn from the floor around it. */
   cast(x: number, y: number, r: number): void {
     this.bodies.forEach((b, i) => {
-      const bx = x + (this.rng() * 2 - 1) * r * 0.95, by = this.ground.height(bx) + this.size[i] + 0.02;
+      const bx = x + (this.rng() * 2 - 1) * r * 0.95, by = footing(this.ground.level, bx, y) + this.size[i] + 0.02; // the deck or ledge under the well, not a pit bed
       b.setEnabled(true); b.setTranslation({ x: bx, y: by }, true); b.setLinvel({ x: 0, y: 2 + this.rng() * 3 }, true); b.setAngvel((this.rng() - 0.5) * 8, true);
       this.prev[i].set(bx, by, 0);
     });

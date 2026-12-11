@@ -79,11 +79,13 @@ export class LiveInput {
       this.queue.push({ menu: KEY_MENU[e.code], pause: BINDINGS.pause.keys.includes(e.code) });
     });
     addEventListener('keyup', (e) => this.down.delete(e.code));
-    addEventListener('blur', () => this.clear());
+    addEventListener('blur', () => { this.onBlur?.(); this.clear(); });
   }
 
   /** Every gamepad button-down edge (sound tries to start on it: some browsers allow that, others do not). */
   onPadEdge?: () => void;
+  /** Called as focus is lost, before the held keys are forgotten (a held charge must not read that as a release). */
+  onBlur?: () => void;
   /** Forget everything held or queued (focus lost, tab hidden). */
   clear(): void { this.down.clear(); this.tapped.clear(); this.fresh.clear(); this.queue = []; this.touch?.clear(); }
 

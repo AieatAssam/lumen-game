@@ -267,14 +267,20 @@ export function buildPeaks(seed: number): Peaks {
   { const p = new THREE.CylinderGeometry(0.06, 0.08, 1.4, 6); p.translate(0, 0.55, 0); p.deleteAttribute('uv'); band('post', p, wood, 60, true); }
   // Icicles hanging from the ledge's lip: a few tapered cones, tips down, shaded as ice (dark body; the hero's light and
   // the storm catch the rims and tips), not lit from within.
-  const ice = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.1, 0.13, 0.18), roughness: 0.08, metalness: 0 });
+  const ice = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.2, 0.25, 0.32), roughness: 0.08, metalness: 0 });
+  // A glancing rim: ice catches the storm light at its edges and tips, its body stays dark against the cliff.
+  ice.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      float iceRim = 1.0 - abs(dot(normal, normalize(vViewPosition)));
+      totalEmissiveRadiance += vec3(0.35, 0.5, 0.75) * pow(iceRim, 2.0) * 2.0;`);
+  };
   for (let v = 0; v < 2; v++) {
     const ir = mulberry32(seed + 77 + v), parts: THREE.BufferGeometry[] = [];
     for (let k = 0; k < 5; k++) {
-      const len = 0.15 + ir() * (k % 2 === 0 ? 0.55 : 0.25), c = new THREE.ConeGeometry(0.018 + ir() * 0.03, len, 8, 3, true);
+      const len = 0.25 + ir() * (k % 2 === 0 ? 0.65 : 0.3), c = new THREE.ConeGeometry(0.04 + ir() * 0.05, len, 8, 3, true);
       c.rotateX(Math.PI); c.translate((ir() - 0.5) * 0.6, -len / 2, (ir() - 0.5) * 0.15); c.deleteAttribute('uv'); parts.push(c);
     }
-    band(`icicle${v}`, mergeGeometries(parts)!, ice, 120, false);
+    bands.push({ key: `icicle${v}`, geo: mergeGeometries(parts)!, mat: ice, cap: 120, shadows: false, cull: true });
   }
 
 
@@ -303,7 +309,13 @@ export function buildPeaks(seed: number): Peaks {
       for (let x = d.x0 + ir() * 4; x < d.x1; x += range(ir, 3, 7)) {
         if (ir() < 0.4 || d.pits.some((p) => x > p.x0 - 0.5 && x < p.x1 + 0.5)) continue;
         for (let z = 2.3; z < 9; z += 0.2) {
-          if (g.groundY(x, z) - g.groundY(x, z + 0.4) > 0.3) { put(`icicle${Math.floor(ir() * 2)}`, { x, y: g.groundY(x, z) - 0.04, z: z + 0.1, s: range(ir, 0.7, 1.3), ry: range(ir, -0.3, 0.3) }); break; }
+          if (g.groundY(x, z) - g.groundY(x, z + 0.4) > 0.3) {
+            // Hung at the lip's front edge as the camera sees it: the face below slopes forward, so a cluster right at the
+            // break would hang inside the rock. Only where the face falls away under it (a metre down by then).
+            const top = g.groundY(x, z) - 0.03;
+            if (g.groundY(x, z + 0.75) < top - 1.0) put(`icicle${Math.floor(ir() * 2)}`, { x, y: top, z: z + 0.75, s: range(ir, 0.7, 1.3), ry: range(ir, -0.3, 0.3) });
+            break;
+          }
         }
       }
       // Rocks under snow on the strip's edges and in front, out of focus.

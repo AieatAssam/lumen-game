@@ -103,6 +103,8 @@ export interface ChunkData {
   landmarks: Landmark[];
   /** Mote positions (x) on open ground: two per chunk, from their own random salt. */
   motes: number[];
+  /** Where the generator before the one-metre spacing put this chunk's motes (old saves name them by those x). */
+  legacyMotes: number[];
   /** Gust zones (storm peaks): x spans where the gale gusts in its cycle (controller.ts GUST). */
   gusts: [number, number][];
   /** The core: rising and sinking platforms over lava channels, and gravity zones (x span, factor: <1 light, >1 heavy). */
@@ -148,7 +150,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
   const rng = chunkRng(seed, index, 1);
   const heights = new Float32Array(SAMPLES + 1);
   for (let k = 0; k <= SAMPLES; k++) heights[k] = base(x0 + k * STEP);
-  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], flyers: [], shards: [], striders: [], swarm: [], swarmFlyers: [], rest: null, landmarks: [], motes: [], gusts: [], lifts: [], gravity: [] };
+  const c: ChunkData = { index, x0, x1, section: 'rolling', difficulty: 0, heights, boxes: [], pits: [], features: [], crawlers: [], flyers: [], shards: [], striders: [], swarm: [], swarmFlyers: [], rest: null, landmarks: [], motes: [], legacyMotes: [], gusts: [], lifts: [], gravity: [] };
   const at = (u: number) => heights[Math.round(u / STEP)];
   const maxIn = (u0: number, u1: number) => { let m = -Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.max(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
   const minIn = (u0: number, u1: number) => { let m = Infinity; for (let k = Math.floor(u0 / STEP); k <= Math.ceil(u1 / STEP); k++) m = Math.min(m, heights[Math.min(SAMPLES, Math.max(0, k))]); return m; };
@@ -198,6 +200,18 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
         if (c.boxes.some((b) => Math.abs(x - b.cx) < b.hx + 0.6 && b.cy - b.hy < y + 0.4 && b.cy + b.hy > y - 0.4)) continue;
         if (c.motes.some((m) => Math.abs(m - x) < 1)) continue; // a metre apart: ids round x to 1 cm, two at 570.479 were one
         c.motes.push(x);
+        break;
+      }
+    }
+    // The same draws without the spacing rule: the layout older saves were written against.
+    const lrng = chunkRng(seed, index, 7); c.legacyMotes = [];
+    for (let n = 0; n < 2; n++) {
+      for (let tries = 0; tries < 12; tries++) {
+        const u = 4 + lrng() * (CHUNK - 8), x = x0 + u, y = at(u) + 1.1;
+        if (c.pits.some((p) => x > p.x0 - 1 && x < p.x1 + 1)) continue;
+        if (c.features.some(([a, b]) => x > a - 1 && x < b + 1)) continue;
+        if (c.boxes.some((b) => Math.abs(x - b.cx) < b.hx + 0.6 && b.cy - b.hy < y + 0.4 && b.cy + b.hy > y - 0.4)) continue;
+        c.legacyMotes.push(x);
         break;
       }
     }
