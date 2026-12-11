@@ -442,7 +442,9 @@ function buildPost(
   composer.addPass(volumetric);
 
   // 3. Depth of field on the play plane
-  const dof = new DepthOfFieldEffect(camera, { focusDistance, focusRange: 5, bokehScale: 3.5, resolutionScale: 0.5 });
+  // The caverns' mid-ground crystals sit 10-40 m back against dark rock: at the full bokeh they melted into flat cut-out
+  // cards filled with the kernel's tap pattern. A smaller disc there keeps them soft but faceted.
+  const dof = new DepthOfFieldEffect(camera, { focusDistance, focusRange: 5, bokehScale: biome === 'caverns' ? 1.8 : 3.5, resolutionScale: 0.5 });
   const dofPass = new EffectPass(camera, dof);
   composer.addPass(dofPass);
   dofPass.enabled = quality.dof;

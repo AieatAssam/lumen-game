@@ -259,7 +259,10 @@ const SURFACES: Record<SurfaceKind, string> = {
     lAlbedo = tint * 0.02;
     lRough = 0.05;
     lH = 0.0;
-    lEmit = refr * absorb * (1.0 - F) + tint * glow * (0.35 + 0.65 * pow(1.0 - NoV, 1.5));
+    // Each facet its own brightness (hashed from its flat normal), lit a little from above: a crystal reads as a cut
+    // prism at any distance, not a flat card of refracted haze.
+    float facet = 0.45 + 0.9 * fract(sin(dot(floor(N * 3.0 + 0.5), vec3(12.9898, 78.233, 37.719))) * 43758.5453) + 0.35 * max(N.y, 0.0);
+    lEmit = (refr * absorb * (1.0 - F) + tint * glow * (0.35 + 0.65 * pow(1.0 - NoV, 1.5))) * facet;
   `,
   // Storm-peak slate: dark blue-grey, layered and split along its bedding, wind-scoured streaks, with snow lying on
   // whatever faces up enough (drifted thicker in hollows, thinner on the windward lips) and rime on the steep faces.
