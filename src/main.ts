@@ -405,9 +405,24 @@ async function runBiome(): Promise<() => void> {
     phoenix: [new THREE.ConeGeometry(0.22, 0.55, 10), new THREE.Color(8, 2.2, 0.6)],
   };
   const upMat = (c: THREE.Color) => new THREE.MeshBasicMaterial({ color: c.clone().multiplyScalar(0.3), toneMapped: false }); // dim enough that bloom keeps the hue
+  // Each lies over a small stone plinth, the core in a soft halo of its colour inside two tilted orbit rings (it read as
+  // a bare floating primitive). The plinth stays, empty, once taken.
+  const upHalo = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d')!;
+    const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,0.9)'); g.addColorStop(0.3, 'rgba(255,255,255,0.25)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
+  })();
+  const upRing = new THREE.TorusGeometry(0.42, 0.006, 4, 56);
+  const plinthGeo = new THREE.CylinderGeometry(0.2, 0.3, 0.45, 7).translate(0, 0.22, 0);
+  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x3a3836, roughness: 0.9, flatShading: true });
   const pickups = (demo || fxMode ? [] : world.level.powerUps()).map((u) => {
-    const m = new THREE.Mesh(UP_LOOK[u.kind][0], upMat(UP_LOOK[u.kind][1]));
+    const c = UP_LOOK[u.kind][1], m = new THREE.Group();
+    m.add(new THREE.Mesh(UP_LOOK[u.kind][0], upMat(c)));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: upHalo, color: c.clone().multiplyScalar(0.12), blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    halo.scale.setScalar(1.6); m.add(halo);
+    for (const [rx, rz] of [[1.2, 0.3], [1.9, -0.5]]) { const r = new THREE.Mesh(upRing, upMat(c.clone().multiplyScalar(0.22))); r.rotation.set(rx, 0, rz); m.add(r); }
     m.position.set(u.x, world.level.height(u.x) + 1.2, 0); scene.add(m);
+    const plinth = new THREE.Mesh(plinthGeo, plinthMat); plinth.position.set(u.x, world.level.height(u.x) - 0.05, 0); plinth.castShadow = plinth.receiveShadow = true; scene.add(plinth);
     return { ...u, m };
   });
   // Power-ups last until the biome ends: held ones come back on Continue, and a taken pickup (Phoenix used too) stays taken.
