@@ -228,8 +228,11 @@ export class Player {
   private drawn: (THREE.Vector3 | null)[] = [null, null];
   /** Offset inertialisation per foot: the offset that keeps the drawn foot continuous through a jump in its target, which then decays. */
   private foff = [new THREE.Vector3(), new THREE.Vector3()]; private prevRel: (THREE.Vector3 | null)[] = [null, null]; private prevDrawn: (THREE.Vector3 | null)[] = [null, null]; private hipDrop = 0; private still = 0;
-  /** Per foot: its unfiltered speed against the body over the last two frames, and this frame's cap. */
-  private rawV = [[0, 0], [0, 0]]; readonly capNow = [0, 0];
+  /** Per foot: the walk and run clips' own swing since the last drawn frame (its peak speed per cycle, and the phase covered),
+   *  the last tick's rate, and this frame's cap. */
+  private cPeak = [0, 0]; private cDp = 0; private lastStep = [0, 0]; private capNow = [0, 0]; private ph0 = 0;
+  /** Per locomotion clip, per foot: the foot's speed in the clip against phase (m per cycle). */
+  private readonly swing = new Map<Clip, number[][]>();
   private readonly tm = new THREE.Matrix4();
   /** Drawn frames: sim time of the last one, its dt, and the body's ground speed over it. */
   private simT = 0; private simPrev = 0; private fT = NaN; private fdt = 0; private fspeed = 0; private fRx = NaN;
@@ -415,14 +418,16 @@ export class Player {
   /** Ground covered in one cycle of a locomotion clip: how far the planted (lower) foot travels back. */
   private strideOf(c: Clip): number {
     const a = this.actions.get(c)!, root = this.hero!, n = 240, T = a.getClip().duration;
-    const v = new THREE.Vector3(), feet: { x: number; y: number }[][] = [[], []];
+    const v = new THREE.Vector3(), feet: { x: number; y: number }[][] = [[], []], at: THREE.Vector3[][] = [[], []];
     a.setEffectiveWeight(1);
     for (let i = 0; i <= n; i++) {
       a.time = (i / n) * T; this.mixer!.update(0); root.updateMatrixWorld(true);
       this.invRoot.copy(root.matrixWorld).invert();
-      ['DEF-footL', 'DEF-footR'].forEach((b, k) => { this.rel(b, v); feet[k].push({ x: v.x, y: v.y }); });
+      ['DEF-footL', 'DEF-footR'].forEach((b, k) => { this.rel(b, v); feet[k].push({ x: v.x, y: v.y }); at[k].push(v.clone()); });
     }
     a.setEffectiveWeight(0); a.time = 0;
+    // Each foot's own speed in the clip against phase (m per cycle), for the foot filter's cap: from the clip alone.
+    this.swing.set(c, at.map((p) => p.slice(0, n).map((q, i) => q.distanceTo(p[i + 1]) * n)));
     // Ground speed of the clip = how fast a planted foot moves back: summed over the samples where a foot is down,
     // per unit of phase in contact. One cycle covers that speed times one whole phase.
     const low = Math.min(...feet.flat().map((s) => s.y));
@@ -449,6 +454,7 @@ export class Player {
     // stop would otherwise swing a planted foot across in a tick).
     const runK = this.runK = approach(this.runK, dashing ? 1 : sstep(v, 1.6, 3.8), dt / 0.4);
     // Cadence tops out at a sprint, and the stride holds through a dash streak: the body glides, the feet skim with it.
+    this.ph0 = this.phase;
     if (s.grounded) this.phase = frac(this.phase + (1 - this.dashK) * Math.min(v, TUNING.maxSpeed * 1.05) / (mix(this.walkDist, this.runDist, runK) * Math.cos(TURN)) * dt);
     for (const c of ['walk', 'run'] as Clip[]) { const a = this.actions.get(c)!; a.time = this.phase * a.getClip().duration; }
     const clip: Clip = want === 'loco' ? (runK > 0.5 ? 'run' : 'walk') : want;
@@ -469,6 +475,19 @@ export class Player {
     this.rest.forEach(([o], i) => { o.quaternion.copy(this.clipPose[i][0]); o.position.copy(this.clipPose[i][1]); });
     this.mixer!.update(dt);
     this.rest.forEach(([o], i) => { this.clipPose[i][0].copy(o.quaternion); this.clipPose[i][1].copy(o.position); });
+    // The walk and run clips' own foot speed this tick, from their tables at the phase covered and their weights: the cap
+    // never clips it. Nothing posed after the clips (the turn, the layers, the IK, the filter) can raise it.
+    const dp = frac(this.phase - this.ph0);
+    if (dp < 0.5) this.cDp += dp;
+    [0, 1].forEach((k) => {
+      let peak = 0;
+      for (let j = 0; j <= 4; j++) for (const c of ['walk', 'run'] as Clip[]) {
+        const tab = this.swing.get(c)?.[k]; if (!tab) continue;
+        peak = Math.max(peak, (this.weights.get(c) ?? 0) * tab[Math.floor(frac(this.ph0 + dp * j / 4) * tab.length) % tab.length]);
+      }
+      // Over the ticks since the last drawn frame: the highest speed at any phase covered, and the phase covered.
+      if (dp < 0.5) { this.cPeak[k] = Math.max(this.cPeak[k], peak); this.lastStep[k] = peak * dp / dt; }
+    });
   }
 
   /** Plants the model's feet. The pelvis drops to the lower foot's ground and sinks on a landing. A foot that touches down
@@ -652,7 +671,7 @@ export class Player {
       gm?.uniforms?.uInvGroup?.value.copy(g.root.matrix).invert(); // its light and its burn read the body where it fell
     }
     for (const L of this.lock) { L.on = false; L.wait = false; L.off.set(0, 0, 0); }
-    this.drawn = [null, null]; this.foff = [new THREE.Vector3(), new THREE.Vector3()]; this.prevRel = [null, null]; this.prevDrawn = [null, null]; this.rawV = [[0, 0], [0, 0]]; this.hipDrop = 0; this.fT = NaN; this.fRx = NaN;
+    this.drawn = [null, null]; this.foff = [new THREE.Vector3(), new THREE.Vector3()]; this.prevRel = [null, null]; this.prevDrawn = [null, null]; this.cPeak = [0, 0]; this.cDp = 0; this.lastStep = [0, 0]; this.hipDrop = 0; this.fT = NaN; this.fRx = NaN;
     this.facing = 1; this.form.value = 0; this.hurtT = 0; this.dashK = 0;
     if (!this.mixer) this.solve(p, this.skel);
     this.cloth.reset(this.clothBody(p), { ox: p.rx, oy: p.ry - CHAR_FOOT, facing: 1, turn: TURN });
@@ -925,13 +944,11 @@ export class Player {
     sides.forEach((side, i) => {
       const ank = new THREE.Vector3().setFromMatrixPosition(this.bones[`DEF-foot${side}`].matrixWorld); anks.push(ank);
       const rel = ank.clone().sub(body), pr = this.prevRel[i], off = this.foff[i];
-      // The cap never clips the clip's own steady motion (a run's swing outpaces the rule): it is at least 1.15 x the unfiltered
-      // foot's speed carried on from the two frames before (last frame's, or its trend if rising), so only a jump out of line
-      // with them (a transition) is absorbed. A spike last frame is not carried on.
-      const [v1, v2] = this.rawV[i], clipV = v1 > 2 * v2 + 1 ? v2 : Math.max(v1, 2 * v1 - v2);
-      const cap = this.capNow[i] = Math.max(footCap(this.fspeed, this.fdt), 1.15 * clipV * this.fdt);
+      // The cap never clips the clips' own foot motion (a run's swing outpaces the rule): at least 1.15 x their speed this
+      // tick, from the clips alone, so only a transition's jump is absorbed.
+      const clipStep = this.cDp > 0 ? this.cPeak[i] * this.cDp : this.lastStep[i] * this.fdt; // a frame with no tick in it: the last tick's rate
+      const cap = this.capNow[i] = Math.max(footCap(this.fspeed, this.fdt), 1.15 * clipStep);
       if (pr && this.fdt > 0) {
-        this.rawV[i] = [rel.distanceTo(pr) / this.fdt, this.rawV[i][0]];
         let moved = 0;
         if (this.lock[i].on) { off.x = 0; off.z = 0; } else {
           const dl = rel.clone().sub(pr), n = dl.length();
@@ -981,6 +998,7 @@ export class Player {
       }
       if (!this.prevDrawn[i] || this.fdt > 0) this.prevDrawn[i] = ank.clone().sub(body).add(off);
     });
+    if (this.fdt > 0) { this.cPeak = [0, 0]; this.cDp = 0; } // the next frame takes the ticks after this one
     this.group.updateMatrixWorld(true);
   }
 

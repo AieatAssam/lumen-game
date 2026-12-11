@@ -21,16 +21,18 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
-const mod = await import(process.env.PLAYER_FILE ? `../src/render/${process.env.PLAYER_FILE}` : '../src/render/player.ts'); const { Player } = mod; const footCap = (v: number, dt: number) => (2.5 + Math.min(v, 4.3)) * dt; // the review's rule
+const mod = await import(process.env.PLAYER_FILE ? `../src/render/${process.env.PLAYER_FILE}` : '../src/render/player.ts'); const { Player } = mod;
 import { CHAR_FOOT } from '../src/game/physics.ts';
 import { TUNING } from '../src/game/controller.ts';
 import { COMBAT } from '../src/game/combat.ts';
 import { runtime } from '../src/render/quality.ts';
+import { swingTable, allowedStep } from './hero-swing.ts';
 
 const load = (file: string) => { const buf = readFileSync(new URL(`../public/models/${file}`, import.meta.url));
   return new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((res, rej) =>
     new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '', res as never, rej)); };
 const gltf = await load('hero.glb'), gltfLow = await load('hero-low.glb');
+const swingHigh = swingTable(gltf), swingLow = swingTable(gltfLow);
 
 type Internals = { bones: Record<string, THREE.Object3D>; lock: { on: boolean }[]; model: THREE.Object3D; modelY: number };
 const bad: string[] = [];
@@ -115,7 +117,7 @@ for (const [sc, hz] of runs) {
   const foot = (k: number) => { player.group.updateMatrixWorld(true); return new THREE.Vector3().setFromMatrixPosition(P.bones[k ? 'DEF-footR' : 'DEF-footL'].matrixWorld); };
   let x = 0, px = 0, jump = 0, swing = 0, over = -1, squat = 0, last: THREE.Vector3[] | null = null, lastRel: THREE.Vector3[] | null = null, lastRoot: THREE.Vector3 | null = null, lastX = 0, wasAir = false, y = CHAR_FOOT, vy = 0;
   const H = (P as any).hero as THREE.Object3D, inv = new THREE.Matrix4(), fdt = 1 / hz;
-  const anchor: (THREE.Vector3 | null)[] = [null, null]; let drift = 0;
+  const anchor: (THREE.Vector3 | null)[] = [null, null]; let drift = 0, lastPhase = 0, lastW: Record<string, number> = { walk: 0, run: 0 };
   player.reset(0);
   for (let i = 0; i < sc.ticks; i++) {
     const t = i * dt, v = sc.vx(t); px = x; x += v * dt;
@@ -143,14 +145,15 @@ for (const [sc, hz] of runs) {
       // An unplanted foot (swinging, released, in the air; no exclusions): its motion relative to the body is within the
       // offset-inertialisation cap for this frame, at the body's own speed, plus 1 cm.
       if (lastRel && lastRoot) {
-        const body = Math.abs(root.x - lastRoot.x), capR = footCap(body / fdt, fdt) + 0.01; // the review's rule; the clip's own steady speed may raise it (the player's capNow)
-        for (const k of [0, 1]) if (!P.lock[k].on) { const d = rel[k].distanceTo(lastRel[k]), cap = Math.max(capR, ((P as any).capNow?.[k] ?? 0) + 0.01); swing = Math.max(swing, d); over = Math.max(over, d - cap); }
+        // The limit is the check's own (scripts/hero-swing.ts): the review's rule, or the clips' own foot speed at the phase covered.
+        const body = Math.abs(root.x - lastRoot.x), A = P as any, wt = (c: string) => Math.max(lastW[c], A.weights.get(c) ?? 0);
+        for (const k of [0, 1]) if (!P.lock[k].on) { const d = rel[k].distanceTo(lastRel[k]), cap = allowedStep(sc.low ? swingLow : swingHigh, k, lastPhase, A.phase, { walk: wt('walk'), run: wt('run') }, body / fdt, fdt) + 0.01; swing = Math.max(swing, d); over = Math.max(over, d - cap); }
       }
       for (const k of [0, 1]) { // a creep's planted feet hold (its swing is slower than the threshold)
         if (P.lock[k].on) { anchor[k] ??= f[k]; drift = Math.max(drift, Math.hypot(f[k].x - anchor[k]!.x, f[k].z - anchor[k]!.z)); } else anchor[k] = null;
       }
     }
-    lastRel = rel; lastRoot = root;
+    lastRel = rel; lastRoot = root; lastPhase = (P as any).phase; lastW = { walk: (P as any).weights.get('walk') ?? 0, run: (P as any).weights.get('run') ?? 0 };
     last = f; lastX = bx;
   }
   const line = `${sc.name}${sc.low ? ' (Low)' : ''} ${hz} Hz: planted foot step ${(jump * 100).toFixed(1)} cm, unplanted ${(swing * 100).toFixed(1)} cm (${(Math.max(0, over) * 100).toFixed(1)} over the cap), squat ${(squat * 100).toFixed(1)} cm, planted drift ${(drift * 100).toFixed(1)} cm`;

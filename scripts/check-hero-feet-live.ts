@@ -19,15 +19,15 @@ import type { RawInput } from '../src/game/input.ts';
 import { LevelStream } from '../src/world/stream.ts';
 import { forestDressing, type StreamAssets } from '../src/world/forestDressing.ts';
 import { runtime } from '../src/render/quality.ts';
+import { swingTable, allowedStep } from './hero-swing.ts';
 
 const mod = await import(process.env.PLAYER_FILE ? `../src/render/${process.env.PLAYER_FILE}` : '../src/render/player.ts');
 const { Player } = mod;
-// The review's rule, fixed here (not read from the code under test): 2.5 m/s plus the body's speed up to a run, not a dash.
-const footCap = (v: number, dt: number) => (2.5 + Math.min(v, 4.3)) * dt;
 const load = (file: string) => { const buf = readFileSync(new URL(`../public/models/${file}`, import.meta.url));
   return new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((res, rej) =>
     new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '', res as never, rej)); };
 const gltf = { high: await load('hero.glb'), low: await load('hero-low.glb') };
+const swing = { high: swingTable(gltf.high), low: swingTable(gltf.low) };
 await initRapier();
 
 const SWEEP = Number(process.env.SWEEP ?? 200), ONLY = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
@@ -57,13 +57,13 @@ for (const tier of ['high', 'low'] as const) for (const hz of [60, 30]) {
   const a: StreamAssets = { ash: m, bark: m, rock: m, blockRock: m, trees: [gm, gm, gm, gm], rocks: [gm], stump: gm, emberTree: gm, brazier: gm, lamp: gm };
   const stream = new LevelStream(level, ground, g.phys, forestDressing(a)); stream.update(START_X); stream.flush();
   g.dashUnlocked = true;
-  const P = player as unknown as { bones: Record<string, THREE.Object3D>; hero: THREE.Object3D; lock: { on: boolean; wait: boolean }[]; capNow?: number[]; foff?: THREE.Vector3[]; cur: { turn: number } };
+  const P = player as unknown as { bones: Record<string, THREE.Object3D>; hero: THREE.Object3D; lock: { on: boolean; wait: boolean }[]; phase: number; weights: Map<string, number>; foff?: THREE.Vector3[]; cur: { turn: number } };
   const worst = new Map<string, { over: number; d: number; drift: number; line: string }>();
   for (let n = 0; n < SWEEP; n++) for (const c of cases()) {
     if (ONLY && !ONLY.test(c.name)) continue;
     g.respawn(START_X + 2);
     for (let i = 0; i < 30; i++) g.render(g.advance(1 / hz, () => N)); // settle, standing
-    let foffSum = 0, foffMax = 0, planted = 0, frames = 0, driftAt = '', t = 0, prevRel: THREE.Vector3[] | null = null, prevRoot: THREE.Vector3 | null = null, over = -1, dmax = 0, drift = 0, at = '';
+    let prevW = { walk: P.weights.get('walk') ?? 0, run: P.weights.get('run') ?? 0 }, prevPhase = P.phase, foffSum = 0, foffMax = 0, planted = 0, frames = 0, driftAt = '', t = 0, prevRel: THREE.Vector3[] | null = null, prevRoot: THREE.Vector3 | null = null, over = -1, dmax = 0, drift = 0, at = '';
     const anchor: (THREE.Vector3 | null)[] = [null, null], wasOn = [false, false];
     const start = g.simTime;
     while (g.simTime - start < c.secs) {
@@ -73,17 +73,17 @@ for (const tier of ['high', 'low'] as const) for (const hz of [60, 30]) {
       const ank = [0, 1].map((k) => new THREE.Vector3().setFromMatrixPosition(P.bones[k ? 'DEF-footR' : 'DEF-footL'].matrixWorld));
       const rel = ank.map((v) => v.clone().sub(root));
       if (prevRel && prevRoot) {
-        const fdt = 1 / hz, capR = footCap(Math.abs(root.x - prevRoot.x) / fdt, fdt) + 0.01; // the review's rule; the clip's own steady speed may raise it (the player's capNow)
+        const fdt = 1 / hz, w = { walk: Math.max(prevW.walk, P.weights.get('walk') ?? 0), run: Math.max(prevW.run, P.weights.get('run') ?? 0) }; // the weights over the frame's ticks
         for (const k of [0, 1]) {
           const on = P.lock[k].on;
-          if (!on) { const d = rel[k].distanceTo(prevRel[k]), cap = Math.max(capR, (P.capNow?.[k] ?? 0) + 0.01); dmax = Math.max(dmax, d); if (d - cap > over) { over = d - cap; at = `t=${t.toFixed(3)} ${k ? 'R' : 'L'} ${(d * 100).toFixed(1)} cm vs cap ${(cap * 100).toFixed(1)}, body ${((root.x - prevRoot.x) * 100).toFixed(1)} cm, ankle ${((ank[k].x - (prevRel[k].x + prevRoot.x)) * 100).toFixed(1)} cm x, y ${(ank[k].y * 100).toFixed(0)}, was ${wasOn[k] ? 'planted' : 'free'}${P.lock[k].wait ? ' wait' : ''}, off ${((P.foff?.[k].length() ?? 0) * 100).toFixed(1)} cm, turn ${P.cur.turn.toFixed(2)}`; } }
+          if (!on) { const d = rel[k].distanceTo(prevRel[k]), cap = allowedStep(swing[tier], k, prevPhase, P.phase, w, Math.abs(root.x - prevRoot.x) / fdt, fdt) + 0.01; dmax = Math.max(dmax, d); if (d - cap > over) { over = d - cap; at = `t=${t.toFixed(3)} ${k ? 'R' : 'L'} ${(d * 100).toFixed(1)} cm vs cap ${(cap * 100).toFixed(1)}, body ${((root.x - prevRoot.x) * 100).toFixed(1)} cm, ankle ${((ank[k].x - (prevRel[k].x + prevRoot.x)) * 100).toFixed(1)} cm x, y ${(ank[k].y * 100).toFixed(0)}, was ${wasOn[k] ? 'planted' : 'free'}${P.lock[k].wait ? ' wait' : ''}, off ${((P.foff?.[k].length() ?? 0) * 100).toFixed(1)} cm, turn ${P.cur.turn.toFixed(2)}`; } }
           if (on) { if (!wasOn[k]) anchor[k] = ank[k].clone(); const dr = Math.hypot(ank[k].x - anchor[k]!.x, ank[k].z - anchor[k]!.z); if (dr > drift) { drift = dr; driftAt = `t=${t.toFixed(3)} ${k ? 'R' : 'L'} turn ${P.cur.turn.toFixed(2)}`; } }
           wasOn[k] = on;
         }
       }
       if (t > 1.5) { frames += 2; planted += +P.lock[0].on + +P.lock[1].on; }
       if (process.env.FOFF && t > 1.5 && c.name === 'steady run') for (const k of [0, 1]) { const o = P.foff?.[k].length() ?? 0; foffSum += o; foffMax = Math.max(foffMax, o); }
-      prevRel = rel; prevRoot = root; t += 1 / hz;
+      prevRel = rel; prevRoot = root; prevPhase = P.phase; prevW = { walk: P.weights.get('walk') ?? 0, run: P.weights.get('run') ?? 0 }; t += 1 / hz;
     }
     const key = c.name, w = worst.get(key);
     const line = `${c.name} ${tier} ${hz} Hz: worst unplanted ankle ${(dmax * 100).toFixed(1)} cm/frame, ${(Math.max(0, over) * 100).toFixed(1)} cm over the cap (${at}), planted drift ${(drift * 100).toFixed(1)} cm${drift >= 0.03 ? ` (${driftAt})` : ''}`;
