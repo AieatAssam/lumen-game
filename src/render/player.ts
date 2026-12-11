@@ -340,11 +340,12 @@ export class Player {
     e += 6.0 * (1.0 - smoothstep(0.0, 0.12, front)) * step(uForm, 0.999);
     // The head is true shadow inside the hood, as dark as the lining: nothing of the body's light, only a faint warm rim at the chin.
     float hm = smoothstep(0.15, 0.6, vHead);
-    // Hands and feet thin out: their light fades towards the tips.
-    float xt = smoothstep(0.2, 0.95, vExt);
-    e *= 1.0 - 0.75 * xt;
+    // Hands and feet thin into soft light: flat, a little dimmer and warmer, with no shading to pick out knuckles or toes.
+    float xt = smoothstep(0.1, 0.8, vExt);
+    e = mix(e, 0.75, xt);
     e *= 1.0 - 0.95 * hm; c *= 1.0 - 0.9 * hm;
     c = mix(c, vec3(1.0, 0.9, 0.62), 0.3);
+    c = mix(c, vec3(1.0, 0.82, 0.55), 0.5 * xt);
     gl_FragColor = vec4(c * e * edge * (1.0 - hm) + vec3(1.0, 0.8, 0.5) * 0.08 * hm * pow(1.0 - f, 3.0) * (1.0 - smoothstep(uNeckY + 0.04, uNeckY + 0.12, vL.y))`);
     const mat = new THREE.ShaderMaterial({ uniforms: { ...this.coreUniforms, uNeckY: this.neckY, uForm: this.form, uHeadBone: { value: -1 }, uExt: { value: [-1, -1, -1, -1, -1, -1] } }, vertexShader: HERO_VERT, fragmentShader: frag });
     new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load(new URL(this.low ? 'models/hero-low.glb' : 'models/hero.glb', document.baseURI).href,

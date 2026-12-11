@@ -21,7 +21,7 @@ const ITER = 10;
 // The game's gravity is a stylised 36 m/s² rising and 58 falling. Cloth under real gravity would float up
 // against a body falling that fast, so it uses a weight between the two: it hangs while the body rises and
 // lifts a little in a fall.
-const GRAVITY = 44;
+const GRAVITY = 44, GRAVITY_FALL = 54, FALL_LIFT = 0.4;
 // Share of the body's own motion the cloth resists by inertia. Heavy wool lined against the body is dragged
 // along by it more than a free sheet would be; this keeps a wall jump from throwing the skirt into folds.
 const INERTIA = 0.65;
@@ -166,7 +166,9 @@ export class Cloth {
     const dx = frame.ox - this.lastOx, dy = frame.oy - this.lastOy;
     this.lastOx = frame.ox; this.lastOy = frame.oy;
     const dCur = new THREE.Vector3(f * dx * cT, dy, f * dx * sT).multiplyScalar(INERTIA);
-    const g = GRAVITY * dt * dt;
+    // In a fall the cloth weighs nearly what the body does and the air lifts it less, so it flutters up at the hem
+    // instead of billowing over the head.
+    const falling = dy < 0, g = (falling ? GRAVITY_FALL : GRAVITY) * dt * dt, flowY = falling ? FALL_LIFT : 1;
     const X = this.x, P = this.p, v = new THREE.Vector3();
     for (let i = 0; i < this.n; i++) {
       const o = i * 3;
@@ -181,7 +183,7 @@ export class Cloth {
       const vz = (X[o + 2] - P[o + 2]) * K_REL + this.dPrev.z * K_AIR - dCur.z;
       P[o] = X[o]; P[o + 1] = X[o + 1]; P[o + 2] = X[o + 2];
       const h = this.hang[i] * FLOW / INERTIA; // dCur is the scaled displacement
-      X[o] += vx - dCur.x * h; X[o + 1] += vy - dCur.y * h; X[o + 2] += vz - dCur.z * h;
+      X[o] += vx - dCur.x * h; X[o + 1] += vy - dCur.y * h * flowY; X[o + 2] += vz - dCur.z * h;
       const k = Math.min(0.5, this.shape[i] * body.shapeK);
       if (k > 0) {
         this.target(i, body, v);
