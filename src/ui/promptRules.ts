@@ -97,7 +97,7 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'heavy', when: (c) => c.gravNear === 'heavy', done: 'heavy', text: () => 'Where the cinders fall the core pulls hard: short hops only' },
   // With the boss down, the exit clue outranks the shrine lessons (they come back in the next biome).
   { id: 'mote', when: (c) => c.nearMote && !c.seen.has('mote') && !c.exitOpen, done: 'mote', text: () => 'Gather the light: walk into the motes' },
-  { id: 'shrine', when: (c) => c.nearShrine && c.seen.has('mote') && !c.seen.has('shrine') && !c.exitOpen, done: 'shrine', text: (d) => d === 'touch' ? 'Tap Kindle to kindle the shrine' : `${actionKeys('interact', d)}   kindle the shrine` },
+  { id: 'shrine', when: (c) => c.nearShrine && c.seen.has('mote') && !c.seen.has('shrine') && !c.exitOpen, done: 'shrine', text: (d) => d === 'touch' ? 'Walk up to the shrine, then tap Kindle' /* the button shows only within reach */ : `${actionKeys('interact', d)}   kindle the shrine` },
   { id: 'upgrade', when: (c) => c.affordable && c.seen.has('shrine') && !c.seen.has('upgrade') && !c.exitOpen, done: 'upgrade', text: () => 'Motes can buy light: spend them at a shrine' },
   { id: 'exit', when: (c) => !!c.exitOpen, done: 'exit', text: () => 'The way on is open: keep going east  →' },
 ];

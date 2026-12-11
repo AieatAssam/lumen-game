@@ -80,7 +80,12 @@ export class LiveInput {
     });
     addEventListener('keyup', (e) => this.down.delete(e.code));
     addEventListener('blur', () => { this.onBlur?.(); this.clear(); });
-    addEventListener('gamepaddisconnected', () => { this.onBlur?.(); this.clear(); }); // a pad pulled mid-hold: no release either
+    // A pad pulled out: only its own state goes. A charge held on it is cancelled (it can never be released); held
+    // keys and touches stay, and its cached buttons are forgotten so a press after a reconnect is a fresh edge.
+    addEventListener('gamepaddisconnected', () => {
+      if (this.device === 'gamepad') this.onBlur?.();
+      this.padPrev.clear(); this.anyPrev.length = 0;
+    });
   }
 
   /** Every gamepad button-down edge (sound tries to start on it: some browsers allow that, others do not). */

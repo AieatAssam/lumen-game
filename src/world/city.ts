@@ -401,10 +401,13 @@ export function buildCity(seed: number): City {
         put(`nearIron${k}`, { x, y: Math.floor(gy / FLOOR) * FLOOR, z, s: 1, ry: 0 });
         // Most doors lit (by place, not the stream's rng: the street's layout stays as it was).
         if (b.door !== undefined && Math.sin(x * 12.9898) * 43758.5 % 1 > -0.4) {
-          // At the street, not the block's footing: blocks sit on the storey grid, often a storey below the pavement.
-          const dx = x + b.door, sy = Math.max(Math.floor(gy / FLOOR) * FLOOR, g.groundY(dx + 0.6, z + 0.5) - 0.05);
-          put('doorLight', { x: dx, y: sy, z, s: 1, ry: 0 });
-          put('doorSpill', { x: dx, y: g.groundY(dx + 0.6, z + 1.5), z, s: 1, ry: 0 });
+          // In the door's own frame, at the block's footing on the storey grid. A footing sunk below the pavement keeps
+          // its door dark: a hall painted over the wall above the frame read as a sticker.
+          const dx = x + b.door, fy = Math.floor(gy / FLOOR) * FLOOR, street = g.groundY(dx + 0.6, z + 0.5);
+          if (street - fy < 0.4) {
+            put('doorLight', { x: dx, y: fy, z, s: 1, ry: 0 });
+            put('doorSpill', { x: dx, y: g.groundY(dx + 0.6, z + 1.5), z, s: 1, ry: 0 });
+          }
         }
         x += b.w + COL * Math.floor(rng() * 2);
       }

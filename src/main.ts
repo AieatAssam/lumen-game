@@ -417,9 +417,11 @@ async function runBiome(): Promise<() => void> {
   })();
   const upHaloGeo = new THREE.PlaneGeometry(1.6, 1.6);
   const upRing = new THREE.TorusGeometry(0.42, 0.006, 4, 56);
-  const plinthGeo = new THREE.CylinderGeometry(0.34, 0.4, 0.08, 9).translate(0, -0.035, 0); // a floor inlay, 0.5 cm proud: the soles pass over it
+  const plinthGeo = new THREE.CylinderGeometry(0.34, 0.4, 0.08, 9).translate(0, -0.04, 0); // a floor inlay, its top at the origin
   const plinths: THREE.Mesh[] = []; // dropped by a step down to Low, as a fresh Low load never makes them
   const plinthMat = world.stone;
+  // 1 cm over the highest rendered ground under its top (the terrain mesh rises and falls across the 0.7 m disc).
+  const inlayY = (x: number): number => { let m = -Infinity; for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) m = Math.max(m, world.ground.groundY(x + i * 0.17, j * 0.17)); return m + 0.01; };
   const pickups = (demo || fxMode ? [] : world.level.powerUps()).map((u) => {
     const c = UP_LOOK[u.kind][1], m = new THREE.Group();
     m.add(new THREE.Mesh(UP_LOOK[u.kind][0], upMat(c)));
@@ -428,7 +430,7 @@ async function runBiome(): Promise<() => void> {
     m.add(halo);
     for (const [rx, rz] of [[1.2, 0.3], [1.9, -0.5]]) { const r = new THREE.Mesh(upRing, upMat(c.clone().multiplyScalar(0.22))); r.rotation.set(rx, 0, rz); m.add(r); }
     m.position.set(u.x, world.level.height(u.x) + 1.2, 0); scene.add(m);
-    if (quality.moonShadow) { const plinth = new THREE.Mesh(plinthGeo, plinthMat); plinth.position.set(u.x, world.level.height(u.x), 0); plinth.receiveShadow = true; scene.add(plinth); plinths.push(plinth); } // not on the low tier: a draw it can spare
+    if (quality.moonShadow) { const plinth = new THREE.Mesh(plinthGeo, plinthMat); plinth.position.set(u.x, inlayY(u.x), 0); plinth.receiveShadow = true; scene.add(plinth); plinths.push(plinth); } // not on the low tier: a draw it can spare
     return { ...u, m };
   });
   // Power-ups last until the biome ends: held ones come back on Continue, and a taken pickup (Phoenix used too) stays taken.
@@ -556,7 +558,7 @@ async function runBiome(): Promise<() => void> {
   touch.onCancel = () => game.interrupt();
   touch.onTouch = () => { live.device = 'touch'; if (music.state !== 'running') music.start(); };
   // After leaving a menu, input held from before is ignored until every control is released (no accidental jump).
-  let gate = fresh; // a fresh run (Start Over confirmed): the confirming press may still be held
+  let gate = fresh || q.has('gate'); // a fresh run (Start Over confirmed) or a Continue reload: the confirming press may still be held
   /** This biome's scripted boss fighter (checks, captures, and the playtest agent's fights). */
   const bossInput = (t: number): RawInput => {
     const f = Math.round(t * 60), n = game.nova;
@@ -627,6 +629,8 @@ async function runBiome(): Promise<() => void> {
   // Review 24: every title action first re-reads the stored run. Newer than the menu's snapshot (another tab saved
   // since): the title is rebuilt from it instead of acting on, or writing, the old one.
   const rebuildTitle = (): void => { logEvent('titleStale'); go(`${location.pathname}?${carry}seed=${seed}`); };
+  /** Quality changed on the title: the scene in memory was built for another tier, so a start loads afresh. */
+  const tierChanged = (): boolean => !urlTier && (tierSetting() === 'auto' ? autoTier() ?? runtime.tier : tierSetting()) !== runtime.tier;
   const titleStale = (): boolean => { if (started) return false; const on = storedRun(); if (on && on.rev > titleRev) { rebuildTitle(); return true; } return false; };
   const menu = new Menu(ft, ui, music, {
     blocked: () => endingActive(),
@@ -645,14 +649,14 @@ async function runBiome(): Promise<() => void> {
     newGame: () => {
       if (titleStale()) return;
       // A loaded run is replaced: clear it and load a fresh forest.
-      if (saved || biome !== 'forest' || seed !== urlSeed) { go(`${location.pathname}?${carry}seed=${urlSeed}&menu=0&fresh=1`); return; }
+      if (saved || biome !== 'forest' || seed !== urlSeed || tierChanged()) { go(`${location.pathname}?${carry}seed=${urlSeed}&menu=0&fresh=1`); return; }
       started = true; menu.close(); gate = true; save();
     },
     continueGame: () => {
       if (titleStale()) return;
       // Quality changed on the title: the scene was built for the old tier, so Continue loads the run afresh on the new one.
-      const want = tierSetting() === 'auto' ? autoTier() ?? runtime.tier : tierSetting();
-      if (!urlTier && want !== runtime.tier) { go(`${location.pathname}?${carry}seed=${seed}&menu=0`); return; }
+      // gate=1: the confirming press may still be held after the reload. The hash keeps a #run= handed over in the URL.
+      if (tierChanged()) { go(`${location.pathname}?${carry}seed=${seed}&menu=0&gate=1${location.hash}`); return; }
       started = true; menu.close(); gate = true;
     },
     canNewGamePlus: () => !!saved?.done,
@@ -736,7 +740,7 @@ async function runBiome(): Promise<() => void> {
     const put = (x: number, y: number, z: number, r: number, feet?: number) => { const gy = feet ?? footing(world.level, x, y, game.lifts),
       h = Math.max(0, y - gy); if (h < 3) slots[n++].set(x, gy, z, r / (1 + h * 0.3)); };
     if (on) {
-      const gp = world.player.group.position; put(gp.x, gp.y, gp.z, 0.6, game.grounded ? game.y - CHAR_FOOT : undefined);
+      const gp = world.player.group.position; put(gp.x, gp.y, gp.z, 0.6, game.phys.contacts.grounded ? game.y - CHAR_FOOT : undefined);
       const cx = gp.x;
       // Only foes within 14 m are gathered (a handful), the nearest placed first, until the slots are full.
       blobNear.length = 0;
@@ -755,7 +759,9 @@ async function runBiome(): Promise<() => void> {
   /** A cheaper tier, now, without a reload: the passes it drops go off, the shadows it drops stop (the moon's map
    * shrinks); fog resolution and SSR materials follow at the next load, when the stored automatic tier is read. */
   function stepTier(to: Tier): void {
-    if (to === 'low') for (const p of plinths.splice(0)) scene.remove(p);
+    // The Forest's near ground keeps the shape it was built with: its Low variant (steeper, cheaper) needs a rebuild of
+    // the terrain and its colliders, so a live step down saves the rest and takes it on the next load.
+    if (to === 'low' && plinths.length) { for (const p of plinths.splice(0)) scene.remove(p); plinthGeo.dispose(); }
     Object.assign(quality, QUALITY[to]); // post.motion() and every other reader see the new tier from this frame on
     post.passes.normal.enabled = post.passes.ssao.enabled = quality.ssao && runtime.caps.float32;
     post.passes.dof.enabled = quality.dof; post.passes.motion.enabled = quality.motionBlur;
@@ -1335,7 +1341,7 @@ async function runBiome(): Promise<() => void> {
     tele.update(dt, [...cue, ...(game.boss && !game.boss.dead ? game.boss.zones().map((z) => ({ z, floor: game.boss!.floor })) : []), ...crawlers.zones()]);
     stepWhenClear();
     placeBlobs(!quality.moonShadow);
-    { const gp = world.player.group.position; worldUniforms.uHero.value.set(gp.x, gp.y + 1.0, gp.z, quality.moonShadow ? 0.5 + luminance : 0); /* 0: the low tier draws the cheap slate */ }
+    { const gp = world.player.group.position; worldUniforms.uHero.value.set(gp.x, gp.y + 1.0, gp.z, quality.moonShadow ? 0.5 + luminance : 0); if (game.phys.contacts.grounded) worldUniforms.uLip.value = game.y - CHAR_FOOT; /* 0: the low tier draws the cheap slate */ }
     post.motion(camera, frames < 3);
     post.composer.render();
     ft.render(renderer);

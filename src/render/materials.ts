@@ -32,6 +32,8 @@ export const worldUniforms = {
   /** Low tier: xyz a figure's feet on the ground, w the shadow's radius (0: unused). The fog composite darkens there. */
   /** The hero's light: xyz its position, w its strength (rock faces near it take a faint warm rim). */
   uHero: { value: new THREE.Vector4() },
+  /** The ground the hero last stood on (held through a jump): where the cliff under the ledge begins. */
+  uLip: { value: 0 },
   uBlobs: { value: Array.from({ length: BLOB_SLOTS }, () => new THREE.Vector4()) },
 };
 
@@ -271,7 +273,7 @@ const SURFACES: Record<SurfaceKind, string> = {
     // where a bed juts, so the face reads as layered rock instead of one dark slab.
     float face = smoothstep(0.55, 0.9, side);
     // Cold bounce off the cloud sea below: the key light is behind the ledge, so without it the face is unlit black.
-    float below = smoothstep(0.05, 0.6, uHero.y - 1.0 - vLWorld.y); // the cliff under the ledge (from just under the lip), not rocks standing on it
+    float below = smoothstep(0.05, 0.6, uLip - vLWorld.y); // the cliff under the ledge (from just under the lip), not rocks standing on it
     // The bounce reaches any slope, not only the steep beds: the cliff's top metres lean back toward the ledge (side ~0.3).
     float wall = smoothstep(0.12, 0.45, side) * below;
     if (uHero.w > 0.0) { // uHero.w is 0 on the low tier: the beds and the hero's rim are skipped there, the bounce kept flat
@@ -359,6 +361,7 @@ uniform vec3 uEmberColor, uSodium;
 uniform float uWindows;
 uniform vec4 uRelit[${RELIT_SLOTS}];
 uniform vec4 uHero;
+uniform float uLip;
 uniform vec3 uRelitColor;
 uniform vec4 uCaustic;
 uniform vec3 uCausticColor;

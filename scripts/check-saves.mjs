@@ -523,7 +523,7 @@ await scenario('r28 minor 1: an old save’s moved mote marks only its replaceme
 await scenario('r29 minor 1: seed 5, an old mote maps by chunk and slot', { stored: run({ seed: 5, rev: 2, motes: 2, total: 2, taken: ['m1159.76', 'm709.53'] }) }, async ({ page, ready, pt }) => {
   await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(400);
   const t = await pt(() => [...window.__lumen.pt.progression.taken]);
-  check('r29 minor 1: m1159.76 marks its slot\'s mote m1179.06 (not m1142.33); m709.53, whose slot is empty now, hides nothing', t.includes('m1179.06') && !t.includes('m1142.33') && !t.includes('m1159.76') && t.length === 2, JSON.stringify(t));
+  check('r29 minor 1: m1159.76 marks its slot\'s mote m1179.06 (not m1142.33); m709.53, whose slot is empty now, hides nothing', JSON.stringify([...t].sort()) === JSON.stringify(['m1179.06', 'm709.53']), JSON.stringify(t));
 });
 
 await scenario('r24 major: a stale title never writes over a newer save', { stored: run({ biome: 'core', done: true, bossDown: true, rev: 9, powers: ['dash'] }) }, async ({ page, ready }) => {

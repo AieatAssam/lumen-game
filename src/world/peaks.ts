@@ -316,7 +316,7 @@ export function buildPeaks(seed: number): Peaks {
             // Laid down the face from the lip at the face's own slope: the cliff is a heightfield and never overhangs, so a
             // cluster hung plumb either floats in front of it or sits inside the rock.
             const top = g.groundY(x, z), drop = top - g.groundY(x, z + 0.4);
-            put(`icicle${Math.floor(ir() * 2)}_${d.index % ICE_SLOTS}`, { x, y: top + 0.02, z: z + 0.06, s: range(ir, 0.7, 1.3), ry: 0, pitch: -Math.atan2(0.4, drop) });
+            put(`icicle${Math.floor(ir() * 2)}_${d.index % ICE_SLOTS}`, { x, y: top - 0.03, z, s: range(ir, 0.7, 1.3), ry: 0, pitch: -Math.atan2(0.4, drop) });
             break;
           }
         }
