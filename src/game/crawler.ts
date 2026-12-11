@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { runtime } from '../render/quality';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import RAPIER from '@dimforge/rapier2d-compat';
 import { CRAWLER, STRIDER, crawlerRules, guarded, hitCrawler, lungeLive, newCrawler, thinkCrawler, type CrawlerKind, type CrawlerMode, type CrawlerState } from './combat';
@@ -169,6 +170,7 @@ class Crawler {
   spines?: THREE.Mesh; glint = 0; eyes?: THREE.Mesh;
   rod?: THREE.Mesh; tip?: THREE.Mesh; charge = 0; shockT = 9; /** The landed shock's zone: hit and drawn from this one zone. */ shockZ: Zone | null = null; shockLive = 0;
 
+  private eyeX = 0.56; private eyeY = 0.05;
   constructor(readonly home: number, dir: number, ground: Ground, phys: Physics, surface: (x: number, y: number) => number, geo: THREE.BufferGeometry, readonly kind: CrawlerKind, mats: { spine: THREE.Material; rod: THREE.Material; tip: THREE.Material }) {
     this.s = newCrawler(dir, kind);
     const spineMat = kind === 'shard' ? mats.spine : undefined;
@@ -187,8 +189,11 @@ class Crawler {
     // Every kind wears the crawler's tell: two ember eyes that heat through the windup and go white in the attack, so
     // a shard, a strider or one of a swarm reads its threat the same way. The swarm's small bodies take the crest too
     // (a ridged back: a silhouette, not a dark lump); the shard's spines and the strider's rod are their own.
-    if (kind === 'crawler' || kind === 'swarm') { const crest = new THREE.Mesh(CREST ??= crestGeometry('crawler'), this.mesh.material); crest.castShadow = kind === 'crawler'; this.mesh.add(crest); }
-    this.eyes = eyes(kind === 'shard' ? 0.68 : 0.56, kind === 'strider' ? 0.1 : kind === 'shard' ? 0.1 : 0.05); this.mesh.add(this.eyes);
+    // Not on Low for the swarm: packs of twenty and more would add two draws each (+14 % a frame in the Peaks).
+    const dress = kind !== 'swarm' || runtime.tier !== 'low';
+    if (kind === 'crawler' || (kind === 'swarm' && dress)) { const crest = new THREE.Mesh(CREST ??= crestGeometry('crawler'), this.mesh.material); crest.castShadow = kind === 'crawler'; this.mesh.add(crest); }
+    this.eyeX = kind === 'shard' ? 0.68 : 0.56; this.eyeY = kind === 'crawler' || kind === 'swarm' ? 0.05 : 0.1;
+    if (dress) { this.eyes = eyes(this.eyeX, this.eyeY); this.mesh.add(this.eyes); }
     if (kind === 'strider') {
       this.rod = new THREE.Mesh(ROD ??= rodGeometry(), mats.rod); this.rod.castShadow = true; this.mesh.add(this.rod);
       this.tip = new THREE.Mesh(TIP ??= new THREE.OctahedronGeometry(0.06, 0), (mats.tip as THREE.MeshBasicMaterial).clone());
@@ -248,7 +253,7 @@ class Crawler {
     const pitch = this.pitch.step(pitchT, 90, 9, dt);
     const ride = this.ride.step(rideT, 120, s.mode === 'dead' ? 9 : 13, dt);
     this.u.uBend.value = this.bend.step(bendT, 80, 10, dt);
-    if (this.eyes) this.eyes.position.y = 0.05 - this.u.uBend.value * 0.56 * 0.56; // the body's bend (y -= bend x^2) at the eyes
+    if (this.eyes) this.eyes.position.y = this.eyeY - this.u.uBend.value * this.eyeX * this.eyeX; // the body's bend (y -= bend x^2) at the eyes
     const face = this.faceS.step(s.dir, 160, 24, dt);
     this.face = face;
 
