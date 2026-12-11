@@ -196,6 +196,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
         if (c.pits.some((p) => x > p.x0 - 1 && x < p.x1 + 1)) continue;
         if (c.features.some(([a, b]) => x > a - 1 && x < b + 1)) continue;
         if (c.boxes.some((b) => Math.abs(x - b.cx) < b.hx + 0.6 && b.cy - b.hy < y + 0.4 && b.cy + b.hy > y - 0.4)) continue;
+        if (c.motes.some((m) => Math.abs(m - x) < 1)) continue; // a metre apart: ids round x to 1 cm, two at 570.479 were one
         c.motes.push(x);
         break;
       }

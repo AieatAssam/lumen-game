@@ -116,6 +116,7 @@ export class TempestActor {
   onSlam?: (x: number, y: number) => void;
   onDeath?: (x: number, y: number) => void;
   private readonly uTime = { value: 0 };
+  private readonly sparkMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(8, 8, 9), toneMapped: false });
   /** A bolt of its calling struck the floor at x (the frame loop flashes the sky and plays thunder). */
   onBolt?: (x: number) => void;
 
@@ -140,7 +141,7 @@ export class TempestActor {
     }
     this.heartMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2, 3, 5), toneMapped: false, transparent: true, opacity: 0.75, depthWrite: false }); // translucent: the spark inside shows through
     this.heart = new THREE.Mesh(new THREE.IcosahedronGeometry(0.32, 1), this.heartMat);
-    this.heart.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.15, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(8, 8, 9), toneMapped: false }))); // a white-hot spark in the cage
+    this.heart.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.15, 1), this.sparkMat)); // a white-hot spark in the cage
     this.legs = new THREE.InstancedMesh(segmentGeometry(), new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.6, metalness: 0.5 }), SEGS);
     this.legs.frustumCulled = false; this.legs.castShadow = true;
     const ballMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 1.8, 4), toneMapped: false });
@@ -242,6 +243,7 @@ export class TempestActor {
     const tele = s.mode === 'diveTele' || s.mode === 'boltTele' || s.mode === 'soarTele' || s.mode === 'galeTele' ? sstep(t, 0, 0.8) : 0;
     const flick = 0.7 + 0.3 * Math.sin(this.age * 83) * Math.sin(this.age * 29);
     this.heartMat.color.setRGB(1.6, 2.6, 5).multiplyScalar((open ? 1.8 + 0.6 * Math.sin(this.age * 9) : 0.2) + this.hitFlash);
+    this.sparkMat.color.setRGB(8, 8, 9).multiplyScalar((open ? 1 : 0.06) + this.hitFlash * 0.3); // dims with its shell when closed
     this.tipMat.color.setRGB(1, 1.3, 2).multiplyScalar(1.5 + 40 * tele * flick + (s.mode === 'soar' ? 6 * flick : 0));
     this.tip.scale.setScalar(1 + 2.5 * tele * flick);
     if (tele > 0.3 && Math.round(this.age * 60) % 3 === 0) {
@@ -297,6 +299,7 @@ export class TempestActor {
     this.rig.legScale = Math.max(0.01, 1 - sstep(this.deathT, 0.6, 1.8));
     this.mesh.scale.setScalar(Math.max(0.01, 0.3 + 0.7 * k));
     this.heartMat.color.setRGB(2, 3.5, 6).multiplyScalar(4 * Math.exp(-this.deathT * 1.2));
+    this.sparkMat.color.setRGB(8, 8, 9).multiplyScalar(Math.exp(-this.deathT * 1.2)); // and fades as it dies
     if (this.deathT < TEMPEST.deathTime - 0.5 && Math.round(this.deathT * 60) % 4 === 0) {
       Object.assign(_p, { x: this.s.x, y: this.bodyY, z: 0, bx: 2.5, by: 1, bz: 1.2, vx: 0, vy: 1.2, vz: 0, velSpread: 1.5, temperature: -0.9, brightness: 22, life: 2, size: 0.02, resting: false, randomAge: false });
       this.fx.burst('mote', 30, _p);

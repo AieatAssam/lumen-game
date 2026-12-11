@@ -92,8 +92,9 @@ function building(rng: Rng, cols: number, dcols: number, floors: number, far = f
   }
   // Doorways on the street face: a dark door in an iron frame with a stoop, on most blocks, off-centre so the
   // fronts do not repeat. Iron parts take the metal material, so the door reads as a darker, harder thing than the wall.
+  let doorX0 = Infinity, doorX1 = -Infinity; // the door's span, kept clear of the drainpipe
   if (!far && W > 4 && rng() < 0.75) {
-    const dx = W * (0.15 + 0.5 * rng()), dw = 1.25;
+    const dx = W * (0.15 + 0.5 * rng()), dw = 1.25; doorX0 = dx - 0.12; doorX1 = dx + dw + 0.12;
     iron.push(boxAt(dx - 0.12, dx + dw + 0.12, 0, 2.9, 0, 0.32)); // frame, proud of the wall
     iron.push(boxAt(dx, dx + dw, 0, 2.6, 0, 0.4));                 // door leaf
     shell.push(boxAt(dx - 0.35, dx + dw + 0.35, 0, 0.18, 0, 0.7)); // stoop
@@ -129,7 +130,8 @@ function building(rng: Rng, cols: number, dcols: number, floors: number, far = f
   }
   // Drainpipes down the street face (iron, off the doorway) and planks over a ground-floor opening on some blocks.
   if (!far && W > 3 && rng() < 0.7) {
-    const px = W * (0.05 + 0.9 * rng());
+    let px = W * (0.05 + 0.9 * rng());
+    if (px > doorX0 - 0.25 && px < doorX1 + 0.25) px = doorX1 + 0.35 < W - 0.1 ? doorX1 + 0.35 : doorX0 - 0.35; // not through the door
     iron.push(rod(new THREE.Vector3(px, H - 0.4, 0.12), new THREE.Vector3(px, 0.15, 0.12), 0.07, 4));
     iron.push(boxAt(px - 0.12, px + 0.12, H - 0.5, H - 0.25, 0.06, 0.2)); // bracket at the top
   }

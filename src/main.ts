@@ -1166,7 +1166,7 @@ async function runBiome(): Promise<() => void> {
       if (running && !leaving && wantInteract && !near && sh.g.visible && Math.abs(sh.x - game.x) < 1.8) { near = true; seen.add('shrine'); menu.show('shrine'); }
     }
     const nearSh = shrines.some((sh) => sh.g.visible && Math.abs(sh.x - game.x) < 1.8);
-    touch.update(running && !leaving, { dash: game.dashUnlocked, arc: game.arcLevel > 0, well: game.wellLevel > 0, time: game.dilateLevel > 0, nova: game.novaLevel > 0, interact: nearSh },
+    touch.update(running && !leaving, { pause: !endingActive(), dash: game.dashUnlocked, arc: game.arcLevel > 0, well: game.wellLevel > 0, time: game.dilateLevel > 0, nova: game.novaLevel > 0, interact: nearSh },
       { arc: game.arcCd === 0, well: game.wellCd === 0 && !game.well, time: game.dilation.cd === 0, nova: game.nova.cd === 0 });
     trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
     if (running) {

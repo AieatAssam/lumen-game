@@ -127,13 +127,14 @@ export class TouchControls {
   }
 
   /** Per frame: whether play is running (controls shown), which buttons exist now, and which are ready. */
-  update(playing: boolean, has: Partial<Record<Btn, boolean>>, ready: Partial<Record<Btn, boolean>>): void {
+  update(playing: boolean, has: Partial<Record<Btn | 'pause', boolean>>, ready: Partial<Record<Btn, boolean>>): void {
     const on = this.active && playing;
     if (on !== this.shown) {
       this.shown = on; this.root.classList.toggle('on', on);
       if (!on) { for (const r of this.releasers) r(); this.held.clear(); this.move = 0; this.stickId = -1; this.ring.style.display = this.knob.style.display = 'none'; for (const el of this.btn.values()) el.classList.remove('down'); }
     }
     if (!on) return;
+    this.btn.get('pause')!.classList.toggle('hide', has.pause === false); // hidden while no menu may open (the ending)
     for (const b of ['dash', 'arc', 'well', 'time', 'nova', 'interact'] as Btn[]) {
       const el = this.btn.get(b)!;
       el.classList.toggle('hide', !has[b]);
