@@ -44,7 +44,10 @@ export function makeGround(level: LevelData): Ground {
     y += back * 0.03 + 0.04 * Math.min(Math.max(back - 25, 0), 35); // rise to a plateau behind
     const hills = THREE.MathUtils.smoothstep(back, 80, 500);
     if (hills > 0) y += hills * (fbm2(n2, x * 0.004 + 50, z * 0.004, 4) * 18 + 4);
-    y -= front * front * 0.04; // falls away towards the camera
+    // Toward the camera: a gentle fall with its own roughness. (It fell 5 m by the patch's edge, so the frame's lower
+    // third looked through fog at nothing: a bare grey slab.)
+    y -= front * front * 0.012;
+    y += rough * Math.min(front, 8) * 0.09;
     return y;
   };
   return { height, groundY, killY: (x) => level.killY(x), boxes: [], level };

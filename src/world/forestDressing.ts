@@ -38,6 +38,19 @@ export function forestDressing(a: StreamAssets): Dressing {
         if (mood < 0.5 && rng() < 0.5) continue;
         put(`treeFar${Math.floor(rng() * nT)}`, { x, y: g.groundY(x, z), z, s: range(rng, 0.8, 0.95), ry: rng() * 6.28 });
       }
+      // Foreground ground cover: the near ground between the lens and the path was a bare grey slab filling the bottom
+      // of the frame. Half-sunk rock clusters and fallen limbs break it into dark, out-of-focus shapes.
+      for (let x = d.x0 + rng() * 4; x < d.x1; x += range(rng, 3, 7)) {
+        const z = range(rng, 9, 15), n = 1 + Math.floor(rng() * 3); // the frame's lower edge is the ground at z 10-17
+        for (let k = 0; k < n; k++) {
+          const xk = x + range(rng, -0.9, 0.9), zk = z + range(rng, -0.5, 0.5), s = range(rng, 0.5, 1.3) * (k === 0 ? 1 : 0.55);
+          put(`rockFar${Math.floor(rng() * nR)}`, { x: xk, y: g.groundY(xk, zk) - s * 0.45, z: zk, s, ry: rng() * 6.28, tilt: range(rng, -0.4, 0.4) });
+        }
+      }
+      for (let x = d.x0 + rng() * 12; x < d.x1; x += range(rng, 10, 20)) {
+        const z = range(rng, 9, 14);
+        put(`treeFar${Math.floor(rng() * nT)}`, { x, y: g.groundY(x, z) + 0.1, z, s: range(rng, 0.25, 0.4), ry: range(rng, -0.5, 0.5), lie: Math.PI / 2 * (rng() < 0.5 ? 1 : -1) * range(rng, 0.9, 1) });
+      }
       // Near trees (shadow casters, kept few).
       const nNear = Math.round(4.5 * mood * range(rng, 0.7, 1.3));
       for (let k = 0; k < nNear; k++) {
