@@ -5,6 +5,7 @@ import { geodeHeartY, GEODE, type GeodeState } from './geode.ts';
 import { hitTempest, type TempestState } from './tempest.ts';
 import { COMBAT } from './combat.ts';
 import { CHAR_FOOT } from './controller.ts';
+import { HEART, type HeartState } from './heart.ts';
 /** Would a swing from the ground, under it, land (the game's own hit test, on a copy, a negligible amount)? */
 /** A grounded swing's height above the floor, as game.ts swings it (the body's centre, CHAR_FOOT over the feet, + 0.2). */
 export const SWING_Y = CHAR_FOOT + 0.2;
@@ -37,7 +38,9 @@ export function bossNeed(biome: string, s: S, novaHeld = false): Need | null {
     case 'core':
       if (m === 'drift') return novaHeld
         ? { id: 'heart-nova', act: 'nova', also: 'well', say: 'Out of reach:   hold {key}   Nova,   or   {key2}   a Well drags it down' }
-        : { id: 'heart-well', act: 'well', say: 'Out of reach:   {key}   a Gravity Well drags it down' };
+        : (s as HeartState).mended && (s as HeartState).hp < HEART.need && ((s as HeartState).mendSince ?? 0) < 5
+          ? { id: 'heart-mend', act: 'well', say: 'It mends between openings, but only once its light has rested: keep pouring in.   {key}   a Well drags it down;  slowed time strikes harder' }
+          : { id: 'heart-well', act: 'well', say: 'Out of reach:   {key}   a Gravity Well drags it down' };
       if (m === 'open') return { id: 'heart-open', act: 'attack', also: 'arc', say: 'Spent, it sinks low: pour your light in,   {key}   strike   {key2}   Arc' };
       return null;
   }

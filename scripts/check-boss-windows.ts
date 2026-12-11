@@ -7,6 +7,7 @@ import * as G from '../src/game/geode.ts';
 import * as Tm from '../src/game/tempest.ts';
 import * as Ht from '../src/game/heart.ts';
 import { LevelData } from '../src/world/levelgen.ts';
+import { OPENING_SHARE } from '../src/game/hazards.ts';
 import type { Biome } from '../src/world/levelgen.ts';
 
 const DT = 1 / 60;
@@ -20,6 +21,15 @@ const BOSSES: Boss[] = [
   { biome: 'core', name: 'Heart', make: Ht.newHeart as never, step: (s, px, a) => Ht.stepHeart(s as never, DT, px, true, a), open: (s) => Ht.heartOpen(s as never), hit: (s, d, id) => Ht.hitHeart(s as never, -1e4, 1e4, (s as unknown as { y: number }).y, d, id), aid: (s) => Ht.wellHeart(s as never, s.x) },
 ];
 
+// Burst cap: one huge strike in an opening takes the boss's opening share (or what is left), never more.
+for (const b of BOSSES) {
+  const a = new LevelData(1, b.biome).arena, s = b.make(a.x0 + 24, 1), px = a.x0 + 20;
+  for (let t = 0; t < 120 && !b.open(s); t += DT) { b.step(s, px, a); if (b.aid && Math.floor(t / DT) % 240 === 0) b.aid(s); }
+  assert.ok(b.open(s), `${b.name}: never opened`);
+  const whole = s.hp, d = b.hit(s, 1e6, 1), again = b.hit(s, 1e6, 2);
+  assert.ok(Math.abs(d - Math.min(whole, whole * OPENING_SHARE)) < 1e-6 && again === 0, `${b.name}: a burst took ${d} then ${again} (cap ${whole * OPENING_SHARE})`);
+}
+
 for (const b of BOSSES) for (const off of [0.1, 0.3, 0.5, 0.75, 1.0]) for (const dmg of [1, 3]) {
   const a = new LevelData(1, b.biome).arena, s = b.make(a.x0 + 24, 1), px = a.x0 + 20;
   let id = 1, win = -1, next = 0, struck = false, windows = 0, missed = 0, t = 0;
@@ -32,8 +42,6 @@ for (const b of BOSSES) for (const off of [0.1, 0.3, 0.5, 0.75, 1.0]) for (const
     } else if (b.aid && Math.floor(t / DT) % 240 === 0) b.aid(s); // a Well now and then: some openings need one
   }
   assert.equal(missed, 0, `${b.name}: ${missed} of ${windows} openings refused a ${dmg}-damage strike ${off} s in`);
-  // The Heart dims back between hits: strikes begun late in its short openings are slower than its recovery (a balance
-  // matter, not the cap); bounded death is asserted for it from early strikes.
-  if (b.name !== 'Heart' || off <= 0.3) assert.equal(s.mode, 'dead', `${b.name}: alive after ${t.toFixed(0)} s (${windows} openings, strikes ${off} s in, hp ${s.hp})`);
+  assert.equal(s.mode, 'dead', `${b.name}: alive after ${t.toFixed(0)} s (${windows} openings, strikes ${off} s in, hp ${s.hp})`);
 }
 console.log('check-boss-windows: every opening of all five bosses takes a strike at a fixed moment; each dies in time');
