@@ -267,7 +267,8 @@ const SURFACES: Record<SurfaceKind, string> = {
     float heroD = length(vLWorld - uHero.xyz);
     lEmit += vec3(1.0, 0.72, 0.45) * uHero.w * face * (0.25 + 0.75 * shelf + 0.4 * smoothstep(0.3, 0.9, strata)) * 0.5 * exp(-heroD * heroD / 40.0);
     // Cold bounce off the cloud sea below: the key light is behind the ledge, so without it the face is unlit black.
-    lEmit += vec3(0.35, 0.42, 0.55) * face * (0.04 + 0.14 * smoothstep(-0.2, 0.9, strata) + 0.35 * shelf);
+    float below = smoothstep(0.3, 1.5, uHero.y - 1.0 - vLWorld.y); // the cliff under the ledge, not rocks standing on it
+    lEmit += vec3(0.35, 0.42, 0.55) * face * below * (0.1 + 0.4 * smoothstep(-0.2, 0.9, strata) + 0.6 * shelf);
     float sparkle = pow(max(0.0, snoise(P * 38.0)), 12.0) * snow;
     lRough = mix(mix(0.8, 0.45, uWetness * side), 0.6 - 0.3 * sparkle, snow);
     lH += snow * (drift * 0.3 - 0.2);

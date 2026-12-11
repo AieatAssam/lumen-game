@@ -265,16 +265,18 @@ export function buildPeaks(seed: number): Peaks {
   { const p = new THREE.BoxGeometry(0.2, 0.05, 1.5); p.deleteAttribute('uv'); band('plank', p, wood, 400, true); }
   { const r = new THREE.CylinderGeometry(0.02, 0.02, 0.62, 5); r.rotateZ(Math.PI / 2); r.deleteAttribute('uv'); band('rope', r, wood, 600, false); }
   { const p = new THREE.CylinderGeometry(0.06, 0.08, 1.4, 6); p.translate(0, 0.55, 0); p.deleteAttribute('uv'); band('post', p, wood, 60, true); }
-  // Icicles hanging from the ledge's lip: a cluster of thin cones, tips down, pale and faintly lit from within.
-  const ice = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.55, 0.65, 0.8), roughness: 0.15, metalness: 0, emissive: new THREE.Color(0.08, 0.12, 0.2), flatShading: true });
+  // Icicles hanging from the ledge's lip: a few tapered cones, tips down, shaded as ice (dark body; the hero's light and
+  // the storm catch the rims and tips), not lit from within.
+  const ice = new THREE.MeshStandardMaterial({ color: new THREE.Color(0.1, 0.13, 0.18), roughness: 0.08, metalness: 0 });
   for (let v = 0; v < 2; v++) {
     const ir = mulberry32(seed + 77 + v), parts: THREE.BufferGeometry[] = [];
-    for (let k = 0; k < 7; k++) {
-      const len = 0.25 + ir() * (k % 3 === 0 ? 1.1 : 0.5), c = new THREE.ConeGeometry(0.035 + ir() * 0.05, len, 5);
-      c.rotateX(Math.PI); c.translate((ir() - 0.5) * 0.9, -len / 2, (ir() - 0.5) * 0.25); c.deleteAttribute('uv'); parts.push(c);
+    for (let k = 0; k < 5; k++) {
+      const len = 0.15 + ir() * (k % 2 === 0 ? 0.55 : 0.25), c = new THREE.ConeGeometry(0.018 + ir() * 0.03, len, 8, 3, true);
+      c.rotateX(Math.PI); c.translate((ir() - 0.5) * 0.6, -len / 2, (ir() - 0.5) * 0.15); c.deleteAttribute('uv'); parts.push(c);
     }
-    band(`icicle${v}`, mergeGeometries(parts)!, ice, 300, false);
+    band(`icicle${v}`, mergeGeometries(parts)!, ice, 120, false);
   }
+
 
   const dressing: Dressing = {
     ground: slate, blocks: slateBlock, bands,
@@ -296,10 +298,12 @@ export function buildPeaks(seed: number): Peaks {
         }
       }
       // Icicles under the lip where the ledge breaks toward the camera (not over a pit: the bridges span those).
-      for (let x = d.x0 + rng() * 2; x < d.x1; x += range(rng, 1.1, 2.6)) {
-        if (d.pits.some((p) => x > p.x0 - 0.5 && x < p.x1 + 0.5)) continue;
+      // Their own stream: drawing from rng here would move every rock, crag and flag line placed after them.
+      const ir = mulberry32(seed * 31 + Math.floor(d.x0 * 8));
+      for (let x = d.x0 + ir() * 4; x < d.x1; x += range(ir, 3, 7)) {
+        if (ir() < 0.4 || d.pits.some((p) => x > p.x0 - 0.5 && x < p.x1 + 0.5)) continue;
         for (let z = 2.3; z < 9; z += 0.2) {
-          if (g.groundY(x, z) - g.groundY(x, z + 0.4) > 0.3) { put(`icicle${Math.floor(rng() * 2)}`, { x, y: g.groundY(x, z) - 0.05, z: z + 0.15, s: range(rng, 0.6, 1.4), ry: range(rng, -0.3, 0.3) }); break; }
+          if (g.groundY(x, z) - g.groundY(x, z + 0.4) > 0.3) { put(`icicle${Math.floor(ir() * 2)}`, { x, y: g.groundY(x, z) - 0.04, z: z + 0.1, s: range(ir, 0.7, 1.3), ry: range(ir, -0.3, 0.3) }); break; }
         }
       }
       // Rocks under snow on the strip's edges and in front, out of focus.
