@@ -91,6 +91,9 @@ const ARC_FRAG = /* glsl */ `
 const ARC_A0 = 2.0, ARC_A1 = -0.45; // world angles of the swing's start (up and behind) and end (forward, low)
 
 export const CLOAK_LAYER = 1;
+/** Offset inertialisation: an unplanted foot's target may move FOOT_CAP + FOOT_CAP_K x the body's ground speed (m/s) relative
+ *  to the body; a faster jump is absorbed and eased out. Above a normal walk or run swing, so only a discontinuity is caught. */
+export const FOOT_CAP = 1.5, FOOT_CAP_K = 2.6, FOOT_EASE = 0.1, HIP_DROP = 0.1; // run swings peak at 0.6 + 2.25 v m/s (10.2 at 4.3 m/s): 24% or more below the cap
 const TURN = 0.35; // three-quarter turn of the figure towards its direction of travel
 const LEG = 0.42, ARM_UP = 0.3, ARM_LO = 0.27, TORSO = 0.52, HIP_H = 0.82, NECK = 0.2;
 const LEG_Z = 0.07, ARM_Z = 0.15; // far-side limbs sit behind the body plane, near-side limbs in front
@@ -214,8 +217,10 @@ export class Player {
   /** Each foot as last drawn (world): a foot that plants is held there, not where this tick would put it. */
   private drawn: (THREE.Vector3 | null)[] = [null, null];
   /** Offset inertialisation per foot: the offset that keeps the drawn foot continuous through a jump in its target, which then decays. */
-  private off = [new THREE.Vector3(), new THREE.Vector3()]; private prevT: (THREE.Vector3 | null)[] = [null, null];
-  private bodySpeed = 0; private prevRoot = new THREE.Vector2(NaN, NaN);
+  private foff = [new THREE.Vector3(), new THREE.Vector3()]; private prevRel: (THREE.Vector3 | null)[] = [null, null]; private prevDrawn: (THREE.Vector3 | null)[] = [null, null]; private hipDrop = 0;
+  private readonly tm = new THREE.Matrix4();
+  /** Drawn frames: sim time of the last one, its dt, and the body's ground speed over it. */
+  private simT = 0; private simPrev = 0; private fT = NaN; private fdt = 0; private fspeed = 0; private fRx = NaN;
   private footRest = 0.08; private minFoot = 0; private readonly frame = new THREE.Object3D(); private readonly frameInv = new THREE.Matrix4();
   private readonly neckY = { value: 1.5 }; private readonly form = { value: 1 };
   /** Pose layers over the clips, each eased 0..1: the dash's streak, the look's pitch and turn, the hurt flinch. */
@@ -447,7 +452,7 @@ export class Player {
     model.position.y = this.modelY;
     root.updateMatrixWorld(true);
     this.invRoot.copy(root.matrixWorld).invert();
-    this.place(p, this.frame); this.frame.updateMatrix();
+    this.place(p, this.frame); this.frame.updateMatrix(); this.frame.matrix.multiply(this.heroLocal(p.turn, this.tm)); // the body's own frame
     const G = this.frame.matrix, Gi = this.frameInv.copy(G).invert();
     const toRoot = (w: THREE.Vector3) => w.clone().applyMatrix3(new THREE.Matrix3().setFromMatrix4(Gi)), toWorld = (r: THREE.Vector3) => r.clone().applyMatrix3(new THREE.Matrix3().setFromMatrix4(G));
     const originY = p.ry - CHAR_FOOT;
@@ -481,39 +486,21 @@ export class Player {
       const shown = cur.y + delta.y - d[i] * k; // the shown foot's height over its own ground
       // Down when the shown foot reaches the ground; up only once the clip's foot is well clear (the heel peels in between).
       // Mid-turn a low foot plants sooner, so the body pivots over it instead of sweeping it round.
-      const contact = this.onGround && this.dashK < 0.5 && (L.on ? f[i].y < this.footRest + 0.08 : shown < this.footRest + (Math.abs(p.turn) < 0.95 ? 0.12 : 0.05));
+      const contact = this.onGround && this.dashK < 0.5 && (L.on ? f[i].y < this.footRest + (this.fspeed > 3 ? 0.1 : 0.08) : shown < this.footRest + 0.06);
       if (commit && L.wait && (f[i].y > this.footRest + 0.08 || !this.onGround)) L.wait = false; // lifted clear, or off the ground
       if (commit && contact && !L.on && !L.wait) { L.on = true; L.off.set(0, 0, 0); L.w.copy(this.drawn[i] ?? cur.clone().add(delta).applyMatrix4(G)); } // held where it was last drawn
       if (L.on) {
         delta.subVectors(this.held(L.w, cur, d[i] * k + drop, G, Gi), cur);
-        // Let go once the clip lifts the foot, or once the held spot is half a metre from the clip's foot along the ground in
+        // Let go once the clip lifts the foot, or once the held spot is 65 cm from the clip's foot along the ground in
         // world space (the root frame squeezes depth during a turn).
         const gap = cur.clone().add(delta).applyMatrix4(G).sub(cur.clone().applyMatrix4(G));
-        if (commit && (!contact || Math.hypot(gap.x, gap.z) > 0.5)) letGo[i] = true;
+        if (commit && (!contact || Math.hypot(gap.x, gap.z) > 0.65)) letGo[i] = true;
       }
-      // Mid-turn the body pivots over a let-go foot still on the ground: it stays where it was drawn until the clip lifts it.
-      if (commit && !L.on && L.wait && this.onGround && Math.abs(p.turn) < 0.95 && this.drawn[i]) {
-        const c = cur.clone().add(new THREE.Vector3(0, d[i] * k + drop, 0)).applyMatrix4(G);
-        L.off.set(this.drawn[i]!.x - c.x, 0, this.drawn[i]!.z - c.z);
-        delta.set(0, d[i] * k + drop, 0).add(toRoot(L.off));
-      } else if (commit && !L.on) { // height first, so the heel peels with the clip; along the ground only once the clip's foot is in its swing
+      if (commit && !L.on) { // height first, so the heel peels with the clip; along the ground only once the clip's foot is in its swing
         const clear = this.onGround ? sstep(f[i].y, this.footRest + 0.08, this.footRest + 0.16) : 1; // in the air it eases out too
         const n = L.off.length(), cut = Math.min(0.25 * clear * n, 0.06); // eased out, a few cm a tick at most
         if (n > 0) L.off.multiplyScalar((n - cut) / n);
       }
-      // Offset inertialisation: a target that jumps further than the body's motion allows is absorbed into an offset that
-      // decays over about 60 ms, so the drawn foot never pops. A locked foot's target moves with the body, so it is never clipped.
-      if (commit) {
-        const target = cur.clone().add(delta), pt = this.prevT[i];
-        if (pt && !L.on) {
-          const dl = target.clone().sub(pt), cap = (2.5 + this.bodySpeed) / 60, n = dl.length();
-          if (n > cap) this.off[i].sub(dl.multiplyScalar(1 - cap / n));
-        }
-        if (L.on) this.off[i].set(0, 0, 0); // a planted foot is held in world space: no offset, so it never drifts
-        else this.off[i].multiplyScalar(Math.exp(-(1 / 60) / 0.06));
-        this.prevT[i] = target;
-      }
-      if (!L.on) delta.add(this.off[i]);
       if (delta.lengthSq() > 2.5e-5) this.twoBoneIK(this.bones[`DEF-thigh${side}`], this.bones[`DEF-shin${side}`], this.bones[`DEF-foot${side}`], delta);
       // A foot let go keeps where the leg actually put it (not a spot it could not reach), as an offset from the clip.
       if (letGo[i]) { root.updateMatrixWorld(true); this.release(L, toWorld(this.rel(`DEF-foot${side}`, new THREE.Vector3()).sub(cur))); }
@@ -573,6 +560,7 @@ export class Player {
       for (const sd of ['L', 'R']) this.turn(`DEF-shoulder${sd}`, Z, 0.03 * b);
       yaw += -0.7 * rest * sstep(Math.sin(this.breath * 0.37), 0.85, 0.97);
     }
+    if (this.hero && p.turn < 0) yaw = -yaw; // facing left the body shows its other side: the eye is towards -z
     this.lookP.step(pitch, 60, 13, dt); this.lookY.step(yaw, 60, 13, dt);
     this.turn('DEF-neck', Y, this.lookY.v * 0.4); this.turn('DEF-head', Y, this.lookY.v * 0.6);
     this.turn('DEF-head', Z, this.lookP.v);
@@ -624,9 +612,12 @@ export class Player {
       g.root.matrix.copy(this.hero!.matrixWorld); g.root.matrixWorldNeedsUpdate = true;
       if (g.root.parent !== this.group.parent) this.group.parent.add(g.root);
       g.root.visible = true; g.form.value = 1;
+      let gm: THREE.ShaderMaterial | undefined;
+      g.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) gm = (o as THREE.Mesh).material as THREE.ShaderMaterial; });
+      gm?.uniforms?.uInvGroup?.value.copy(g.root.matrix).invert(); // its light and its burn read the body where it fell
     }
     for (const L of this.lock) { L.on = false; L.wait = false; L.off.set(0, 0, 0); }
-    this.drawn = [null, null]; this.off = [new THREE.Vector3(), new THREE.Vector3()]; this.prevT = [null, null]; this.prevRoot.set(NaN, NaN);
+    this.drawn = [null, null]; this.foff = [new THREE.Vector3(), new THREE.Vector3()]; this.prevRel = [null, null]; this.prevDrawn = [null, null]; this.hipDrop = 0; this.fT = NaN; this.fRx = NaN;
     this.facing = 1; this.form.value = 0; this.hurtT = 0; this.dashK = 0;
     if (!this.mixer) this.solve(p, this.skel);
     this.cloth.reset(this.clothBody(p), { ox: p.rx, oy: p.ry - CHAR_FOOT, facing: 1, turn: TURN });
@@ -644,7 +635,7 @@ export class Player {
     // Facing: the way the figure moves; on a wall, its back to the wall. Turning takes about a seventh of a second.
     if (s.wallSliding) this.facing = -s.wall;
     else if (v > 0.02) this.facing = Math.sign(s.vx); // even a creep faces where it goes (the feet lock along it)
-    const rootNow = new THREE.Vector2(p.rx, p.ry); this.bodySpeed = Number.isNaN(this.prevRoot.x) ? 0 : this.prevRoot.distanceTo(rootNow) / dt; this.prevRoot.copy(rootNow);
+    this.simPrev = this.simT; this.simT += dt;
     const lastTurn = p.turn;
     p.turn = THREE.MathUtils.clamp(p.turn + Math.sign(this.facing - p.turn) * Math.min(Math.abs(this.facing - p.turn), dt * 2 / 0.12), -1, 1); // 180 degrees in 120 ms
     if (Math.sign(p.turn) !== Math.sign(lastTurn) && p.turn !== 0) this.cloth.flip();
@@ -769,9 +760,13 @@ export class Player {
   /** Render frame: interpolates the last two ticks by alpha in [0,1) and writes the meshes. */
   render(alpha: number): void {
     lerpPose(this.view, this.prev, this.cur, alpha);
+    const t = this.simPrev + alpha * (this.simT - this.simPrev);
+    this.fdt = Number.isNaN(this.fT) ? 0 : Math.max(0, t - this.fT); this.fT = t;
+    if (this.fdt > 0) this.fspeed = Math.abs(this.view.rx - this.fRx) / this.fdt;
+    this.fRx = this.view.rx;
     if (this.mixer) { this.rest.forEach(([o], i) => { o.quaternion.copy(this.clipPose[i][0]); o.position.copy(this.clipPose[i][1]); }); this.legIK(this.view, 1 - this.view.air, false); this.layers(0, this.view); } // the feet, for this frame's pose
     this.syncPose(this.view, alpha);
-    if (this.mixer) { this.group.updateMatrixWorld(true); this.drawn = [0, 1].map((k) => new THREE.Vector3().setFromMatrixPosition(this.bones[k ? 'DEF-footR' : 'DEF-footL'].matrixWorld)); }
+    if (this.mixer) { this.group.updateMatrixWorld(true); this.footFilter(); this.drawn = [0, 1].map((k) => new THREE.Vector3().setFromMatrixPosition(this.bones[k ? 'DEF-footR' : 'DEF-footL'].matrixWorld)); }
   }
 
   /** Solves the skeleton for a pose, in the figure's local frame. */
@@ -844,11 +839,14 @@ export class Player {
   private surface(wx: number, feetY: number): number { return surfaceAt(this.ground, wx, feetY); }
 
   private clothBody(p: Pose): ClothBody {
-    const k = this.skel;
-    const cap = (a: V2, b: V2, z: number, r: number): Capsule => ({ ax: a.x, ay: a.y, az: z, bx: b.x, by: b.y, bz: z, r });
+    // The skeleton is in the body's frame; the cloak hangs in the group's, which the hero's root turns and mirrors against.
+    const k = this.skel, H = this.heroLocal(p.turn, new THREE.Matrix4()), v = new THREE.Vector3();
+    const g = (a: V2, z = 0) => v.set(a.x, a.y, z).applyMatrix4(H).clone();
+    const cap = (a: V2, b: V2, z: number, r: number): Capsule => { const A = g(a, z), B = g(b, z); return { ax: A.x, ay: A.y, az: A.z, bx: B.x, by: B.y, bz: B.z, r }; };
+    const hip = g(k.hip), sh = g(k.shoulder), hd = g(k.headC);
     return {
-      hipX: k.hip.x, hipY: k.hip.y, lean: this.hero ? Math.atan2(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) : p.lean,
-      head: this.hero ? Math.atan2(k.headC.x - k.shoulder.x, k.headC.y - k.shoulder.y) - Math.atan2(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) : p.head, shapeK: 1 - 0.6 * p.air, // looser in the air, so it bends and billows instead of holding the drape torsoK: this.hero ? Math.hypot(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) / TORSO : 1,
+      hipX: hip.x, hipY: hip.y, lean: this.hero ? Math.atan2(sh.x - hip.x, sh.y - hip.y) : p.lean,
+      head: this.hero ? Math.atan2(hd.x - sh.x, hd.y - sh.y) - Math.atan2(sh.x - hip.x, sh.y - hip.y) : p.head, shapeK: 1 - 0.6 * p.air, // looser in the air, so it bends and billows instead of holding the drape torsoK: this.hero ? Math.hypot(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y) / TORSO : 1,
       colliders: [
         cap(k.hip, k.shoulder, 0, 0.2),
         cap(k.hip, k.knee[0], -LEG_Z, 0.1), cap(k.knee[0], k.foot[0], -LEG_Z, 0.085),
@@ -863,13 +861,91 @@ export class Player {
   private place(p: Pose, o: THREE.Object3D): void {
     o.position.set(p.rx, p.ry - CHAR_FOOT, 0);
     const sq = 1 / Math.sqrt(p.squash);
-    const tau = Math.abs(p.turn) < 0.04 ? 0.04 * (Math.sign(p.turn) || 1) : p.turn;
+    // The procedural figure flattens through its profile to turn; the hero turns for real (see heroLocal), so its group
+    // only mirrors, at the turn's midpoint, which the cloak (symmetric front to back) does not show.
+    const tau = this.hero ? (p.turn < 0 ? -1 : 1) : Math.abs(p.turn) < 0.04 ? 0.04 * (Math.sign(p.turn) || 1) : p.turn;
     o.rotation.set(0, TURN * p.turn, 0);
     o.scale.set(tau * sq, p.squash, sq);
   }
 
+  /** The hero's own placement in the group. The group (and the cloak in it) turns a few degrees and mirrors at the turn's
+   *  midpoint; the hero's root undoes that mirror and adds a yaw, so in the world the body turns as a plain rotation, through
+   *  its back to the eye (turn 1: facing right, three-quarter; 0: back to the eye; -1: facing left, its other side seen). */
+  private heroLocal(turn: number, out: THREE.Matrix4): THREE.Matrix4 {
+    if (!this.hero) return out.identity();
+    const sx = turn < 0 ? -1 : 1, u = THREE.MathUtils.clamp(turn, -1, 1);
+    return out.makeRotationY(sx * (1 - u) * Math.PI / 2).multiply(this.tm2.makeScale(sx, 1, 1));
+  }
+  private readonly tm2 = new THREE.Matrix4();
+
+  /** Last stage of a drawn frame, after the clips, the pose layers, the turn and the leg IK: each ankle's final position
+   *  relative to the body (world axes) may move at most the cap this frame; a faster jump is absorbed into an offset that
+   *  eases out (about 100 ms, never faster than the cap), and the leg is re-solved to the filtered spot. A planted foot is
+   *  held in world space and is exempt (its height still eases). */
+  private footFilter(): void {
+    const root = this.hero!;
+    root.updateMatrixWorld(true); this.invRoot.copy(root.matrixWorld).invert();
+    const body = new THREE.Vector3().setFromMatrixPosition(root.matrixWorld);
+    const sides = ['L', 'R'] as const, anks: THREE.Vector3[] = [], cap = (FOOT_CAP + FOOT_CAP_K * this.fspeed) * this.fdt;
+    sides.forEach((side, i) => {
+      const ank = new THREE.Vector3().setFromMatrixPosition(this.bones[`DEF-foot${side}`].matrixWorld); anks.push(ank);
+      const rel = ank.clone().sub(body), pr = this.prevRel[i], off = this.foff[i];
+      if (pr && this.fdt > 0) {
+        let moved = 0;
+        if (this.lock[i].on) { off.x = 0; off.z = 0; } else {
+          const dl = rel.clone().sub(pr), n = dl.length();
+          if (n > cap) off.sub(dl.multiplyScalar(1 - cap / n));
+          moved = Math.min(n, cap);
+        }
+        const step = off.clone().multiplyScalar(1 - Math.exp(-this.fdt / FOOT_EASE)), room = Math.max(0, cap - moved);
+        if (step.length() > room) step.setLength(room);
+        off.sub(step);
+        // Bound the drawn step itself, so a spot the leg fell short of last frame cannot be made up in one jump.
+        const pd = this.prevDrawn[i];
+        if (pd && !this.lock[i].on) { const m = rel.clone().add(off).sub(pd); if (m.length() > cap) off.copy(pd).add(m.setLength(cap)).sub(rel); }
+      }
+      if (!pr || this.fdt > 0) this.prevRel[i] = rel;
+    });
+    // A filtered spot past the leg's reach (mid-turn the hips swing round the body's axis) lowers the hips until both reach;
+    // the dip eases out over about 100 ms.
+    let need = 0;
+    sides.forEach((side, i) => {
+      if (this.foff[i].lengthSq() < 1e-8 && !this.lock[i].on) return;
+      const hip = new THREE.Vector3().setFromMatrixPosition(this.bones[`DEF-thigh${side}`].matrixWorld), knee = new THREE.Vector3().setFromMatrixPosition(this.bones[`DEF-shin${side}`].matrixWorld);
+      const t = anks[i].clone().add(this.foff[i]), len = (hip.distanceTo(knee) + knee.distanceTo(anks[i])) * 0.98, dx = t.x - hip.x, dz = t.z - hip.z;
+      need = Math.max(need, (hip.y - t.y) - Math.sqrt(Math.max(0, len * len - dx * dx - dz * dz)));
+    });
+    this.hipDrop = Math.min(HIP_DROP, Math.max(need > 0 ? need + 0.01 : 0, this.hipDrop * Math.exp(-this.fdt / FOOT_EASE))); // a few cm at most
+    if (this.hipDrop > 1e-4) {
+      const model = this.model!; model.position.y -= this.hipDrop / Math.max(0.1, root.matrixWorld.elements[5]);
+      root.updateMatrixWorld(true);
+    }
+    sides.forEach((side, i) => {
+      const bone = this.bones[`DEF-foot${side}`], ank = anks[i], off = this.foff[i];
+      if (off.lengthSq() > 1e-8 || this.hipDrop > 1e-4) {
+        // Re-solve the leg to the filtered spot (a planted foot to where it was held). A spot past the leg's reach is drawn
+        // short; then aim again nearer last frame's, so the miss is not a jump. The offset becomes what was drawn.
+        const pd = this.prevDrawn[i], want = ank.clone().add(off), now = new THREE.Vector3();
+        for (let it = 0; it < 8; it++) {
+          now.setFromMatrixPosition(bone.matrixWorld);
+          this.twoBoneIK(this.bones[`DEF-thigh${side}`], this.bones[`DEF-shin${side}`], bone, want.clone().applyMatrix4(this.invRoot).sub(now.applyMatrix4(this.invRoot)));
+          root.updateMatrixWorld(true);
+          now.setFromMatrixPosition(bone.matrixWorld);
+          if (!pd || this.lock[i].on || this.fdt <= 0) break;
+          const m = now.clone().sub(body).sub(pd);
+          if (m.length() <= cap + 0.001) break;
+          want.copy(pd).add(body); if (it === 0) want.add(m.setLength(cap));
+        }
+        off.copy(now).sub(ank);
+      }
+      if (!this.prevDrawn[i] || this.fdt > 0) this.prevDrawn[i] = ank.clone().sub(body).add(off);
+    });
+    this.group.updateMatrixWorld(true);
+  }
+
   private syncPose(p: Pose, alpha: number): void {
     this.place(p, this.group);
+    if (this.hero) { const sx = p.turn < 0 ? -1 : 1; this.hero.rotation.y = sx * (1 - THREE.MathUtils.clamp(p.turn, -1, 1)) * Math.PI / 2; this.hero.scale.x = sx; }
     const k = this.skel;
     if (!this.hero) this.solve(p, k);
     const setSeg = (m: THREE.Mesh, a: V2, b: V2, z: number) => {
@@ -887,7 +963,7 @@ export class Player {
     setSeg(this.torso, k.hip, k.shoulder, 0.02);
     setSeg(this.neck, k.shoulder, k.headC, 0.03);
     this.head.position.set(k.headC.x, k.headC.y + 0.04, 0.05);
-    if (this.hero) this.light.position.copy(this.coreUniforms.uChest.value).setZ(0.02); // the light comes from the chest's core
+    if (this.hero) this.light.position.copy(this.coreUniforms.uChest.value).setZ(0.02).applyMatrix4(this.heroLocal(this.view.turn, new THREE.Matrix4())); // the light comes from the chest's core
     else this.light.position.set(k.hip.x + Math.sin(p.lean) * 0.5, k.hip.y + 0.6, 0.02);
     this.leak.position.copy(this.light.position);
     this.cloth.render(alpha);
@@ -902,7 +978,7 @@ export class Player {
   /** Call after moving the group. */
   updateMatrices(): void {
     this.group.updateMatrixWorld();
-    this.coreUniforms.uInvGroup.value.copy(this.group.matrixWorld).invert();
+    this.coreUniforms.uInvGroup.value.copy((this.hero ?? this.group).matrixWorld).invert(); // the body's own frame, so its light flows with it through a turn
   }
 
   /** Light radius multiplier from the shrine's upgrades. */
