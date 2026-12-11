@@ -104,6 +104,7 @@ export const FOOT_CAP = 2.5, FOOT_CAP_K = 1, FOOT_EASE = 0.1, HIP_DROP = 0.12;
 /** The most an unplanted ankle may move against the body in one frame: it grows with the body's speed up to a run, never past
  *  it (a dash's speed does not widen it). */
 export const footCap = (speed: number, dt: number): number => (FOOT_CAP + FOOT_CAP_K * Math.min(speed, TUNING.maxSpeed)) * dt; // the review's rule: 2.5 m/s plus the body's speed
+const WALL_GAP = 0.12;
 const TURN = 0.35; // three-quarter turn of the figure towards its direction of travel
 const LEG = 0.42, ARM_UP = 0.3, ARM_LO = 0.27, TORSO = 0.52, HIP_H = 0.82, NECK = 0.2;
 const LEG_Z = 0.07, ARM_Z = 0.15; // far-side limbs sit behind the body plane, near-side limbs in front
@@ -707,6 +708,8 @@ export class Player {
     p.air = sp.air.step(s.grounded ? 0 : 1, 110, 18, dt);
     p.rise = approach(p.rise, s.vy > 0.5 ? 1 : 0, dt * 7);
     p.wallK = approach(p.wallK, s.wallSliding ? 1 : 0, dt * 8);
+    // On a wall the drawn body stands a hand off it (the back towards it), so the cloak hangs between them, not crushed flat.
+    p.rx = s.x + this.facing * WALL_GAP * p.wallK;
 
     // Landing sinks into the knees in proportion to the fall; take-off extends.
     if (s.landed) { sp.crouch.vel += 0.075 * Math.min(18, Math.abs(this.prevVy)); sp.lean.vel += 0.03 * Math.min(18, Math.abs(this.prevVy)); }
