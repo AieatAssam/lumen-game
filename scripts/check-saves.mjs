@@ -252,6 +252,10 @@ await scenario('r13 major 1: a ground dash over a pit or lava leaves the ground;
       const r = await pt(async (q) => {
         const p = window.__lumen.pt, g = p.game, x = q.x0 - 0.7, y = p.level.height(x) + 1.0;
         g.respawn(x); g.ups.add('phoenix'); g.combat.invuln = 0;
+        // The respawn's veil drops presses made in the dark (r35 minor 2): press once it is lifting.
+        const veil = [...document.body.children].find((e) => e.style.background.includes('50% 58%')), tv = performance.now();
+        while (+getComputedStyle(veil).opacity >= 0.99 && performance.now() - tv < 15000) await new Promise((r) => requestAnimationFrame(r));
+        g.combat.invuln = 0;
         window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', key: 'ArrowRight' }));
         await new Promise((r) => setTimeout(r, 120));
         window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ShiftLeft', key: 'Shift' }));

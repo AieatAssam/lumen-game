@@ -298,6 +298,7 @@ async function runBiome(): Promise<() => void> {
   live.onBlur = () => game.cancelNova();
   game.speed = speed;
   playtest.clock = () => game.simTime;
+  if (tier === 'low') world.dressing.boulders = false; // Low: no boulder heaps on the forest's blocks (chunk build time)
   const stream = streamLevel(world, game.phys, startX);
   // Respawn far away: the light goes out at once, the checkpoint's chunks build behind the dark in larger slices, and
   // the light comes back when they are done, so the build never shows as a stall.
@@ -576,6 +577,9 @@ async function runBiome(): Promise<() => void> {
   };
   const sample = (t: number): RawInput => {
     if (endingActive()) return { move: 0, jump: false, attack: false, dash: false }; // the Core ending owns the screen: the hero stands
+    // A respawn's dark, ahead of every driver (player, demo, agents, playtest): the hero stands until the veil is visibly
+    // lifting, and presses made in the dark are consumed here and dropped, keys, touch and pad alike.
+    if (veiled || veilOpacity() >= 0.99) { live.sample(); return { move: 0, jump: false, attack: false, dash: false }; }
     if (fxMode === 'nova') return { move: 0, jump: false, attack: false, dash: false, nova: t > 0.5 && t < 2.1 }; // ?fx=nova&nova=1: one scripted burst
     if (demo === 'boss') return { ...bossAgent(boss.s as BossState, game.x, game.facing, arena, Math.round(t * 60)), dash: false };
     if (q.get('agent') === 'undertow' && biome === 'city') return undertowAgent(boss.s as UndertowState, game.x, game.facing, arena, Math.round(t * 60));
@@ -594,9 +598,6 @@ async function runBiome(): Promise<() => void> {
     if (q.get('cast') && t >= Number(q.get('cast')) && t < Number(q.get('cast')) + 0.05) return { move: 0, jump: false, attack: false, dash: false, arc: true }; // capture: one Arc cast at a set time
     playtest.tick?.(t);
     const r = live.sample();
-    // A respawn's dark: the hero stands until the veil is visibly lifting, and presses made in the dark are consumed
-    // here and dropped, keys, touch and pad alike (held keys act again once it lifts).
-    if (veiled || veilOpacity() >= 0.99) return { move: 0, jump: false, attack: false, dash: false };
     if (!gate) return r;
     if (!r.jump && r.move === 0 && !r.attack && !r.dash && !r.arc && !r.well && !r.time && !r.nova) gate = false;
     return { move: 0, jump: false, attack: false, dash: false };
@@ -771,7 +772,7 @@ async function runBiome(): Promise<() => void> {
   function stepTier(to: Tier): void {
     // The Forest's near ground falls away steeply on Low (cheaper): the loaded chunks are rebuilt with it (no seam
     // against chunks built before); the play strip and its colliders keep their shape.
-    if (to === 'low') { if (world.ground.setSteep) { world.ground.setSteep(true); stream.rebuildNear(); } crawlers.bare(); }
+    if (to === 'low') { world.dressing.boulders = false; if (world.ground.setSteep) { world.ground.setSteep(true); stream.rebuildNear(); } crawlers.bare(); }
     if (to === 'low' && plinths.length) { for (const p of plinths.splice(0)) scene.remove(p); plinthGeo.dispose(); }
     Object.assign(quality, QUALITY[to]); // post.motion() and every other reader see the new tier from this frame on
     post.passes.normal.enabled = post.passes.ssao.enabled = quality.ssao && runtime.caps.float32;
@@ -1149,7 +1150,8 @@ async function runBiome(): Promise<() => void> {
     // (fences, charges, dives), the boss dragged down (the Well). The action used for nothing is a miss: reminded soon.
     // On the tick a phase ends, what was used and dealt still counts for the phase that ended (read before the new one).
     if (running && (need || needPrev)) {
-      const acts = [need?.act, need?.also, ...(needPrev && needPrev.id !== need?.id ? [needPrev.act, needPrev.also] : [])];
+      // Judged against the phase at the start of the tick: on the tick a phase changes, what was used belongs to the old one.
+      const judged = needPrev?.id === need?.id ? need : needPrev, acts = [judged?.act, judged?.also];
       const used = acts.find((a) => (a === 'dash' && game.combat.dashT > 0) || (a === 'well' && !!game.well) || (a === 'arc' && game.arcCd > needArcCd) || (a === 'nova' && game.nova.t >= 0) || (a === 'attack' && game.strikeChecks > needChecks)); // a swing whose damage check ran in this phase: one that hurts nothing earns the range line // Arc: its cooldown restarting (the bolts are gone by now)
       if (used) { needUsed = true; needUsedAct = used; }
       if (game.combat.hp < needPHp) needHurt = true;

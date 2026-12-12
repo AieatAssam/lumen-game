@@ -5,7 +5,7 @@ import { geodeHeartY, GEODE, type GeodeState } from './geode.ts';
 import { hitTempest, type TempestState } from './tempest.ts';
 import { COMBAT } from './combat.ts';
 import { CHAR_FOOT } from './controller.ts';
-import { HEART, type HeartState } from './heart.ts';
+import type { HeartState } from './heart.ts';
 /** Would a swing from the ground, under it, land (the game's own hit test, on a copy, a negligible amount)? */
 /** A grounded swing's height above the floor, as game.ts swings it (the body's centre, CHAR_FOOT over the feet, + 0.2). */
 export const SWING_Y = CHAR_FOOT + 0.2;
@@ -38,10 +38,8 @@ export function bossNeed(biome: string, s: S, novaHeld = false): Need | null {
     case 'core':
       // Mending (only ever after light was poured in) outranks the rest: it explains the mechanic, Nova owned or not. The
       // need timer repeats it while it keeps mending.
-      // From the drift after each mend began, for 2.5 s (heart.mendSay).
-      if (((s as HeartState).mendSay ?? 0) > 0 && (s as HeartState).hp < HEART.need) return novaHeld
-        ? { id: 'heart-mend', act: 'nova', also: 'well', say: 'It mends a little between openings:   hold {key}   Nova,   or   {key2}   a Well' }
-        : { id: 'heart-mend', act: 'well', say: 'It mends a little between openings: keep at it,   {key}   a Well drags it down' };
+      // A statement, once per fight (heart.mendNote): never during an opening, never an instruction.
+      if ((s as HeartState).mendNote === 'say' && m !== 'open') return { id: 'heart-mend', act: 'attack', say: 'Left alone, it mends a little: more light in each opening outpaces it' };
       if (m === 'drift') return novaHeld
         ? { id: 'heart-nova', act: 'nova', also: 'well', say: 'Out of reach:   hold {key}   Nova,   or   {key2}   a Well drags it down' }
         : { id: 'heart-well', act: 'well', say: 'Out of reach:   {key}   a Gravity Well drags it down' };

@@ -131,4 +131,12 @@ console.log('check-progression: v1 Core done keeps the Heart down');
 // Review 15, major 1: a save from before technique version 2 loses its (possibly false) jumpdash; a current one keeps it.
 { const old = Progression.fromJSON({ v: 2, biome: 'caverns', techs: ['jump', 'jumpdash'] } as never); assert.deepEqual([...old.techs], ['jump'], 'an old save drops jumpdash');
   const p = new Progression(); p.techs.add('jumpdash'); const back = Progression.fromJSON(JSON.parse(JSON.stringify(p.toJSON()))); assert.ok(back.techs.has('jumpdash'), 'a current save keeps jumpdash'); }
+// Saves before 'walked' (review 36): a checkpoint, motes or a technique mean the hero has walked; a bare save has not.
+{
+  const base = { v: 2, seed: 1, biome: 'forest' } as never;
+  assert.equal(Progression.fromJSON(base).walked, false, 'a bare forest save is not walked');
+  assert.equal(Progression.fromJSON({ ...(base as object), checkpoint: 240 } as never).walked, true, 'a checkpoint means walked');
+  assert.equal(Progression.fromJSON({ ...(base as object), motes: 3, total: 3 } as never).walked, true, 'motes mean walked');
+  assert.equal(Progression.fromJSON({ ...(base as object), techs: ['wallkick'] } as never).walked, true, 'a technique means walked');
+}
 console.log('check-progression: pre-v2 technique credit is dropped on load');

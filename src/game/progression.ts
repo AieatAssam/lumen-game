@@ -165,7 +165,7 @@ export class Progression {
     p.bossDown = j.v === 2 ? j.bossDown === true : p.biome === 'core' ? p.done : p.powers.has(BOSS_POWER[p.biome]); // a finished v1 Core run: the Heart is down
     p.rev = Math.floor(num(j.rev, 0));
     p.shrineX = typeof j.shrineX === 'number' && Number.isFinite(j.shrineX) ? j.shrineX : undefined;
-    p.walked = j.walked === true || p.biome !== 'forest' || p.techs.size > 0; // older saves: past the forest, or a crossing made, it has walked
+    p.walked = typeof j.walked === 'boolean' ? j.walked : p.checkpoint !== undefined || p.total > 0 || p.motes > 0 || p.techs.size > 0 || p.biome !== 'forest'; // older saves: a shrine reached, motes, a technique, or past the forest
     return p;
   }
 
