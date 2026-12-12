@@ -41,8 +41,8 @@ for (const b of BOSSES) for (const off of [0.1, 0.3, 0.5, 0.75, 1.0]) for (const
       if (s.t >= next) { next += 0.25; const d = b.hit(s, dmg, id++); if (!struck && d <= 0 && b.open(s)) missed++; struck = true; }
     } else if (b.aid && Math.floor(t / DT) % 240 === 0) b.aid(s); // a Well now and then: some openings need one
   }
-  // Openings too short for the offset never get their strike: counted, and a boss with none long enough fails.
-  assert.ok(windows - short > 0, `${b.name}: no opening lasted ${off} s (${short} of ${windows} ended first)`);
+  // Every opening must outlast every offset: one that ends before its strike fails the boss.
+  assert.equal(short, 0, `${b.name}: ${short} of ${windows} openings ended before a strike ${off} s in (every opening must last that long)`);
   assert.equal(missed, 0, `${b.name}: ${missed} of ${windows} openings (${short} too short for the strike) refused a ${dmg}-damage strike ${off} s in`);
   assert.equal(s.mode, 'dead', `${b.name}: alive after ${t.toFixed(0)} s (${windows} openings, strikes ${off} s in, hp ${s.hp})`);
 }

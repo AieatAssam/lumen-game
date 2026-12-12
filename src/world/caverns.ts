@@ -351,7 +351,7 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
       // Stalactites hanging from the vault over the strip and behind it; a few in front of the lens, out of focus.
       for (let k = 0; k < 34; k++) {
         const z = k < 5 ? range(rng, 3, 9) : range(rng, 2.5, -38), x = range(rng, d.x0, d.x1);
-        if (hole(x, z)) continue;
+        if (!roofed(x, z)) continue; // the vault's own cell above it, not the point
         put(`stalactite${Math.floor(rng() * stalactites.length)}`, { x, y: vaultY(x, z) + 0.15, z, s: range(rng, 0.5, 1.4) * (z < -10 ? 1.6 : 1), ry: rng() * 6.28 });
       }
       // Depth in the vault: stalactites grow in clusters (a big one ringed by small ones), in layers from just behind
@@ -360,7 +360,7 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
       const vr = mulberry32(d.index * 7919 + 13);
       for (let k = 0; k < 9; k++) {
         const z = -1.5 - k * 3.6 - vr() * 2.5, cx = range(vr, d.x0, d.x1);
-        if (hole(cx, z)) continue;
+        if (!roofed(cx, z)) continue;
         const big = range(vr, 0.9, 1.8) * (1 + -z * 0.03);
         for (let j = 0, n = 3 + Math.floor(vr() * 4); j < n; j++) {
           const x = cx + (j ? range(vr, -1.4, 1.4) * big : 0), zz = z + (j ? range(vr, -1, 1) : 0);
@@ -377,7 +377,7 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
       }
       for (let k = 0; k < 4; k++) { // hanging from the vault
         const z = range(rng, -1, -16), x = range(rng, d.x0, d.x1);
-        if (hole(x, z)) continue;
+        if (!roofed(x, z)) continue;
         put(`hang${Math.floor(rng() * hanging.length)}`, { x, y: vaultY(x, z) + 0.2, z, s: range(rng, 0.7, 1.5), ry: rng() * 6.28 });
       }
       // Stalagmites and rocks on the floor.

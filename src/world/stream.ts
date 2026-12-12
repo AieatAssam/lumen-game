@@ -218,18 +218,18 @@ export class LevelStream {
   rebuildNear(): void {
     for (const i of [...this.near.keys()]) { this.dropNear(i); this.addNear(i); }
     this.span = ''; this.update(this.camX);
-    this.work(Infinity); // built in this frame: never a frame drawn without the ground (one long frame at the tier step)
+    this.work(Infinity, true); // the near patches built in this frame: never a frame without the ground; the mid queue keeps its budget
   }
 
   /** Runs queued jobs, nearest chunk first, for up to budget ms (Infinity: all of them). */
-  work(budget = BUDGET_MS): void {
+  work(budget = BUDGET_MS, nearOnly = false): void {
     if (this.jobs === 0 && !this.dirty) { for (const b of this.bands.values()) b.refresh(); return; } // nothing queued: no sorting
     this.dirty = false;
     const t0 = performance.now();
     const order = (m: Map<number, { job?: Generator<void> }>) => [...m.entries()].filter(([, c]) => c.job).sort((p, q) => Math.abs(this.centre(p[0]) - this.camX) - Math.abs(this.centre(q[0]) - this.camX));
     let left = 0;
-    for (const list of [order(this.near), order(this.mid)]) for (const [, c] of list) {
-      while (c.job && performance.now() - t0 < budget) if (c.job.next().done) c.job = undefined;
+    for (const [li, list] of [order(this.near), order(this.mid)].entries()) for (const [, c] of list) {
+      while (c.job && !(nearOnly && li) && performance.now() - t0 < budget) if (c.job.next().done) c.job = undefined;
       if (c.job) left++;
     }
     this.jobs = left;
