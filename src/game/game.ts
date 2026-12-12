@@ -150,6 +150,8 @@ export class Game {
   get dmgK(): number { return this.ups.has('overcharge') ? BOON.overcharge : 1; }
   /** Swing and dash strikes are numbered so a crawler is hit once per strike. */
   private strikeId = 0; private swingId = -1; private dashId = -1; private struck = true;
+  /** Swing damage checks run so far (the boss need's range line counts a swing only if its check ran in the phase). */
+  strikeChecks = 0;
   dashDir = 1;
   /** Flare Dash is unlocked (set from progression: the first boss's death). */
   dashUnlocked = false;
@@ -288,7 +290,7 @@ export class Game {
     if (input.attack && !dashing && tryAttack(this.combat)) { this.pending.attack = true; this.player.punch(); this.swingId = ++this.strikeId; this.struck = false; }
     // The swing lands at the end of the coil, not on the press.
     if (!this.struck && COMBAT.attackTime - this.combat.attackT >= COMBAT.attackStrike) {
-      this.struck = true;
+      this.struck = true; this.strikeChecks++;
       const f = this.facing, sx = this.x + f * 0.2, ex = this.x + f * COMBAT.attackRange;
       for (const dy of prismBeams(this.ups.has('prism'))) { // Prism: two more beams, above and below (one strike id: each foe once)
         const y = this.y + 0.2 + dy; // needs.ts SWING_Y: the same height above the feet

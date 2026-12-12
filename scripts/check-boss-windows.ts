@@ -69,4 +69,20 @@ for (const b of BOSSES) for (const off of [0.1, 0.3, 0.5, 0.75, 1.0]) for (const
   assert.ok(half.won && half.t < 900, `hitting every second opening must win (${half.t.toFixed(0)} s)`);
   assert.ok(!none.won, 'an opening with no light poured in changes nothing: no hits never wins');
 }
+// The mend line (review 35): only while a Well can act on it (drift), and once up, held at least 2.5 s. Strike-and-Arc
+// play: every mend's line must wait for a drift and then qualify for 2.5 s straight.
+{
+  const { bossNeed } = await import('../src/game/needs.ts');
+  const H = BOSSES.find((b) => b.name === 'Heart')!, a = new LevelData(1, 'core').arena, s = H.make(a.x0 + 24, 1), px = a.x0 + 20;
+  let id = 1, win = -1, k = 0, run = 0, runs = 0, badMode = '';
+  for (let t = 0; t < 600 && s.mode !== 'dead'; t += DT) {
+    H.step(s, px, a);
+    if (H.open(s)) { if (s.win !== win) { win = s.win!; k = 0; } if (k < 2 && s.t >= 0.3 + 0.4 * k) H.hit(s, k++ ? 2 : 1, id++); }
+    const n = bossNeed('core', s as never, false);
+    if (n?.id === 'heart-mend') { if (run === 0 && s.mode !== 'drift') badMode = s.mode; run += DT; }
+    else if (run > 0) { assert.ok(run >= 2.5 - 1e-6, `the mend line lasted ${run.toFixed(2)} s (at least 2.5)`); runs++; run = 0; }
+  }
+  assert.equal(badMode, '', `the mend line first showed in ${badMode}, not drift (the Well only acts in drift)`);
+  assert.ok(runs >= 3, `the mend line showed ${runs} times`);
+}
 console.log('check-boss-windows: every opening of all five bosses takes a strike at a fixed moment; each dies in time');

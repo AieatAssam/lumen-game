@@ -73,6 +73,9 @@ await scenario('r8 major 3: a missed Well is no lesson learned', {}, async ({ pa
   let first = ''; for (let i = 0; i < 20 && !first; i++) { await page.waitForTimeout(150); first = await pt(() => window.__lumen.pt.prompt ?? ''); }
   // Cast it far from the Tempest (out of the auto-aim's reach), facing away.
   await pt(() => { window.__lumen.pt.game.wellCd = 0; window.__lumen.pt.boss.s.x = window.__lumen.pt.arena.x0 + 40; window.__lumen.pt.boss.s.mode = 'soar'; });
+  // The respawn's veil drops presses made in the dark (r35 minor 2): cast once it is lifting.
+  await page.waitForFunction(() => +getComputedStyle([...document.body.children].find((e) => e.style.background.includes('50% 58%'))).opacity < 0.99, null, { timeout: 15000 });
+  await pt(() => { window.__lumen.pt.game.wellCd = 0; });
   await page.keyboard.down('KeyF'); await page.waitForTimeout(100); await page.keyboard.up('KeyF');
   await page.waitForTimeout(500);
   const cast = await pt(() => !!window.__lumen.pt.game.well || window.__lumen.pt.game.wellCd > 0);
@@ -533,6 +536,17 @@ await scenario('r32 minor 8: a live step to Low rebuilds the Forest chunks and s
   await page.waitForTimeout(1500);
   const r = await pt(() => { const p = window.__lumen.pt; return { dressed: p.crawlers.list.filter((c) => c.kind === 'swarm' && c.mesh.children.length > 0).length, swarm: p.crawlers.list.filter((c) => c.kind === 'swarm').length, x: p.game.x }; });
   check('r32 minor 8: after the step no swarm crawler keeps its crest or eyes, and play goes on', r.swarm > 0 && r.dressed === 0 && Number.isFinite(r.x), JSON.stringify(r));
+});
+
+await scenario('r35 minor 2: no movement while the respawn veil is fully dark; a press in the dark is dropped', {}, async ({ page, ready }) => {
+  await page.goto(`${base}?menu=0&biome=forest&tier=low`); await ready(); await page.waitForTimeout(1200);
+  await page.evaluate(() => { const g = window.__lumen.pt.game; g.respawn(g.x + 30); });
+  await page.keyboard.down('ArrowRight');
+  // Sample each frame: the hero's x while the veil's opacity is still 1.
+  const r = await page.evaluate(() => new Promise((done) => { const g = window.__lumen.pt.game, v = [...document.body.children].find((e) => e.style.background.includes('50% 58%')), x0 = g.x; let moved = 0, n = 0;
+    const f = () => { const o = +getComputedStyle(v).opacity; if (o >= 0.999) { moved = Math.max(moved, Math.abs(g.x - x0)); n++; requestAnimationFrame(f); } else done({ moved, n }); }; f(); }));
+  await page.keyboard.up('ArrowRight');
+  check('r35 minor 2: the hero stays put while the veil is fully dark', r.n > 3 && r.moved < 0.005, JSON.stringify(r));
 });
 
 await scenario('r24 major: a stale title never writes over a newer save', { stored: run({ biome: 'core', done: true, bossDown: true, rev: 9, powers: ['dash'] }) }, async ({ page, ready }) => {

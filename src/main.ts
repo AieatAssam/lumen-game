@@ -306,6 +306,7 @@ async function runBiome(): Promise<() => void> {
   // A death is a beat, never a cut: every respawn holds the dark at least veilHold ms, then the light kindles back
   // (a warm centre lifting last). A far one also waits for its chunks.
   let veiled = false, veilUntil = 0;
+  const veilOpacity = () => +getComputedStyle(veil).opacity;
   const veilHold = 350;
   game.onTeleport = (x) => {
     stream.update(x);
@@ -575,7 +576,6 @@ async function runBiome(): Promise<() => void> {
   };
   const sample = (t: number): RawInput => {
     if (endingActive()) return { move: 0, jump: false, attack: false, dash: false }; // the Core ending owns the screen: the hero stands
-    if (veiled) return { move: 0, jump: false, attack: false, dash: false }; // a respawn's dark: the hero stands until it lifts (the world runs on)
     if (fxMode === 'nova') return { move: 0, jump: false, attack: false, dash: false, nova: t > 0.5 && t < 2.1 }; // ?fx=nova&nova=1: one scripted burst
     if (demo === 'boss') return { ...bossAgent(boss.s as BossState, game.x, game.facing, arena, Math.round(t * 60)), dash: false };
     if (q.get('agent') === 'undertow' && biome === 'city') return undertowAgent(boss.s as UndertowState, game.x, game.facing, arena, Math.round(t * 60));
@@ -594,6 +594,9 @@ async function runBiome(): Promise<() => void> {
     if (q.get('cast') && t >= Number(q.get('cast')) && t < Number(q.get('cast')) + 0.05) return { move: 0, jump: false, attack: false, dash: false, arc: true }; // capture: one Arc cast at a set time
     playtest.tick?.(t);
     const r = live.sample();
+    // A respawn's dark: the hero stands until the veil is visibly lifting, and presses made in the dark are consumed
+    // here and dropped, keys, touch and pad alike (held keys act again once it lifts).
+    if (veiled || veilOpacity() >= 0.99) return { move: 0, jump: false, attack: false, dash: false };
     if (!gate) return r;
     if (!r.jump && r.move === 0 && !r.attack && !r.dash && !r.arc && !r.well && !r.time && !r.nova) gate = false;
     return { move: 0, jump: false, attack: false, dash: false };
@@ -676,7 +679,7 @@ async function runBiome(): Promise<() => void> {
     quit: () => { const q = game.quitPoint(); progression.checkpoint = q.x; progression.checkpointY = q.y; save(); go(`${location.pathname}?${carry}seed=${seed}`); }, // the main menu, never straight back into play
   }, () => live.device);
   const needTimer = new NeedTimer(); let needShown: Need | null = null, needHp = Infinity, ptNeed: Need | null = null, needPrev: Need | null = null;
-  let needUsedAct: GameAction = 'attack', needArcCd = 0, needUsed = false, needHurt = false, needWon = false, needWellWas = false, needPHp = 0;
+  let needUsedAct: GameAction = 'attack', needArcCd = 0, needChecks = 0, needUsed = false, needHurt = false, needWon = false, needWellWas = false, needPHp = 0;
   const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : biome === 'caverns' ? 'Deep under the city the crystals sleep. Wake them.' : biome === 'peaks' ? 'Above the clouds the beacons are cold. Light them through the storm.' : biome === 'core' ? 'Beneath everything, the heart of the world is going out. Outshine it.' : undefined);
   promptHUD.avoid = () => [...document.querySelectorAll('.lt-btn')].filter((e) => !e.classList.contains('hide')).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
   const moteCounter = new MoteCounter(ft);
@@ -705,7 +708,7 @@ async function runBiome(): Promise<() => void> {
   // The city follows the forest: its lessons are already learned, only Arc is still to come.
   const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' || biome === 'core' ? ['well'] : []), ...(biome === 'core' ? ['arc', 'dilation'] : [])] : []);
   for (const t of progression.techs) seen.add(`tech:${t}`); // techniques crossed with earlier in the run (saved)
-  if (saved) seen.add('move'); // a continued run has moved before: the lessons are not saved, but walking needs no reteaching
+  if (progression.walked) seen.add('move'); // walked earlier in this run (saved): Continue does not teach walking again
   if (screenParam) menu.show(screenParam as 'main');
   else if (started) menu.close();
   else menu.show('main');
@@ -1121,7 +1124,7 @@ async function runBiome(): Promise<() => void> {
       }
       if (game.gravityK > 1 && ev.jump) seen.add('heavy');
       if (game.grounded && game.lifts.some((L) => Math.abs(L.l.cx - game.x) < L.l.hx && Math.abs(game.y - 0.62 - L.top) < 0.15)) seen.add('lift');
-      if (Math.abs(game.move.vx) > 1) seen.add('move');
+      if (Math.abs(game.move.vx) > 1) { seen.add('move'); progression.walked = true; }
       if (game.gust.k > 0.5) gustFelt = true; else if (gustFelt && game.gust.zone !== game.gust.zone) seen.add('gust'); // through a zone that gusted on it
       if (game.grounded && game.x > LEVEL.ledgeX0 && game.x < LEVEL.ledgeX1 && game.y > ledgeTop + CHAR_FOOT - 0.15) seen.add('ledge');
     }
@@ -1147,7 +1150,7 @@ async function runBiome(): Promise<() => void> {
     // On the tick a phase ends, what was used and dealt still counts for the phase that ended (read before the new one).
     if (running && (need || needPrev)) {
       const acts = [need?.act, need?.also, ...(needPrev && needPrev.id !== need?.id ? [needPrev.act, needPrev.also] : [])];
-      const used = acts.find((a) => (a === 'dash' && game.combat.dashT > 0) || (a === 'well' && !!game.well) || (a === 'arc' && game.arcCd > needArcCd) || (a === 'nova' && game.nova.t >= 0) || (a === 'attack' && game.combat.attackT > 0)); // a swing too: one that hurts nothing earns the range line // Arc: its cooldown restarting (the bolts are gone by now)
+      const used = acts.find((a) => (a === 'dash' && game.combat.dashT > 0) || (a === 'well' && !!game.well) || (a === 'arc' && game.arcCd > needArcCd) || (a === 'nova' && game.nova.t >= 0) || (a === 'attack' && game.strikeChecks > needChecks)); // a swing whose damage check ran in this phase: one that hurts nothing earns the range line // Arc: its cooldown restarting (the bolts are gone by now)
       if (used) { needUsed = true; needUsedAct = used; }
       if (game.combat.hp < needPHp) needHurt = true;
       if (boss.s.hp < needHp) { needWon = true; if (need && needPrev?.id === need.id) needTimer.succeed(need.id); }
@@ -1159,9 +1162,9 @@ async function runBiome(): Promise<() => void> {
       if (ok) needTimer.succeed(needPrev.id); else if (needUsed) needTimer.miss(needPrev.id, needUsedAct);
       needUsed = needHurt = needWon = false;
     }
-    needPrev = need; needArcCd = game.arcCd; needHp = boss.s.hp; needPHp = game.combat.hp; needWellWas = !!game.well;
+    needPrev = need; needChecks = game.strikeChecks; needArcCd = game.arcCd; needHp = boss.s.hp; needPHp = game.combat.hp; needWellWas = !!game.well;
     game.wellTarget = need && (need.act === 'well' || need.also === 'well') ? boss.s.x : null;
-    needShown = running ? needTimer.step(need, dt) : needShown;
+    needShown = running ? (need?.id === 'heart-mend' ? need : needTimer.step(need, dt)) : needShown; // the mend line paces itself (2.5 s from a drift after each mend)
     ptNeed = need;
     promptHUD.update(dt, {
       x: game.x, vx: game.move.vx, grounded: game.grounded, y: game.y, device: live.device, seen, ledgeTop,

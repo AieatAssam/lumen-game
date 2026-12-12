@@ -50,6 +50,7 @@ export interface ProgressionJSON {
   bossDown?: boolean;
   /** Where the boss's death raised its shrine (a reload puts it back there, not at the rebuilt boss's start). */
   shrineX?: number;
+  walked?: boolean;
   /** Biome being played (absent in saves from before the city: the forest). */
   biome?: 'forest' | 'city' | 'caverns' | 'peaks' | 'core';
   /** Last checkpoint x in that biome (absent: its start). */
@@ -98,6 +99,8 @@ export class Progression {
   /** This biome's boss is dead. */
   bossDown = false;
   shrineX: number | undefined;
+  /** The hero has walked in this run (the walking lesson is learned; Continue does not teach it again). */
+  walked = false;
   relit = new Set<string>();
   /** Level motes already collected (ids), so they never come back. */
   taken = new Set<string>();
@@ -139,7 +142,7 @@ export class Progression {
   }
 
   toJSON(): ProgressionJSON {
-    return { v: 2, tv: TECH_V, seed: this.seed, bossDown: this.bossDown, shrineX: this.shrineX, rev: this.rev, biome: this.biome, checkpoint: this.checkpoint, checkpointY: this.checkpointY, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken], ups: [...this.ups], upsTaken: [...this.upsTaken], techs: [...this.techs], done: this.done, ng: this.ng };
+    return { v: 2, tv: TECH_V, seed: this.seed, bossDown: this.bossDown, shrineX: this.shrineX, walked: this.walked, rev: this.rev, biome: this.biome, checkpoint: this.checkpoint, checkpointY: this.checkpointY, motes: this.motes, total: this.total, upgrades: { ...this.upgrades }, powers: [...this.powers], relit: [...this.relit], taken: [...this.taken], ups: [...this.ups], upsTaken: [...this.upsTaken], techs: [...this.techs], done: this.done, ng: this.ng };
   }
 
   /** A saved run, validated field by field: anything malformed falls back to its default rather than reaching the
@@ -162,6 +165,7 @@ export class Progression {
     p.bossDown = j.v === 2 ? j.bossDown === true : p.biome === 'core' ? p.done : p.powers.has(BOSS_POWER[p.biome]); // a finished v1 Core run: the Heart is down
     p.rev = Math.floor(num(j.rev, 0));
     p.shrineX = typeof j.shrineX === 'number' && Number.isFinite(j.shrineX) ? j.shrineX : undefined;
+    p.walked = j.walked === true || p.biome !== 'forest' || p.techs.size > 0; // older saves: past the forest, or a crossing made, it has walked
     return p;
   }
 
