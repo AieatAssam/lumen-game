@@ -8,11 +8,11 @@ import type { ShrineRow } from '../game/upgrades';
 // Menus over the live scene. Layout is fire text in WebGL; transparent <button>s sit on the same rectangles,
 // so mouse and touch work and screen readers see real controls. Keyboard and gamepad go through handle().
 
-export type Screen = 'main' | 'pause' | 'controls' | 'settings' | 'shrine' | 'confirm';
-interface Item { text: () => string; act: () => void; enabled?: () => boolean; adjust?: (d: number) => void }
+export type Screen = 'main' | 'pause' | 'controls' | 'settings' | 'shrine' | 'abilities' | 'confirm';
+interface Item { text: () => string; sub?: () => string; act: () => void; enabled?: () => boolean; adjust?: (d: number) => void }
 /** Shrine hooks: the upgrade rows, the mote count, and a purchase (the menu rebuilds after it). */
 export interface ShrineHooks { rows(): ShrineRow[]; motes(): number; buy(id: string): void }
-export interface MenuHooks { /** True while no menu may open (the Core ending): the one guard. */ blocked?(): boolean; newGame(): void; newGamePlus?(): void; canNewGamePlus?(): boolean; continueGame(): void; canContinue(): boolean; resume(): void; quit(): void; shrine?: ShrineHooks }
+export interface MenuHooks { /** True while no menu may open (the Core ending): the one guard. */ blocked?(): boolean; newGame(): void; newGamePlus?(): void; canNewGamePlus?(): boolean; continueGame(): void; canContinue(): boolean; resume(): void; quit(): void; shrine?: ShrineHooks; abilityRows?(): { title: string; sub: string }[] }
 
 
 import { actionKeys } from './keys';
@@ -63,7 +63,7 @@ export class Menu {
       case 'confirm': if (item && (!item.enabled || item.enabled())) { this.music.tick(); item.act(); } return;
       case 'back':
         if (this.stack.length) this.back();
-        else if (this.screen === 'pause' || this.screen === 'shrine') this.hooks.resume();
+        else if (this.screen === 'pause' || this.isList()) this.hooks.resume();
         return;
     }
   }
@@ -93,15 +93,20 @@ export class Menu {
       case 'pause': return [
         { text: () => 'Resume', act: () => this.hooks.resume() },
         { text: () => 'Controls', act: () => this.go('controls') },
+        { text: () => 'Abilities', act: () => this.go('abilities') },
         { text: () => 'Settings', act: () => this.go('settings') },
         { text: () => 'Quit to menu', act: () => this.hooks.quit() },
       ];
       case 'controls': return [back];
+      case 'abilities': return [
+        ...this.abilityItems().map((r): Item => ({ text: () => r.title, sub: () => r.sub, act: () => {} })),
+        back,
+      ];
       case 'confirm': return [back, { text: () => 'Begin anew, the saved run is lost', act: () => this.hooks.newGame() }];
       case 'shrine': {
         const sh = this.hooks.shrine!;
         return [
-          ...sh.rows().map((r): Item => ({ text: () => r.text, enabled: () => r.buyable, act: () => { sh.buy(r.id); this.build(); } })),
+          ...sh.rows().map((r): Item => ({ text: () => r.text, sub: () => r.sub, enabled: () => r.buyable, act: () => { sh.buy(r.id); this.build(); } })),
           { text: () => 'Leave the shrine', act: () => this.hooks.resume() },
         ];
       }
@@ -179,20 +184,28 @@ export class Menu {
     return l;
   }
 
+  private abilityItems(): { title: string; sub: string }[] {
+    const rows = this.hooks.abilityRows?.() ?? [];
+    return rows.length ? rows : [{ title: 'Nothing won or bought yet', sub: 'Powers are won from bosses; motes buy upgrades at a shrine.' }];
+  }
+
+  /** The lists that scroll in a window: the shrine and the Abilities page. */
+  private isList(): boolean { return this.screen === 'shrine' || this.screen === 'abilities'; }
+
   private build(): void {
     this.clear();
     const w = this.w, h = this.h, s = styleForLuminance(this.lum);
     const small = Math.min(w, h * 1.8);
     // The figure stands mid-screen. On wide screens the shrine and pause lists move to a column on the left; on a
     // phone the shrine list stays in the upper half. The scene behind is dimmed under the text (FireText.setDim).
-    const side = w > h * 1.2 && (this.screen === 'shrine' || this.screen === 'pause');
-    const phoneShrine = !side && (this.screen === 'shrine' || this.screen === 'pause') && h > w; // upper half, clear of the figure
+    const side = w > h * 1.2 && (this.isList() || this.screen === 'pause');
+    const phoneShrine = !side && (this.isList() || this.screen === 'pause') && h > w; // upper half, clear of the figure
     const cx = side ? Math.max(w * 0.27, 240) : w / 2;
     if (this.screen === 'main') {
       const px = Math.min(168, Math.max(46, w * 0.16), h * 0.2);
       this.addLabel('LUMEN', px, w / 2, h * 0.3, 'radiance', 1); // the name is light itself, whatever the run's text style
     } else {
-      const title = { pause: 'PAUSED', controls: 'CONTROLS', settings: 'SETTINGS', shrine: 'SHRINE', confirm: 'START OVER?' }[this.screen!] ?? '';
+      const title = { pause: 'PAUSED', controls: 'CONTROLS', settings: 'SETTINGS', shrine: 'SHRINE', confirm: 'START OVER?', abilities: 'ABILITIES' }[this.screen!] ?? '';
       this.addLabel(title, Math.min(72, Math.max(24, small * 0.07), h * 0.09), cx, phoneShrine ? h * 0.08 : h * 0.14, s, 1);
     }
     this.ft.setDim(this.screen === 'main' && w > h ? 0.5 : 0.72, cx / w, 0.45);
@@ -200,13 +213,14 @@ export class Menu {
     this.items = this.itemsFor(this.screen!);
     this.sel = Math.max(0, Math.min(this.sel, this.items.length - 1));
     const itemPx = Math.min(36, Math.max(16, small * 0.045), h * 0.055);
-    const top = this.screen === 'controls' ? (h < 520 ? h * 0.86 : h * 0.9) : this.screen === 'main' ? (h > w ? h * 0.64 : h * 0.5) : phoneShrine ? h * 0.2 : this.screen === 'shrine' ? h * 0.34 : h * 0.4;
+    const top = this.screen === 'controls' ? (h < 520 ? h * 0.86 : h * 0.9) : this.screen === 'main' ? (h > w ? h * 0.64 : h * 0.5) : phoneShrine ? h * 0.2 : this.isList() ? h * 0.34 : h * 0.4;
     // The shrine's list tightens to fit: on a phone, into the upper half, clear of the figure.
-    let spacing = this.screen === 'shrine' ? Math.min(60, Math.max(34, ((phoneShrine ? h * 0.52 : h * 0.93) - top) / this.items.length)) : this.screen === 'main' && h > w ? Math.min(56, h * 0.066) : Math.min(74, Math.max(46, h * 0.085));
+    let spacing = this.isList() ? Math.min(60, Math.max(34, ((phoneShrine ? h * 0.52 : h * 0.93) - top) / this.items.length)) : this.screen === 'main' && h > w ? Math.min(56, h * 0.066) : Math.min(74, Math.max(46, h * 0.085));
     // A list taller than the room it has (the shrine on a phone) shows a window around the selection, with arrows.
-    const bottom = this.screen === 'shrine' ? (phoneShrine ? h * 0.52 : h * 0.93) : h * 0.93;
+    const bottom = this.isList() ? (phoneShrine ? h * 0.52 : h * 0.93) : h * 0.93;
     if (this.screen !== 'shrine') spacing = Math.max(30, Math.min(spacing, (h * 0.9 - top) / this.items.length)); // short screens: tighten
-    const fit = this.screen === 'shrine' ? Math.max(3, Math.floor((bottom - top) / spacing)) : this.items.length;
+    if (this.isList()) spacing = Math.max(spacing, itemPx * 2.6); // a title and the sentence beneath it
+    const fit = this.isList() ? Math.max(3, Math.floor((bottom - top) / spacing)) : this.items.length;
     const first = this.items.length > fit ? Math.max(0, Math.min(this.items.length - fit, this.sel - Math.floor(fit / 2))) : 0;
     const last = this.items.length > fit ? first + fit : this.items.length;
     if (this.items.length > fit) spacing = (bottom - top) / (fit + 0.6);
@@ -225,7 +239,9 @@ export class Menu {
       if (i < first || i >= last) return;
       const enabled = !item.enabled || item.enabled();
       const y = top + (i - first) * spacing;
-      const label = this.addLabel(this.sel === i ? `› ${item.text()} ‹` : item.text(), phoneShrine ? Math.min(itemPx, w / 17) : itemPx, cx, y, s, enabled ? 1 : 0.62);
+      const ty = item.sub ? y - spacing * 0.2 : y; // the title sits above its sentence
+      const label = this.addLabel(this.sel === i ? `› ${item.text()} ‹` : item.text(), phoneShrine ? Math.min(itemPx, w / 17) : itemPx, cx, ty, s, enabled ? 1 : 0.62);
+      if (item.sub) this.addLabel(item.sub(), Math.max(11, Math.min(itemPx * 0.62, w / 24)), cx, y + spacing * 0.2, 'flame', enabled ? 0.92 : 0.6);
       this.itemLabels[i] = label;
       this.rects[i] = { x: cx, y, w: Math.max(260, label.width + 40), h: hitH };
       const b = document.createElement('button');

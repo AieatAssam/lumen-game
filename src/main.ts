@@ -30,10 +30,12 @@ import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHu
 import { WellFx } from './render/well';
 import { Progression, SAVE_KEY, type ProgressionJSON } from './game/progression';
 import { Motes } from './render/motes';
-import { applyUpgrades, shrineRows } from './game/upgrades';
+import { abilityRows, applyUpgrades, POWER_INFO, shrineRows } from './game/upgrades';
 import { UPGRADES } from './game/progression';
 import { buildShrine } from './render/shrine';
 import { MoteCounter } from './ui/moteCounter';
+import { HealthHUD } from './ui/health';
+import { PowerCard } from './ui/powerCard';
 import { COMBAT } from './game/combat';
 import { footing } from './world/level';
 import { Crawlers } from './game/crawler';
@@ -680,6 +682,7 @@ async function runBiome(): Promise<() => void> {
     },
     canContinue: () => !!saved,
     resume: () => { menu.close(); gate = true; },
+    abilityRows: () => abilityRows(progression),
     quit: () => { const q = game.quitPoint(); progression.checkpoint = q.x; progression.checkpointY = q.y; save(); go(`${location.pathname}?${carry}seed=${seed}`); }, // the main menu, never straight back into play
   }, () => live.device);
   const needTimer = new NeedTimer(); let needShown: Need | null = null, needHp = Infinity, ptNeed: Need | null = null, needPrev: Need | null = null;
@@ -710,6 +713,7 @@ async function runBiome(): Promise<() => void> {
   const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : biome === 'caverns' ? 'Deep under the city the crystals sleep. Wake them.' : biome === 'peaks' ? 'Above the clouds the beacons are cold. Light them through the storm.' : biome === 'core' ? 'Beneath everything, the heart of the world is going out. Outshine it.' : undefined);
   promptHUD.avoid = () => [...document.querySelectorAll('.lt-btn')].filter((e) => !e.classList.contains('hide')).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
   const moteCounter = new MoteCounter(ft);
+  const health = new HealthHUD(ui), powerCard = new PowerCard(ft), cardPowers = new Set(progression.powers); // a power won here shows its card once
   // ?motes=N: start with N motes banked (debug and demos: a pickup's effect on Luminance is steepest mid-curve).
   if (q.get('motes')) progression.collect(Math.max(0, Number(q.get('motes')) || 0));
   game.dashUnlocked = progression.powers.has('dash') || (!!demo && DEMOS[demo].steps.some((st) => st.dash)); // demos of the dash unlock it
@@ -1196,6 +1200,9 @@ async function runBiome(): Promise<() => void> {
       need: needShown ? (needTimer.missed.has(needShown.id) && MISS[needTimer.missed.get(needShown.id)!] ? MISS[needTimer.missed.get(needShown.id)!]! : needShown.say).replace('{key}', actionKeys(needTimer.missed.get(needShown.id) ?? needShown.act, live.device)).replace('{key2}', needShown.also ? actionKeys(needShown.also, live.device) : '') : null,
     }, luminance, window.innerWidth, window.innerHeight, startX, running);
     moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
+    health.update(game.combat.hp, COMBAT.maxHealth, progression.motes, started && !menu.open, live.device === 'touch');
+    for (const p of progression.powers) if (POWER_INFO[p] && !cardPowers.has(p)) { cardPowers.add(p); const info = POWER_INFO[p]; powerCard.show(`${info.name} is yours\n${info.sentence}\n${actionKeys(info.action, live.device)}   use it`, luminance, window.innerWidth, window.innerHeight); }
+    powerCard.update(dt, window.innerWidth, window.innerHeight, started && !menu.open);
     world.player.updateMatrices();
     // The caverns: the figure's light focused through the crystals, throwing caustics that grow with Luminance.
     if (biome === 'caverns') worldUniforms.uCaustic.value.set(world.player.group.position.x, world.player.group.position.y + 0.9, 0.25, 0.35 + 3.2 * luminance);
