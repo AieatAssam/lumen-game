@@ -304,7 +304,7 @@ async function runBiome(): Promise<() => void> {
   const stream = streamLevel(world, game.phys, startX);
   // Respawn far away: the light goes out at once, the checkpoint's chunks build behind the dark in larger slices, and
   // the light comes back when they are done, so the build never shows as a stall.
-  const veil = Object.assign(document.createElement('div'), { style: 'position:fixed;inset:0;background:radial-gradient(circle at 50% 58%, #1a0c04 0%, #000 55%);opacity:0;pointer-events:none;transition:opacity 0.6s ease-out' });
+  const veil = Object.assign(document.createElement('div'), { id: 'veil', style: 'position:fixed;inset:0;background:radial-gradient(circle at 50% 58%, #1a0c04 0%, #000 55%);opacity:0;pointer-events:none;transition:opacity 0.6s ease-out' });
   document.body.appendChild(veil);
   // A death is a beat, never a cut: every respawn holds the dark at least veilHold ms, then the light kindles back
   // (a warm centre lifting last). A far one also waits for its chunks.

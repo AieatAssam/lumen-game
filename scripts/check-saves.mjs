@@ -4,6 +4,14 @@ import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
 
 const PORT = Number(process.env.PORT ?? 4176), KEY = 'lumen.progress', base = `http://localhost:${PORT}/`;
+// No DIST: build the working tree into a temporary folder first, so the check never runs a stale dist/ (a build from
+// before the code it tests).
+if (!process.env.DIST) {
+  const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  process.env.DIST = mkdtempSync(join(tmpdir(), 'lumen-build-'));
+  execFileSync('npx', ['vite', 'build', '--outDir', process.env.DIST, '--emptyOutDir'], { stdio: 'ignore' });
+}
 const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock', ...(process.env.DIST ? ['--outDir', process.env.DIST] : [])], { stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise((r) => server.stdout.on('data', (d) => { if (String(d).includes(String(PORT))) r(); }));
 const browser = await chromium.launch({ args: ['--use-angle=metal', '--enable-webgl', '--ignore-gpu-blocklist'] });
@@ -74,7 +82,7 @@ await scenario('r8 major 3: a missed Well is no lesson learned', {}, async ({ pa
   // Cast it far from the Tempest (out of the auto-aim's reach), facing away.
   await pt(() => { window.__lumen.pt.game.wellCd = 0; window.__lumen.pt.boss.s.x = window.__lumen.pt.arena.x0 + 40; window.__lumen.pt.boss.s.mode = 'soar'; });
   // The respawn's veil drops presses made in the dark (r35 minor 2): cast once it is lifting.
-  await page.waitForFunction(() => +getComputedStyle([...document.body.children].find((e) => e.style.background.includes('50% 58%'))).opacity < 0.99, null, { timeout: 15000 });
+  await page.waitForFunction(() => +getComputedStyle(document.getElementById('veil')).opacity < 0.99, null, { timeout: 15000 });
   await pt(() => { window.__lumen.pt.game.wellCd = 0; });
   await page.keyboard.down('KeyF'); await page.waitForTimeout(100); await page.keyboard.up('KeyF');
   await page.waitForTimeout(500);
@@ -253,7 +261,7 @@ await scenario('r13 major 1: a ground dash over a pit or lava leaves the ground;
         const p = window.__lumen.pt, g = p.game, x = q.x0 - 0.7, y = p.level.height(x) + 1.0;
         g.respawn(x); g.ups.add('phoenix'); g.combat.invuln = 0;
         // The respawn's veil drops presses made in the dark (r35 minor 2): press once it is lifting.
-        const veil = [...document.body.children].find((e) => e.style.background.includes('50% 58%')), tv = performance.now();
+        const veil = document.getElementById('veil'), tv = performance.now();
         while (+getComputedStyle(veil).opacity >= 0.99 && performance.now() - tv < 15000) await new Promise((r) => requestAnimationFrame(r));
         g.combat.invuln = 0;
         window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', key: 'ArrowRight' }));
@@ -547,7 +555,7 @@ await scenario('r35 minor 2: no movement while the respawn veil is fully dark; a
   await page.evaluate(() => { const g = window.__lumen.pt.game; g.respawn(g.x + 30); });
   await page.keyboard.down('ArrowRight');
   // Sample each frame: the hero's x while the veil's opacity is still 1.
-  const r = await page.evaluate(() => new Promise((done) => { const g = window.__lumen.pt.game, v = [...document.body.children].find((e) => e.style.background.includes('50% 58%')), x0 = g.x; let moved = 0, n = 0;
+  const r = await page.evaluate(() => new Promise((done) => { const g = window.__lumen.pt.game, v = document.getElementById('veil'), x0 = g.x; let moved = 0, n = 0;
     const f = () => { const o = +getComputedStyle(v).opacity; if (o >= 0.999) { moved = Math.max(moved, Math.abs(g.x - x0)); n++; requestAnimationFrame(f); } else done({ moved, n }); }; f(); }));
   await page.keyboard.up('ArrowRight');
   check('r35 minor 2: the hero stays put while the veil is fully dark', r.n > 3 && r.moved < 0.005, JSON.stringify(r));

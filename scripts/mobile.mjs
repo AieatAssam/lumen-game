@@ -7,6 +7,14 @@ import { chromium, devices } from 'playwright';
 
 const PORT = Number(process.env.PORT ?? 4193), OUT = process.env.OUT ?? 'screenshots/mobile';
 mkdirSync(OUT, { recursive: true });
+// No DIST: build the working tree into a temporary folder first, so the check never runs a stale dist/ (a build from
+// before the code it tests).
+if (!process.env.DIST) {
+  const { mkdtempSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  process.env.DIST = mkdtempSync(join(tmpdir(), 'lumen-build-'));
+  execFileSync('npx', ['vite', 'build', '--outDir', process.env.DIST, '--emptyOutDir'], { stdio: 'ignore' });
+}
 const server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--bypass-lock', ...(process.env.DIST ? ['--outDir', process.env.DIST] : [])], { stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise((r) => server.stdout.on('data', (d) => { if (String(d).includes(String(PORT))) r(); }));
 let failed = 0;
