@@ -83,7 +83,7 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'dilation', when: (c) => !!c.dilationUnlocked, done: 'dilation', text: (d) => `Time Dilation is yours:   ${actionKeys('time', d)}   the storm slows; you do not` },
   { id: 'well', when: (c) => !!c.wellUnlocked, done: 'well', text: (d) => `Gravity Well is yours:   ${actionKeys('well', d)}   pull them in, then Arc them all` },
   { id: 'nova', when: (c) => !!c.novaUnlocked, done: 'nova', text: (d) => `Nova is yours:   hold ${actionKeys('nova', d)}   to gather the core's light, let go to burst` },
-  { id: 'move', when: () => true, done: 'move', text: (d) => d === 'touch' ? 'Drag your left thumb to move' : `${actionKeys('left', d)}  ${actionKeys('right', d)}   move` },
+  { id: 'move', when: () => true, done: 'move', text: (d) => d === 'touch' ? 'Drag your left thumb to move' : d === 'gamepad' ? 'Left stick or D-pad   move' : `${actionKeys('left', d)}  ${actionKeys('right', d)}   move` },
   { id: 'jump', when: (c) => c.seen.has('move'), done: 'jump', text: (d) => d === 'touch' ? 'Press Jump to jump' : `${actionKeys('jump', d)}   jump` },
   // One rule for what comes next: a foe within a few metres first (Strike, before the fight), then the nearest crossing
   // ahead whose technique has not yet been used to make such a crossing (the route's own classification of it).

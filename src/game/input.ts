@@ -130,7 +130,7 @@ export class LiveInput {
       let edge = false;
       pad.buttons.forEach((b, i) => { const now = !!b?.pressed; if (now && !this.anyPrev[i]) edge = true; this.anyPrev[i] = now; });
       if (edge) this.onPadEdge?.();
-      if (pad.buttons.some((b) => b?.pressed)) this.device = 'gamepad';
+      if (pad.buttons.some((b) => b?.pressed) || Math.abs(pad.axes[0] ?? 0) > 0.5 || Math.abs(pad.axes[1] ?? 0) > 0.5) this.device = 'gamepad'; // the left stick too
     }
     if (this.touch?.takePause()) this.queue.push({ pause: true });
     const out = this.queue; this.queue = [];

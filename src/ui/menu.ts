@@ -229,13 +229,15 @@ export class Menu {
       this.itemLabels[i] = label;
       this.rects[i] = { x: cx, y, w: Math.max(260, label.width + 40), h: hitH };
       const b = document.createElement('button');
-      b.tabIndex = -1; b.dataset.i = String(i);
+      b.tabIndex = 0; b.dataset.i = String(i); // Tab reaches every item (arrows still move the selection)
       b.setAttribute('aria-label', item.text());
       b.disabled = !enabled;
       b.style.cssText = `position:absolute;left:${cx - this.rects[i].w / 2}px;top:${y - hitH / 2}px;width:${this.rects[i].w}px;height:${hitH}px;touch-action:manipulation;background:none;border:0;padding:0;cursor:pointer;pointer-events:auto;outline:none;`;
       // A real mouse only: a tap's synthesized enter would rebuild the list and drop the button before its click.
       b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && this.sel !== i && enabled) { this.sel = i; this.music.tick(); this.build(); } });
-      b.addEventListener('click', () => { this.sel = i; this.handle('confirm'); });
+      // Keyboard focus only (a tap's focus must not rebuild before its click). Tab onto an item selects it; the list is rebuilt, so focus moves to the new button for the same item.
+      b.addEventListener('focus', () => { if (this.sel !== i && enabled && b.matches(':focus-visible')) { this.sel = i; this.music.tick(); this.build(); (this.buttons.find((x) => x.dataset.i === String(i)))?.focus(); } });
+      b.addEventListener('click', () => { this.sel = i; this.handle('confirm'); }); // Enter and Space never click it: input.ts takes them as menu keys
       this.root.appendChild(b);
       this.buttons.push(b);
       // A volume: − and + beside it, 48 px targets, so a pointer or a touch can turn it down as well as up.

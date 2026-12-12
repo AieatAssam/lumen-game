@@ -6,5 +6,6 @@ const TOUCH_NAMES: Record<GameAction, string> = { left: 'Left thumb, drag left',
 export function actionKeys(a: GameAction, device: Device): string {
   const b = BINDINGS[a];
   if (device === 'touch') return TOUCH_NAMES[a];
+  if (device === 'gamepad' && (a === 'left' || a === 'right')) return `Left stick / ${padName(b.pad[0])}`; // movement reads the stick as well as the D-pad
   return device === 'keyboard' ? b.keys.slice(0, 2).map(keyName).join(' / ') : b.pad.slice(0, 1).map(padName).join(' / ');
 }

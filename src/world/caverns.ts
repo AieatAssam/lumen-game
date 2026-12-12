@@ -241,6 +241,13 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
   // Far rock is curved, not stepped planes: each height is warped by noise on its own position, so the masses bulge and
   // fold as they recede, and the material's far fade takes them into the dark.
   const warp = (x: number, z: number) => (fbm2(n2, x * 0.02 + 9, z * 0.03, 3) - 0.5) * (6 + Math.min(40, -z * 0.12));
+  /** Whether the far vault sheet has a cell over (x, z) (its own 5 m cells, dropped by their centres like sheet()). */
+  const farRoofed = (x: number, z: number): boolean => {
+    const r = farZs.findIndex((v, k) => k < farZs.length - 1 && z <= v && z > farZs[k + 1]);
+    if (r < 0) return false;
+    const cx = xa + (Math.floor((x - xa) / 5) + 0.5) * 5;
+    return !hole(cx, (farZs[r] + farZs[r + 1]) / 2);
+  };
   const farVault = new THREE.Mesh(sheet(farZs, 5, (x, z) => vaultY(x, z) + warp(x, z), true, hole), farCave);
   const farFloor = new THREE.Mesh(sheet(farZs, 5, (x, z) => ground.groundY(x, z) + warp(x, z) * 0.4, false), farCave);
   for (const m of [farVault, farFloor]) { m.visible = !dbg.includes('nofar'); m.frustumCulled = false; m.receiveShadow = true; m.layers.set(FAR_LAYER); scene.add(m); }
@@ -411,8 +418,8 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
       yield;
       for (let k = 0; k < 18; k++) {
         const z = -range(rng, 40, 160), x = range(rng, d.x0, d.x1);
-        if (hole(x, z)) continue;
-        put(`stalactite${Math.floor(rng() * stalactites.length)}`, { x, y: vaultY(x, z) + 0.3, z, s: range(rng, 2, 4.5), ry: rng() * 6.28 });
+        if (!farRoofed(x, z)) continue; // the far vault's own cell above it, not the point
+        put(`stalactite${Math.floor(rng() * stalactites.length)}`, { x, y: vaultY(x, z) + warp(x, z) + 0.3, z, s: range(rng, 2, 4.5), ry: rng() * 6.28 });
       }
     },
   };
