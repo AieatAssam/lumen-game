@@ -163,16 +163,17 @@ console.log('check-world: arena flat, open and walkable on 200 seeds');
 // sits within 0.3 m of a ledge lip it reaches across (its chunk's or a neighbour's); on its host's own top, only
 // above the face. Chunks are built exactly as the stream builds them (chunkBlocksGeometry, the boulders on).
 {
-  const { chunkBlocksGeometry, FRONT_Z } = await import('../src/world/level.ts');
+  const { chunkBlocksGeometry, FRONT_Z, TOP_CLEAR } = await import('../src/world/level.ts');
   const { makeGround } = await import('../src/world/terrain.ts');
   const { LevelData: LD, LEVEL_CHUNKS: LC } = await import('../src/world/levelgen.ts');
+  const { blockSeed } = await import('../src/world/stream.ts');
   let rocks = 0, verts = 0;
   for (let seed = 1; seed <= 200; seed++) {
     const lv = new LD(seed, 'forest'), g = makeGround(lv);
     for (let i = 0; i < LC; i++) {
       const c = lv.chunk(i), near = [i - 1, i, i + 1].filter((j) => j >= 0 && j < LC).flatMap((j) => lv.chunk(j).boxes);
       const built: [typeof c.boxes[number], THREE.BufferGeometry][] = [];
-      const gen = chunkBlocksGeometry(c.boxes, (x, z) => g.groundY(x, z), seed * 1000 + i, true, (b, geo) => built.push([b, geo]));
+      const gen = chunkBlocksGeometry(c.boxes, (x, z) => g.groundY(x, z), blockSeed(seed, i), true, (b, geo) => built.push([b, geo]));
       for (let r = gen.next(); !r.done; r = gen.next());
       for (const [b, geo] of built) {
         rocks++;
@@ -183,7 +184,10 @@ console.log('check-world: arena flat, open and walkable on 200 seeds');
           for (const o of near) {
             if (o.kind === 'ceiling' || o.kind === 'overhang' || x < o.cx - o.hx || x > o.cx + o.hx) continue;
             const lip = o.cy + o.hy;
-            if (o === b || Math.abs(y - lip) >= 0.3) continue; // on its own host's top, or clear of the lip
+            if (Math.abs(y - lip) >= 0.3) continue; // clear of the lip
+            // Its own host: only hidden inside the block, or on its top behind the walkable edge (a slab sunk to its lip
+            // near the front is caught).
+            if (o === b && ((y < lip && z >= FRONT_Z - (b.kind === 'end' ? 6 : 2.8)) || z <= FRONT_Z - TOP_CLEAR)) continue;
             assert.fail(`seed ${seed}: a boulder vertex (${x.toFixed(2)}, ${y.toFixed(2)}) on the ledge lip at y ${lip.toFixed(2)} (x ${(o.cx - o.hx).toFixed(2)}..${(o.cx + o.hx).toFixed(2)})`);
           }
         }

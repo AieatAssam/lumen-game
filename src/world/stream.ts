@@ -131,6 +131,9 @@ class Patch {
 
 /** What a biome puts on the stream: the ground and block materials, the instanced kinds it places (one band each;
  * landmark kinds included), the block geometry, and the per-chunk dressing jobs. */
+/** The seed a chunk's blocks and their dressing are built from (the stream and the checks share it). */
+export const blockSeed = (levelSeed: number, chunk: number): number => levelSeed * 977 + chunk;
+
 export interface Dressing {
   ground: THREE.Material; blocks: THREE.Material;
   /** The forest's boulder dressing on tall blocks (off on Low: it costs chunk build time). */
@@ -290,7 +293,7 @@ export class LevelStream {
     }
     yield;
     // Blocks, merged: one mesh per chunk.
-    const bg = yield* this.a.blockGeometry(d.boxes, g.groundY, this.level.seed * 977 + i, d);
+    const bg = yield* this.a.blockGeometry(d.boxes, g.groundY, blockSeed(this.level.seed, i), d);
     if (bg) { c.blocks = new THREE.Mesh(bg, this.a.blocks); c.blocks.castShadow = c.blocks.receiveShadow = true; }
     // Ground patch.
     const patch = this.pool.pop()!;
