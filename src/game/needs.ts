@@ -14,6 +14,12 @@ const groundSwing = (s: TempestState): boolean => hitTempest({ ...s, lastStrike:
 export interface Need { id: string; act: GameAction; /** A second action the prompt names ({key2}). */ also?: GameAction; /** The prompt; {key} is the action's keys. */ say: string }
 type S = { mode: string; phase?: number };
 
+/** Whether the boss is in a phase only a Gravity Well ends (the Well's auto-aim): read from its state, never from
+ * which prompt line happens to show. */
+export function wellWanted(biome: string, s: S): boolean {
+  return (biome === 'peaks' && (s.mode === 'soarTele' || s.mode === 'soar' || s.mode === 'soarBolt')) || (biome === 'core' && s.mode === 'drift');
+}
+
 export function bossNeed(biome: string, s: S, novaHeld = false): Need | null {
   const m = s.mode;
   switch (biome) {

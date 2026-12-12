@@ -72,9 +72,9 @@ for (const b of BOSSES) for (const off of [0.1, 0.3, 0.5, 0.75, 1.0]) for (const
 // The mend statement (review 36): every fight that mends shows it once, for at least 2.5 s straight, never during an
 // opening and never asking for a Well, unless the fight ends within 3 s of the first mend. Several paces of play.
 {
-  const { bossNeed } = await import('../src/game/needs.ts');
+  const { bossNeed, wellWanted } = await import('../src/game/needs.ts');
   const H = BOSSES.find((b) => b.name === 'Heart')!, a = new LevelData(1, 'core').arena;
-  let fights = 0;
+  let fights = 0, aimed = 0;
   for (const seed of [1, 2, 3, 4]) for (const per of [1, 2, 3]) {
     const s = H.make(a.x0 + 24, seed), px = a.x0 + 20;
     let id = 1, win = -1, k = 0, run = 0, best = 0, shows = 0, mendAt = -1, t = 0;
@@ -84,7 +84,7 @@ for (const b of BOSSES) for (const off of [0.1, 0.3, 0.5, 0.75, 1.0]) for (const
       if (mendAt < 0 && (s as unknown as { mendNote?: string }).mendNote) mendAt = t;
       const n = bossNeed('core', s as never, true);
       const on = n?.id === 'heart-mend';
-      if (on) { assert.ok(!H.open(s), 'the mend line covered an opening'); assert.ok(!/Well|\{key/.test(n!.say), `the mend line is an instruction: ${n!.say}`); if (!run) shows++; run += DT; best = Math.max(best, run); }
+      if (on) { assert.ok(!H.open(s), 'the mend line covered an opening'); assert.ok(!/Well|\{key/.test(n!.say), `the mend line is an instruction: ${n!.say}`); if (!run) shows++; run += DT; best = Math.max(best, run); if (s.mode === 'drift') { assert.ok(wellWanted('core', s as never), 'the Well auto-aim is off while the mend statement shows over a drift'); aimed++; } }
       else run = 0;
     }
     if (mendAt < 0 || t - mendAt < 3) continue;
@@ -93,5 +93,6 @@ for (const b of BOSSES) for (const off of [0.1, 0.3, 0.5, 0.75, 1.0]) for (const
     assert.ok(shows >= 1, `seed ${seed}, ${per}/opening: mended but never said`);
   }
   assert.ok(fights >= 6, `only ${fights} fights mended`);
+  assert.ok(aimed > 0, 'the mend statement never showed over a drift');
 }
 console.log('check-boss-windows: every opening of all five bosses takes a strike at a fixed moment; each dies in time');

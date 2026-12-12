@@ -90,7 +90,7 @@ export class PromptHUD {
     // A resize or a phone turned: the line is laid out again for the new screen at once (not left where it was).
     if (this.line && (w !== this.layW || h !== this.layH)) { this.ft.remove(this.line); this.line = undefined; this.lineText = ''; this.relaid = true; }
     if (this.line && text !== this.lineText) {
-      this.lineAlpha = Math.max(0, this.lineAlpha - dt * 3);
+      this.lineAlpha = c.snap ? 0 : Math.max(0, this.lineAlpha - dt * 3);
       if (this.lineAlpha === 0) { this.ft.remove(this.line); this.line = undefined; this.lineText = ''; }
     } else if (text) {
       if (!this.line) {

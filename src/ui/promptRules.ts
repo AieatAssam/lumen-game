@@ -42,6 +42,8 @@ export interface PromptCtx {
   threat?: number;
   /** A boss phase's required action, worded with its keys (game/needs.ts): outranks every other line. */
   need?: string | null;
+  /** A boss opening is up: a line giving way goes at once (the Strike/Arc line is never covered by a fade). */
+  snap?: boolean;
 }
 export interface PromptTrigger {
   id: string;

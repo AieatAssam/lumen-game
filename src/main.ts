@@ -57,7 +57,7 @@ import { RelightFx, firePoint } from './render/relight';
 import { disposeBiome, releasePrograms, releaseShadowPrograms, trackShadowMaterials } from './render/dispose';
 import { Telegraphs } from './render/telegraph';
 import { resetBiomeGlobals } from './render/biomeGlobals';
-import { bossNeed, MISS, NeedTimer, type Need } from './game/needs';
+import { wellWanted, bossNeed, MISS, NeedTimer, type Need } from './game/needs';
 import type { GameAction } from './game/input';
 // toNonIndexed on a geometry already non-indexed returns a copy, without three's warning (some merges pass both).
 { const P = THREE.BufferGeometry.prototype, f = P.toNonIndexed; P.toNonIndexed = function (this: THREE.BufferGeometry) { return this.index ? f.call(this) : this.clone(); }; }
@@ -308,6 +308,8 @@ async function runBiome(): Promise<() => void> {
   // (a warm centre lifting last). A far one also waits for its chunks.
   let veiled = false, veilUntil = 0;
   const veilOpacity = () => +getComputedStyle(veil).opacity;
+  /** A respawn's dark: every input (moves, actions, Kindle) is consumed and dropped until the veil is visibly lifting. */
+  const inDark = () => veiled || veilOpacity() >= 0.99;
   const veilHold = 350;
   game.onTeleport = (x) => {
     stream.update(x);
@@ -471,6 +473,7 @@ async function runBiome(): Promise<() => void> {
     // Crossed within reach in x, at any height a jump or dash carries the body over it (not only touching it).
     for (const u of pickups) if (u.m.visible && (Math.min(game.prevX, game.x) - BOON.pickR < u.x && Math.max(game.prevX, game.x) + BOON.pickR > u.x) && Math.abs(game.y + 0.6 - u.m.position.y) < 3.5 && !(u.kind === 'phoenix' && game.ups.has('phoenix'))) takeUp(u); // a second Phoenix waits (one revive is held at a time)
     relightNear(stream.landmarks.values(), game.x, game.dashing, progression.relit, onRelit);
+    needTick();
   };
   let bossDeadT = -1;
   boss.onSlam = (x, y) => {
@@ -579,7 +582,7 @@ async function runBiome(): Promise<() => void> {
     if (endingActive()) return { move: 0, jump: false, attack: false, dash: false }; // the Core ending owns the screen: the hero stands
     // A respawn's dark, ahead of every driver (player, demo, agents, playtest): the hero stands until the veil is visibly
     // lifting, and presses made in the dark are consumed here and dropped, keys, touch and pad alike.
-    if (veiled || veilOpacity() >= 0.99) { live.sample(); return { move: 0, jump: false, attack: false, dash: false }; }
+    if (inDark()) { live.sample(); return { move: 0, jump: false, attack: false, dash: false }; }
     if (fxMode === 'nova') return { move: 0, jump: false, attack: false, dash: false, nova: t > 0.5 && t < 2.1 }; // ?fx=nova&nova=1: one scripted burst
     if (demo === 'boss') return { ...bossAgent(boss.s as BossState, game.x, game.facing, arena, Math.round(t * 60)), dash: false };
     if (q.get('agent') === 'undertow' && biome === 'city') return undertowAgent(boss.s as UndertowState, game.x, game.facing, arena, Math.round(t * 60));
@@ -681,6 +684,29 @@ async function runBiome(): Promise<() => void> {
   }, () => live.device);
   const needTimer = new NeedTimer(); let needShown: Need | null = null, needHp = Infinity, ptNeed: Need | null = null, needPrev: Need | null = null;
   let needUsedAct: GameAction = 'attack', needArcCd = 0, needChecks = 0, needUsed = false, needHurt = false, needWon = false, needWellWas = false, needPHp = 0;
+  // Per simulation tick (two ticks in a frame each judge their own phase): what was used, dealt and taken in the phase.
+  const needTick = (): void => {
+    // Only a success satisfies it: the boss hurt (strikes, Arc, Nova), the phase over with a dash used and no hit taken
+    // (fences, charges, dives), the boss dragged down (the Well). The action used for nothing is a miss: reminded soon.
+    // On the tick a phase ends, what was used and dealt still counts for the phase that ended (read before the new one).
+    const need = started && !leaving && boss.s.mode !== 'dead' ? bossNeed(biome, boss.s, game.novaLevel > 0) : null;
+    if (need || needPrev) {
+      // Judged against the phase at the start of the tick: on the tick a phase changes, what was used belongs to the old one.
+      const judged = needPrev?.id === need?.id ? need : needPrev, acts = [judged?.act, judged?.also];
+      const used = acts.find((a) => (a === 'dash' && game.combat.dashT > 0) || (a === 'well' && !!game.well) || (a === 'arc' && game.arcCd > needArcCd) || (a === 'nova' && game.nova.t >= 0) || (a === 'attack' && game.strikeChecks > needChecks)); // a swing whose damage check ran in this phase: one that hurts nothing earns the range line // Arc: its cooldown restarting (the bolts are gone by now)
+      if (used) { needUsed = true; needUsedAct = used; }
+      if (game.combat.hp < needPHp) needHurt = true;
+      if (boss.s.hp < needHp) { needWon = true; if (need && needPrev?.id === need.id) needTimer.succeed(need.id); }
+      if (need && needWellWas && !game.well && boss.s.mode !== 'downed' && boss.s.mode !== 'open' && acts.includes('well')) needTimer.miss(need.id, 'well'); // the Well closed on nothing
+    }
+    if (needPrev && needPrev.id !== need?.id) {
+      // Any success counts: the boss hurt (a Nova at the Heart ending in a flare too), a clean dash, or dragged down.
+      const ok = needWon || (needPrev.act === 'dash' && needUsed && !needHurt) || ((needPrev.act === 'well' || needPrev.also === 'well') && (boss.s.mode === 'downed' || boss.s.mode === 'open'));
+      if (ok) needTimer.succeed(needPrev.id); else if (needUsed) needTimer.miss(needPrev.id, needUsedAct);
+      needUsed = needHurt = needWon = false;
+    }
+    needPrev = need; needChecks = game.strikeChecks; needArcCd = game.arcCd; needHp = boss.s.hp; needPHp = game.combat.hp; needWellWas = !!game.well;
+  };
   const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : biome === 'caverns' ? 'Deep under the city the crystals sleep. Wake them.' : biome === 'peaks' ? 'Above the clouds the beacons are cold. Light them through the storm.' : biome === 'core' ? 'Beneath everything, the heart of the world is going out. Outshine it.' : undefined);
   promptHUD.avoid = () => [...document.querySelectorAll('.lt-btn')].filter((e) => !e.classList.contains('hide')).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
   const moteCounter = new MoteCounter(ft);
@@ -1146,26 +1172,7 @@ async function runBiome(): Promise<() => void> {
     game.viewHalfH = Math.abs(game.baseZ) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)); // what the screen's shape lets the camera see
     // The boss phase's required action: prompted when the phase first comes, and again if it goes unmet.
     const need = started && !leaving && boss.s.mode !== 'dead' ? bossNeed(biome, boss.s, game.novaLevel > 0) : null;
-    // Only a success satisfies it: the boss hurt (strikes, Arc, Nova), the phase over with a dash used and no hit taken
-    // (fences, charges, dives), the boss dragged down (the Well). The action used for nothing is a miss: reminded soon.
-    // On the tick a phase ends, what was used and dealt still counts for the phase that ended (read before the new one).
-    if (running && (need || needPrev)) {
-      // Judged against the phase at the start of the tick: on the tick a phase changes, what was used belongs to the old one.
-      const judged = needPrev?.id === need?.id ? need : needPrev, acts = [judged?.act, judged?.also];
-      const used = acts.find((a) => (a === 'dash' && game.combat.dashT > 0) || (a === 'well' && !!game.well) || (a === 'arc' && game.arcCd > needArcCd) || (a === 'nova' && game.nova.t >= 0) || (a === 'attack' && game.strikeChecks > needChecks)); // a swing whose damage check ran in this phase: one that hurts nothing earns the range line // Arc: its cooldown restarting (the bolts are gone by now)
-      if (used) { needUsed = true; needUsedAct = used; }
-      if (game.combat.hp < needPHp) needHurt = true;
-      if (boss.s.hp < needHp) { needWon = true; if (need && needPrev?.id === need.id) needTimer.succeed(need.id); }
-      if (need && needWellWas && !game.well && boss.s.mode !== 'downed' && boss.s.mode !== 'open' && acts.includes('well')) needTimer.miss(need.id, 'well'); // the Well closed on nothing
-    }
-    if (needPrev && needPrev.id !== need?.id) {
-      // Any success counts: the boss hurt (a Nova at the Heart ending in a flare too), a clean dash, or dragged down.
-      const ok = needWon || (needPrev.act === 'dash' && needUsed && !needHurt) || ((needPrev.act === 'well' || needPrev.also === 'well') && (boss.s.mode === 'downed' || boss.s.mode === 'open'));
-      if (ok) needTimer.succeed(needPrev.id); else if (needUsed) needTimer.miss(needPrev.id, needUsedAct);
-      needUsed = needHurt = needWon = false;
-    }
-    needPrev = need; needChecks = game.strikeChecks; needArcCd = game.arcCd; needHp = boss.s.hp; needPHp = game.combat.hp; needWellWas = !!game.well;
-    game.wellTarget = need && (need.act === 'well' || need.also === 'well') ? boss.s.x : null;
+    game.wellTarget = started && !leaving && wellWanted(biome, boss.s) ? boss.s.x : null; // from the boss's state, whatever line shows
     needShown = running ? (need?.id === 'heart-mend' ? need : needTimer.step(need, dt)) : needShown; // the mend line paces itself (2.5 s from a drift after each mend)
     ptNeed = need;
     promptHUD.update(dt, {
@@ -1185,6 +1192,7 @@ async function runBiome(): Promise<() => void> {
       ahead: aheadTech(crossings, game.x, (t) => seen.has(`tech:${t}`)),
       aheadNear: crossNear = nearTech(crossings, game.x, (t) => seen.has(`tech:${t}`), NEAR_CROSS),
       threat: crawlers.list.reduce((m, k) => k.s.mode !== 'dead' && k.x > game.x - 1 ? Math.min(m, k.x - game.x) : m, Infinity),
+      snap: boss.s.mode === 'open',
       need: needShown ? (needTimer.missed.has(needShown.id) && MISS[needTimer.missed.get(needShown.id)!] ? MISS[needTimer.missed.get(needShown.id)!]! : needShown.say).replace('{key}', actionKeys(needTimer.missed.get(needShown.id) ?? needShown.act, live.device)).replace('{key2}', needShown.also ? actionKeys(needShown.also, live.device) : '') : null,
     }, luminance, window.innerWidth, window.innerHeight, startX, running);
     moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
@@ -1254,7 +1262,7 @@ async function runBiome(): Promise<() => void> {
     }
     // Shrine: near one, interact opens its menu (the simulation pauses while the menu is open).
     const padPressed = activePad()?.buttons[3]?.pressed ?? false;
-    const wantInteract = touch.takeInteract() || interactKey || (padPressed && !padY);
+    const wantInteract = (touch.takeInteract() || interactKey || (padPressed && !padY)) && !inDark(); // a press in the dark is dropped
     padY = padPressed; interactKey = false;
     let near = false;
     for (const sh of shrines) {
