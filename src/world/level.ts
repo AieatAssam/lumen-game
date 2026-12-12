@@ -184,7 +184,7 @@ export function boulderRocks(b: Box, boxes: Box[], feet: (x: number, z: number) 
 }
 
 /** Every block of a chunk, with its dressing, as one geometry. groundY: the ground surface at (x, z). */
-export function* chunkBlocksGeometry(boxes: Box[], groundY: (x: number, z: number) => number, chunkSeed: number, boulders = false): Generator<void, THREE.BufferGeometry | undefined> {
+export function* chunkBlocksGeometry(boxes: Box[], groundY: (x: number, z: number) => number, chunkSeed: number, boulders = false, onRock?: (host: Box, g: THREE.BufferGeometry) => void): Generator<void, THREE.BufferGeometry | undefined> {
   if (!boxes.length) return undefined;
   const parts: THREE.BufferGeometry[] = [];
   for (let k = 0; k < boxes.length; k++) {
@@ -209,7 +209,7 @@ export function* chunkBlocksGeometry(boxes: Box[], groundY: (x: number, z: numbe
       // behind the walkable edge, so the block reads as a boulder heap against the sky, not a cube. None collide; the
       // collider and the front corners are untouched.
       if (boulders && b.hy > 0.9) {
-        for (const r of boulderRocks(b, boxes, feet, rng)) parts.push(lump(r.x, r.y, r.z, r.s, r.flat, seed + r.k));
+        for (const r of boulderRocks(b, boxes, feet, rng)) { const g = lump(r.x, r.y, r.z, r.s, r.flat, seed + r.k); onRock?.(b, g); parts.push(g); } // onRock: checks see the built rocks
       }
     }
     if (b.kind === 'ceiling' || b.kind === 'overhang') {

@@ -158,34 +158,38 @@ console.log('check-world: arena flat, open and walkable on 200 seeds');
   console.log('check-world: peaks -> core transition, save round trip (dilation and its upgrade)');
 }
 
-// The forest's boulder dressing (review 36): over 200 seeds, every rock lies wholly behind the blocks' front faces
-// (nothing between the camera and the play plane) and none straddles the lip of a ledge it reaches across, its
-// own chunk's or a neighbour's; a rock on its host's top only sits on it from above.
+// The forest's boulder dressing (reviews 36-37): over 200 seeds, every vertex of every boulder rock the level's own
+// chunk build makes lies behind the blocks' front faces (nothing between the camera and the play plane), and none
+// sits within 0.3 m of a ledge lip it reaches across (its chunk's or a neighbour's); on its host's own top, only
+// above the face. Chunks are built exactly as the stream builds them (chunkBlocksGeometry, the boulders on).
 {
-  const { boulderRocks, FRONT_Z } = await import('../src/world/level.ts');
+  const { chunkBlocksGeometry, FRONT_Z } = await import('../src/world/level.ts');
   const { makeGround } = await import('../src/world/terrain.ts');
-  const { mulberry32 } = await import('../src/rng.ts');
-  const LC = (await import('../src/world/levelgen.ts')).LEVEL_CHUNKS;
-  let rocks = 0;
+  const { LevelData: LD, LEVEL_CHUNKS: LC } = await import('../src/world/levelgen.ts');
+  let rocks = 0, verts = 0;
   for (let seed = 1; seed <= 200; seed++) {
-    const lv = new (await import('../src/world/levelgen.ts')).LevelData(seed, 'forest'), g = makeGround(lv);
+    const lv = new LD(seed, 'forest'), g = makeGround(lv);
     for (let i = 0; i < LC; i++) {
-      const own = lv.chunk(i).boxes, near = [i - 1, i, i + 1].filter((j) => j >= 0 && j < LC).flatMap((j) => lv.chunk(j).boxes);
-      for (const b of own) {
-        if (b.hy <= 0.9 || !(b.kind === 'wall' || b.kind === 'step' || b.kind === 'end')) continue;
-        for (const r of boulderRocks(b, own, (x, z) => g.groundY(x, z), mulberry32(seed * 977 + Math.round(b.cx * 10)))) {
-          rocks++;
-          const R = 1.25 * r.s, cy = r.y - r.s * r.flat * 0.35, lo = cy - R * r.flat, hi = cy + R * r.flat;
-          assert.ok(r.z + R <= FRONT_Z, `seed ${seed} x ${r.x.toFixed(2)}: a rock reaches z ${(r.z + R).toFixed(2)}, in front of the blocks' faces (${FRONT_Z})`);
+      const c = lv.chunk(i), near = [i - 1, i, i + 1].filter((j) => j >= 0 && j < LC).flatMap((j) => lv.chunk(j).boxes);
+      const built: [typeof c.boxes[number], THREE.BufferGeometry][] = [];
+      const gen = chunkBlocksGeometry(c.boxes, (x, z) => g.groundY(x, z), seed * 1000 + i, true, (b, geo) => built.push([b, geo]));
+      for (let r = gen.next(); !r.done; r = gen.next());
+      for (const [b, geo] of built) {
+        rocks++;
+        const p = geo.attributes.position as THREE.BufferAttribute;
+        for (let v = 0; v < p.count; v++) {
+          const x = p.getX(v), y = p.getY(v), z = p.getZ(v); verts++;
+          assert.ok(z <= FRONT_Z + 1e-4, `seed ${seed} x ${x.toFixed(2)}: a boulder vertex at z ${z.toFixed(2)}, in front of the blocks' faces (${FRONT_Z})`);
           for (const o of near) {
-            if (o.kind === 'ceiling' || o.kind === 'overhang' || r.x + R < o.cx - o.hx || r.x - R > o.cx + o.hx) continue;
-            const lip = o.cy + o.hy, onTop = o === b && r.x - R >= o.cx - o.hx && r.x + R <= o.cx + o.hx;
-            assert.ok(onTop ? cy >= lip - 0.1 : !(lo < lip + 0.3 && hi > lip - 0.3), `seed ${seed} x ${r.x.toFixed(2)}: a rock (${lo.toFixed(2)}..${hi.toFixed(2)}) over the ledge lip at y ${lip.toFixed(2)} (x ${(o.cx - o.hx).toFixed(2)}..${(o.cx + o.hx).toFixed(2)})`);
+            if (o.kind === 'ceiling' || o.kind === 'overhang' || x < o.cx - o.hx || x > o.cx + o.hx) continue;
+            const lip = o.cy + o.hy;
+            if (o === b || Math.abs(y - lip) >= 0.3) continue; // on its own host's top, or clear of the lip
+            assert.fail(`seed ${seed}: a boulder vertex (${x.toFixed(2)}, ${y.toFixed(2)}) on the ledge lip at y ${lip.toFixed(2)} (x ${(o.cx - o.hx).toFixed(2)}..${(o.cx + o.hx).toFixed(2)})`);
           }
         }
       }
     }
   }
   assert.ok(rocks > 1000, `only ${rocks} boulder rocks over 200 seeds`);
-  console.log(`  boulders: ${rocks} rocks over 200 forest seeds, all behind the play line and clear of every ledge lip`);
+  console.log(`  boulders: ${rocks} built rocks (${verts} vertices) over 200 forest seeds, all behind the play line and clear of every ledge lip`);
 }

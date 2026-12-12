@@ -280,7 +280,7 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
     for (let i = 0; i < 200; i++) {
       const z = -range(rng, 45, 400), x = range(rng, xa + 60, xb - 60), r = rng();
       if (r < 0.75) put(x, ground.groundY(x, z) - 1, z, range(rng, 0.5, 1.6), false);
-      else put(x, vaultY(x, z) + 1, z, range(rng, 0.4, 1.1), true);
+      else put(x, farRoofY(x, z) + 1, z, range(rng, 0.4, 1.1), true); // the far vault as drawn
     }
     // In the crevasse: smaller, nearer, lighting its walls from below.
     for (let x = LEVEL_X0; x < LEVEL_X1; x += range(rng, 5, 11)) {
@@ -383,7 +383,7 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
         for (let j = 0, n = 3 + Math.floor(vr() * 4); j < n; j++) {
           const x = cx + (j ? range(vr, -1.4, 1.4) * big : 0), zz = z + (j ? range(vr, -1, 1) : 0);
           if (!roofed(x, zz)) continue; // over an opening in the vault (by the mesh's own cells): nothing to hang from
-          put(`stalactite${Math.floor(vr() * stalactites.length)}`, { x, y: vaultY(x, zz) + 0.2, z: zz, s: (j ? range(vr, 0.25, 0.6) : 1) * big, ry: vr() * 6.28 });
+          put(`stalactite${Math.floor(vr() * stalactites.length)}`, { x, y: roofY(x, zz) + 0.2, z: zz, s: (j ? range(vr, 0.25, 0.6) : 1) * big, ry: vr() * 6.28 });
         }
       }
       yield;
