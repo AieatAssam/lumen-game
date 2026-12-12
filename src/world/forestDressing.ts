@@ -28,7 +28,7 @@ export function forestDressing(a: StreamAssets): Dressing {
   const nT = a.trees.length, nR = a.rocks.length;
   return {
     ground: a.ash, blocks: a.blockRock, bands,
-    blockGeometry: (boxes, groundY, seed) => chunkBlocksGeometry(boxes, groundY, seed),
+    blockGeometry: (boxes, groundY, seed) => chunkBlocksGeometry(boxes, groundY, seed, true),
     *near(d, { rng, ground: g, put, blocked, stumps }) {
       // Composition: clearings, open forest or dense stands, decided per chunk.
       const r = rng(), mood = r < 0.22 ? 0.25 : r < 0.5 ? 2.2 : 1;

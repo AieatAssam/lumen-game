@@ -154,7 +154,7 @@ function lump(x: number, y: number, z: number, s: number, flat: number, seed: nu
 }
 
 /** Every block of a chunk, with its dressing, as one geometry. groundY: the ground surface at (x, z). */
-export function* chunkBlocksGeometry(boxes: Box[], groundY: (x: number, z: number) => number, chunkSeed: number): Generator<void, THREE.BufferGeometry | undefined> {
+export function* chunkBlocksGeometry(boxes: Box[], groundY: (x: number, z: number) => number, chunkSeed: number, boulders = false): Generator<void, THREE.BufferGeometry | undefined> {
   if (!boxes.length) return undefined;
   const parts: THREE.BufferGeometry[] = [];
   for (let k = 0; k < boxes.length; k++) {
@@ -174,6 +174,19 @@ export function* chunkBlocksGeometry(boxes: Box[], groundY: (x: number, z: numbe
         }
         const x = ex + side * 0.3, z = -1.2 - rng();
         if (feet(x, z) > y0 - 0.5) parts.push(lump(x, feet(x, z), z, 0.7 + rng() * 0.5, 0.28, seed + 17 + side)); // ash drift
+      }
+      // Boulders (the forest): smaller stones leaning on the foot and one flank, a rubble pile and a slab on top set back
+      // behind the walkable edge, so the block reads as a boulder heap against the sky, not a cube. None collide; the
+      // collider and the front corners are untouched.
+      if (boulders && b.hy > 0.9) {
+        const top = b.cy + b.hy, flank = rng() < 0.5 ? -1 : 1;
+        for (let j = 0; j < 3; j++) {
+          const side = j === 2 ? flank : j ? 1 : -1, s = 0.5 + rng() * 0.45 + 0.1 * b.hy;
+          const x = (side < 0 ? x0 : x1) + side * s * 0.45, z = -1.4 - rng() * 1.6;
+          if (feet(x, z) > y0 - 0.5) parts.push(lump(x, feet(x, z) + s * 0.35 + (j === 2 ? Math.min(b.hy, 1.2) : 0), z, s, 0.85, seed + 60 + j));
+        }
+        for (let j = 0; j < 3; j++) parts.push(lump(x0 + 0.3 + rng() * (b.hx * 2 - 0.6), top + 0.25, -2.0 - rng() * 1.2, 0.5 + rng() * 0.5, 0.8, seed + 70 + j));
+        parts.push(lump(b.cx + (rng() - 0.5) * b.hx, top + 0.3, -2.6, Math.min(1.6, 0.7 + b.hx * 0.5), 0.45, seed + 80)); // a slab lying on the back of the top
       }
     }
     if (b.kind === 'ceiling' || b.kind === 'overhang') {
