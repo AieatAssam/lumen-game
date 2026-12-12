@@ -157,3 +157,35 @@ console.log('check-world: arena flat, open and walkable on 200 seeds');
   assert.equal(back.biome, 'core'); assert.equal(back.checkpoint, 222); assert.equal(back.level('dilateLong'), 1); assert.ok(back.powers.has('dilation'));
   console.log('check-world: peaks -> core transition, save round trip (dilation and its upgrade)');
 }
+
+// The forest's boulder dressing (review 36): over 200 seeds, every rock lies wholly behind the blocks' front faces
+// (nothing between the camera and the play plane) and none straddles the lip of a ledge it reaches across, its
+// own chunk's or a neighbour's; a rock on its host's top only sits on it from above.
+{
+  const { boulderRocks, FRONT_Z } = await import('../src/world/level.ts');
+  const { makeGround } = await import('../src/world/terrain.ts');
+  const { mulberry32 } = await import('../src/rng.ts');
+  const LC = (await import('../src/world/levelgen.ts')).LEVEL_CHUNKS;
+  let rocks = 0;
+  for (let seed = 1; seed <= 200; seed++) {
+    const lv = new (await import('../src/world/levelgen.ts')).LevelData(seed, 'forest'), g = makeGround(lv);
+    for (let i = 0; i < LC; i++) {
+      const own = lv.chunk(i).boxes, near = [i - 1, i, i + 1].filter((j) => j >= 0 && j < LC).flatMap((j) => lv.chunk(j).boxes);
+      for (const b of own) {
+        if (b.hy <= 0.9 || !(b.kind === 'wall' || b.kind === 'step' || b.kind === 'end')) continue;
+        for (const r of boulderRocks(b, own, (x, z) => g.groundY(x, z), mulberry32(seed * 977 + Math.round(b.cx * 10)))) {
+          rocks++;
+          const R = 1.25 * r.s, cy = r.y - r.s * r.flat * 0.35, lo = cy - R * r.flat, hi = cy + R * r.flat;
+          assert.ok(r.z + R <= FRONT_Z, `seed ${seed} x ${r.x.toFixed(2)}: a rock reaches z ${(r.z + R).toFixed(2)}, in front of the blocks' faces (${FRONT_Z})`);
+          for (const o of near) {
+            if (o.kind === 'ceiling' || o.kind === 'overhang' || r.x + R < o.cx - o.hx || r.x - R > o.cx + o.hx) continue;
+            const lip = o.cy + o.hy, onTop = o === b && r.x - R >= o.cx - o.hx && r.x + R <= o.cx + o.hx;
+            assert.ok(onTop ? cy >= lip - 0.1 : !(lo < lip + 0.3 && hi > lip - 0.3), `seed ${seed} x ${r.x.toFixed(2)}: a rock (${lo.toFixed(2)}..${hi.toFixed(2)}) over the ledge lip at y ${lip.toFixed(2)} (x ${(o.cx - o.hx).toFixed(2)}..${(o.cx + o.hx).toFixed(2)})`);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(rocks > 1000, `only ${rocks} boulder rocks over 200 seeds`);
+  console.log(`  boulders: ${rocks} rocks over 200 forest seeds, all behind the play line and clear of every ledge lip`);
+}

@@ -35,6 +35,8 @@ export function surfaceAt(ground: Ground, x: number, feetY: number): number {
 // edge may wander further; it is seen in perspective but cannot be touched. One merged geometry per chunk.
 
 const FRONT = -0.6;
+/** The blocks' front faces (z): the play plane's near side, nothing drawn in front of it may hide the hero. */
+export const FRONT_Z = FRONT;
 
 /** Welds coincident vertices (position only) with a numeric key: several times faster than three's string-keyed
  * mergeVertices, which cost 5 ms on a large block and stalled streaming. Local positions within 1 mm and ±32 m. */
@@ -153,6 +155,34 @@ function lump(x: number, y: number, z: number, s: number, flat: number, seed: nu
   return g;
 }
 
+/** A rock of a boulder heap: lump(x, y, z, s, flat); it reaches 1.25 s across and 1.25 s flat up from its centre. */
+export interface Rock { x: number; y: number; z: number; s: number; flat: number; k: number }
+const rockCentreY = (r: Rock) => r.y - r.s * r.flat * 0.35;
+/** The forest's boulder dressing for a tall block: stones at the foot and one flank, rubble and a slab on the top.
+ * Every rock sits wholly behind the blocks' front faces (nothing between the camera and the play plane can hide the
+ * hero or a ledge), and none straddles a ledge lip it reaches across, the host's own top only from above it. */
+export function boulderRocks(b: Box, boxes: Box[], feet: (x: number, z: number) => number, rng: () => number): Rock[] {
+  const top = b.cy + b.hy, x0 = b.cx - b.hx, x1 = b.cx + b.hx, y0 = b.cy - b.hy, flank = rng() < 0.5 ? -1 : 1, out: Rock[] = [];
+  const add = (x: number, y: number, z: number, s: number, flat: number, k: number) => {
+    const r = { x, y, z: Math.min(z, FRONT - 0.2 - 1.25 * s), s, flat, k }, R = 1.25 * s, lo = rockCentreY(r) - R * flat, hi = rockCentreY(r) + R * flat;
+    for (const o of boxes) {
+      if (o.kind === 'ceiling' || o.kind === 'overhang' || x + R < o.cx - o.hx - 0.2 || x - R > o.cx + o.hx + 0.2) continue;
+      const lip = o.cy + o.hy, inside = o === b && x - R >= x0 && x + R <= x1;
+      if (inside ? rockCentreY(r) < lip - 0.1 : lo < lip + 0.3 && hi > lip - 0.3) return; // straddles a lip (a rock on the host's top sits on it, its centre above)
+    }
+    out.push(r);
+  };
+  for (let j = 0; j < 3; j++) {
+    const side = j === 2 ? flank : j ? 1 : -1, s = 0.5 + rng() * 0.45 + 0.1 * b.hy;
+    const x = (side < 0 ? x0 : x1) + side * s * 0.45, z = -1.4 - rng() * 1.6;
+    if (feet(x, z) > y0 - 0.5) add(x, feet(x, z) + s * 0.35 + (j === 2 ? Math.min(b.hy, 1.2) : 0), z, s, 0.85, 60 + j);
+  }
+  for (let j = 0; j < 3; j++) { const s = 0.5 + rng() * 0.5; add(x0 + 1.25 * s + rng() * Math.max(0, b.hx * 2 - 2.5 * s), top + 0.25, -2.0 - rng() * 1.2, s, 0.8, 70 + j); }
+  const s = Math.min(1.6, 0.7 + b.hx * 0.5, b.hx * 0.8);
+  add(b.cx + (rng() - 0.5) * Math.max(0, b.hx * 2 - 2.5 * s), top + 0.3, -2.6, s, 0.45, 80); // a slab lying on the back of the top
+  return out;
+}
+
 /** Every block of a chunk, with its dressing, as one geometry. groundY: the ground surface at (x, z). */
 export function* chunkBlocksGeometry(boxes: Box[], groundY: (x: number, z: number) => number, chunkSeed: number, boulders = false): Generator<void, THREE.BufferGeometry | undefined> {
   if (!boxes.length) return undefined;
@@ -179,14 +209,7 @@ export function* chunkBlocksGeometry(boxes: Box[], groundY: (x: number, z: numbe
       // behind the walkable edge, so the block reads as a boulder heap against the sky, not a cube. None collide; the
       // collider and the front corners are untouched.
       if (boulders && b.hy > 0.9) {
-        const top = b.cy + b.hy, flank = rng() < 0.5 ? -1 : 1;
-        for (let j = 0; j < 3; j++) {
-          const side = j === 2 ? flank : j ? 1 : -1, s = 0.5 + rng() * 0.45 + 0.1 * b.hy;
-          const x = (side < 0 ? x0 : x1) + side * s * 0.45, z = -1.4 - rng() * 1.6;
-          if (feet(x, z) > y0 - 0.5) parts.push(lump(x, feet(x, z) + s * 0.35 + (j === 2 ? Math.min(b.hy, 1.2) : 0), z, s, 0.85, seed + 60 + j));
-        }
-        for (let j = 0; j < 3; j++) parts.push(lump(x0 + 0.3 + rng() * (b.hx * 2 - 0.6), top + 0.25, -2.0 - rng() * 1.2, 0.5 + rng() * 0.5, 0.8, seed + 70 + j));
-        parts.push(lump(b.cx + (rng() - 0.5) * b.hx, top + 0.3, -2.6, Math.min(1.6, 0.7 + b.hx * 0.5), 0.45, seed + 80)); // a slab lying on the back of the top
+        for (const r of boulderRocks(b, boxes, feet, rng)) parts.push(lump(r.x, r.y, r.z, r.s, r.flat, seed + r.k));
       }
     }
     if (b.kind === 'ceiling' || b.kind === 'overhang') {

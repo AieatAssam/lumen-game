@@ -133,6 +133,8 @@ class Patch {
  * landmark kinds included), the block geometry, and the per-chunk dressing jobs. */
 export interface Dressing {
   ground: THREE.Material; blocks: THREE.Material;
+  /** The forest's boulder dressing on tall blocks (off on Low: it costs chunk build time). */
+  boulders?: boolean;
   bands: { key: string; geo: THREE.BufferGeometry; mat: THREE.Material; cap: number; shadows: boolean; overlay?: boolean; /** Culled by the bounds of its live instances (a sparse kind). */ cull?: boolean }[];
   /** Where overlay bands go instead of the stream's group (the caverns' crystals, drawn by a pass after the opaque frame). */
   overlay?: THREE.Group;

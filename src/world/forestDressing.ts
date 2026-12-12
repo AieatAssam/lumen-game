@@ -26,9 +26,9 @@ export function forestDressing(a: StreamAssets): Dressing {
   band('brazier', a.brazier, a.rock, 16, true);
   band('lamp', a.lamp, a.rock, 32, true);
   const nT = a.trees.length, nR = a.rocks.length;
-  return {
-    ground: a.ash, blocks: a.blockRock, bands,
-    blockGeometry: (boxes, groundY, seed) => chunkBlocksGeometry(boxes, groundY, seed, true),
+  const d: Dressing = {
+    ground: a.ash, blocks: a.blockRock, bands, boulders: true,
+    blockGeometry: (boxes, groundY, seed) => chunkBlocksGeometry(boxes, groundY, seed, d.boulders),
     *near(d, { rng, ground: g, put, blocked, stumps }) {
       // Composition: clearings, open forest or dense stands, decided per chunk.
       const r = rng(), mood = r < 0.22 ? 0.25 : r < 0.5 ? 2.2 : 1;
@@ -96,4 +96,5 @@ export function forestDressing(a: StreamAssets): Dressing {
       }
     },
   };
+  return d;
 }

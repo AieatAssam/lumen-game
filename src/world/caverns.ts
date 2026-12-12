@@ -248,6 +248,15 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
     const cx = xa + (Math.floor((x - xa) / 5) + 0.5) * 5;
     return !hole(cx, (farZs[r] + farZs[r + 1]) / 2);
   };
+  /** The height of a sheet as triangulated (cells ox + i dx by rows zs, split on the b-c diagonal like sheet() and
+   * vaultChunk()), not the continuous function: a root placed on it meets the drawn roof. */
+  const triY = (x: number, z: number, ox: number, dx: number, zs: number[], f: (x: number, z: number) => number): number => {
+    const r = Math.max(0, zs.findIndex((v, k) => k < zs.length - 1 && z <= v && z > zs[k + 1]));
+    const i = Math.floor((x - ox) / dx), xi = ox + i * dx, u = (x - xi) / dx, v = (z - zs[r]) / (zs[r + 1] - zs[r]);
+    const ya = f(xi, zs[r]), yb = f(xi + dx, zs[r]), yc = f(xi, zs[r + 1]), yd = f(xi + dx, zs[r + 1]);
+    return u + v <= 1 ? ya + u * (yb - ya) + v * (yc - ya) : yd + (1 - u) * (yc - yd) + (1 - v) * (yb - yd);
+  };
+  const farRoofY = (x: number, z: number) => triY(x, z, xa, 5, farZs, (px, pz) => vaultY(px, pz) + warp(px, pz));
   const farVault = new THREE.Mesh(sheet(farZs, 5, (x, z) => vaultY(x, z) + warp(x, z), true, hole), farCave);
   const farFloor = new THREE.Mesh(sheet(farZs, 5, (x, z) => ground.groundY(x, z) + warp(x, z) * 0.4, false), farCave);
   for (const m of [farVault, farFloor]) { m.visible = !dbg.includes('nofar'); m.frustumCulled = false; m.receiveShadow = true; m.layers.set(FAR_LAYER); scene.add(m); }
@@ -316,6 +325,8 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
     const cx = LEVEL_X0 + (Math.floor((x - LEVEL_X0) / 0.5) + 0.5) * 0.5;
     return !hole(cx, (VZ[r] + VZ[r + 1]) / 2);
   };
+  /** The near vault as drawn (vaultChunk's 0.5 m cells, from x multiples of 0.5). */
+  const roofY = (x: number, z: number) => triY(x, z, 0, 0.5, VZ, vaultY);
   const vaultChunk = (x0: number, x1: number): THREE.BufferGeometry => {
     const dx = 0.5, nx = Math.round((x1 - x0) / dx) + 1, e = 0.05;
     const pos = new Float32Array(nx * VZ.length * 3), nrm = new Float32Array(nx * VZ.length * 3);
@@ -359,7 +370,7 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
       for (let k = 0; k < 34; k++) {
         const z = k < 5 ? range(rng, 3, 9) : range(rng, 2.5, -38), x = range(rng, d.x0, d.x1);
         if (!roofed(x, z)) continue; // the vault's own cell above it, not the point
-        put(`stalactite${Math.floor(rng() * stalactites.length)}`, { x, y: vaultY(x, z) + 0.15, z, s: range(rng, 0.5, 1.4) * (z < -10 ? 1.6 : 1), ry: rng() * 6.28 });
+        put(`stalactite${Math.floor(rng() * stalactites.length)}`, { x, y: roofY(x, z) + 0.15, z, s: range(rng, 0.5, 1.4) * (z < -10 ? 1.6 : 1), ry: rng() * 6.28 });
       }
       // Depth in the vault: stalactites grow in clusters (a big one ringed by small ones), in layers from just behind
       // the strip to deep in the dark, so the ceiling reads as hanging stone at many distances, not one slab. Their own
@@ -385,7 +396,7 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
       for (let k = 0; k < 4; k++) { // hanging from the vault
         const z = range(rng, -1, -16), x = range(rng, d.x0, d.x1);
         if (!roofed(x, z)) continue;
-        put(`hang${Math.floor(rng() * hanging.length)}`, { x, y: vaultY(x, z) + 0.2, z, s: range(rng, 0.7, 1.5), ry: rng() * 6.28 });
+        put(`hang${Math.floor(rng() * hanging.length)}`, { x, y: roofY(x, z) + 0.2, z, s: range(rng, 0.7, 1.5), ry: rng() * 6.28 });
       }
       // Stalagmites and rocks on the floor.
       for (let k = 0; k < 16; k++) {
@@ -419,7 +430,7 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
       for (let k = 0; k < 18; k++) {
         const z = -range(rng, 40, 160), x = range(rng, d.x0, d.x1);
         if (!farRoofed(x, z)) continue; // the far vault's own cell above it, not the point
-        put(`stalactite${Math.floor(rng() * stalactites.length)}`, { x, y: vaultY(x, z) + warp(x, z) + 0.3, z, s: range(rng, 2, 4.5), ry: rng() * 6.28 });
+        put(`stalactite${Math.floor(rng() * stalactites.length)}`, { x, y: farRoofY(x, z) + 0.3, z, s: range(rng, 2, 4.5), ry: rng() * 6.28 });
       }
     },
   };
