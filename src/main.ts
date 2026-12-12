@@ -704,6 +704,7 @@ async function runBiome(): Promise<() => void> {
   // The city follows the forest: its lessons are already learned, only Arc is still to come.
   const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' || biome === 'core' ? ['well'] : []), ...(biome === 'core' ? ['arc', 'dilation'] : [])] : []);
   for (const t of progression.techs) seen.add(`tech:${t}`); // techniques crossed with earlier in the run (saved)
+  if (saved) seen.add('move'); // a continued run has moved before: the lessons are not saved, but walking needs no reteaching
   if (screenParam) menu.show(screenParam as 'main');
   else if (started) menu.close();
   else menu.show('main');
