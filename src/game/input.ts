@@ -25,6 +25,8 @@ export const BINDINGS: Record<GameAction, { keys: string[]; pad: number[]; name:
 
 const PAD_MENU: Record<number, MenuAction> = { 12: 'up', 13: 'down', 14: 'left', 15: 'right', 0: 'confirm', 1: 'back', 9: 'back' };
 const PAD_TRACK = [...new Set([...Object.keys(PAD_MENU).map(Number), ...BINDINGS.pause.pad])];
+/** The left stick's dead zone: past it the hero moves and the gamepad becomes the device in use. */
+const STICK_DEAD = 0.25;
 const KEY_MENU: Record<string, MenuAction> = {
   ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left',
   ArrowRight: 'right', KeyD: 'right', Enter: 'confirm', Space: 'confirm', Escape: 'back',
@@ -71,6 +73,8 @@ export class LiveInput {
   private readonly tapped = new Set<string>();
 
   constructor() {
+    // Any touch anywhere (a hybrid laptop's screen, the title's items) makes touch the device in use, before its click.
+    addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') this.device = 'touch'; }, { capture: true });
     addEventListener('keydown', (e) => {
       this.device = 'keyboard';
       if (GAME_KEYS.has(e.code) || KEY_MENU[e.code]) e.preventDefault(); // no page scroll on Space or arrows
@@ -108,7 +112,7 @@ export class LiveInput {
     if (t && t.move !== 0) move = t.move;
     if (pad) {
       const ax = pad.axes[0] ?? 0;
-      if (Math.abs(ax) > 0.25) move = Math.abs(ax) > Math.abs(move) ? Math.sign(ax) * Math.min(1, Math.abs(ax)) : move;
+      if (Math.abs(ax) > STICK_DEAD) move = Math.abs(ax) > Math.abs(move) ? Math.sign(ax) * Math.min(1, Math.abs(ax)) : move;
     }
     const again = (a: GameAction) => BINDINGS[a].keys.some((k) => this.fresh.has(k)) || !!t?.tappedNow?.(a);
     const r = { again: { jump: again('jump'), attack: again('attack'), dash: again('dash'), arc: again('arc'), well: again('well'), time: again('time') }, move, jump: held('jump'), attack: held('attack'), dash: held('dash'), arc: held('arc'), well: held('well'), time: held('time'), nova: held('nova') };
@@ -130,7 +134,7 @@ export class LiveInput {
       let edge = false;
       pad.buttons.forEach((b, i) => { const now = !!b?.pressed; if (now && !this.anyPrev[i]) edge = true; this.anyPrev[i] = now; });
       if (edge) this.onPadEdge?.();
-      if (pad.buttons.some((b) => b?.pressed) || Math.abs(pad.axes[0] ?? 0) > 0.5 || Math.abs(pad.axes[1] ?? 0) > 0.5) this.device = 'gamepad'; // the left stick too
+      if (pad.buttons.some((b) => b?.pressed) || Math.abs(pad.axes[0] ?? 0) > STICK_DEAD) this.device = 'gamepad'; // the stick moving the hero selects the pad
     }
     if (this.touch?.takePause()) this.queue.push({ pause: true });
     const out = this.queue; this.queue = [];

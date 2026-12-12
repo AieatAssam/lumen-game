@@ -236,7 +236,7 @@ export class Menu {
       // A real mouse only: a tap's synthesized enter would rebuild the list and drop the button before its click.
       b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && this.sel !== i && enabled) { this.sel = i; this.music.tick(); this.build(); } });
       // Keyboard focus only (a tap's focus must not rebuild before its click). Tab onto an item selects it; the list is rebuilt, so focus moves to the new button for the same item.
-      b.addEventListener('focus', () => { if (this.sel !== i && enabled && b.matches(':focus-visible')) { this.sel = i; this.music.tick(); this.build(); (this.buttons.find((x) => x.dataset.i === String(i)))?.focus(); } });
+      b.addEventListener('focus', () => { if (this.sel !== i && enabled && b.matches(':focus-visible')) { this.sel = i; this.music.tick(); this.build(); } });
       b.addEventListener('click', () => { this.sel = i; this.handle('confirm'); }); // Enter and Space never click it: input.ts takes them as menu keys
       this.root.appendChild(b);
       this.buttons.push(b);
@@ -251,6 +251,8 @@ export class Menu {
       }
     });
     this.markFocus();
+    // DOM focus is the selection (arrows, D-pad, Tab alike); a touch menu takes no focus.
+    if (this.device() !== 'touch') this.buttons.find((x) => x.dataset.i === String(this.sel))?.focus({ preventScroll: true });
     this.addHint();
   }
 
