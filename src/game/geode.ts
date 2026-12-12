@@ -7,7 +7,7 @@
 // phase it rears whenever it opens: only Arc finishes it.
 import { mulberry32 } from '../rng.ts';
 import type { Arena } from './boss.ts';
-import { hitZones, lane, warn, zone, type Zone, clip, struckBy, markStruck, capOpening, OPENING_SHARE } from './hazards.ts';
+import { hitZones, lane, warn, zone, type Zone, clip, struckBy, markStruck, capOpening, OPENING_SHARE, DROP, ease } from './hazards.ts';
 
 export const GEODE = {
   hp: 24,
@@ -25,6 +25,17 @@ export const GEODE = {
   staggerEvery: 8, stagger: 1.5,
   deathTime: 3.6,
 };
+
+/** A shard's drawn height (its origin above the floor; at SHARD_REST its tip is on the floor): it hangs shaking
+ * through the telegraph, drops over the telegraph's last DROP s, lies through the fall, then sinks. */
+export const SHARD_REST = 1.3;
+export function shardDrop(s: { mode: string; t: number; phase: number }, prevShard = false): number | undefined {
+  const T = GEODE.fallTele[Math.min(GEODE.fallTele.length - 1, s.phase)];
+  if (s.mode === 'fallTele') return s.t < T - DROP ? 9 - 0.6 * ease(s.t, 0, T - DROP) : 8.4 + (SHARD_REST - 8.4) * ease(s.t, T - DROP, T);
+  if (s.mode === 'fall') return SHARD_REST;
+  if (s.mode === 'stalk' && prevShard && s.t < 0.9) return SHARD_REST - 1.6 * ease(s.t, 0.2, 0.9);
+  return undefined;
+}
 
 export type GeodeMode = 'dormant' | 'wake' | 'stalk' | 'chargeTele' | 'charge' | 'stunned' | 'fallTele' | 'fall' | 'singTele' | 'sing' | 'stagger' | 'roar' | 'dead';
 export interface GeodeState {

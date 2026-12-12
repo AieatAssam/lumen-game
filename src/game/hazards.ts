@@ -44,3 +44,8 @@ export function capOpening(s: Opening, dmg: number, max: number): number {
 }
 /** The share of a boss's whole that one opening can take. */
 export const OPENING_SHARE = 0.6;
+/** A falling strike (shard, cinders, spear tip, slam hand) is drawn landing over the last DROP s of its telegraph, so
+ * it is on the floor when its hitbox goes live at the strike's first tick. */
+export const DROP = 0.12;
+/** Smoothstep (0 at a, 1 at b), for drawn curves the rules also read. */
+export const ease = (x: number, a: number, b: number): number => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };

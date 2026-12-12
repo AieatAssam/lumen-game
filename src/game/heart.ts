@@ -7,7 +7,7 @@
 // swings, the dash and Arc land). Its rain of cinders marks the floor round the player (stepped clear).
 import { mulberry32 } from '../rng.ts';
 import type { Arena } from './boss.ts';
-import { hitZones, lane, warn, zone, type Zone, clip, struckBy, markStruck, capOpening, OPENING_SHARE } from './hazards.ts';
+import { hitZones, lane, warn, zone, type Zone, clip, struckBy, markStruck, capOpening, OPENING_SHARE, DROP } from './hazards.ts';
 
 export const HEART = {
   need: 45,
@@ -88,15 +88,25 @@ function toOpen(s: HeartState): number {
   }
 }
 
+/** The cinder rain as drawn: the falling front's height above the floor. It leaves CINDER_V * DROP up as the
+ * telegraph's last DROP s begin and meets the floor as the rain's hitbox goes live (undefined: none in the air). */
+export const CINDER_V = 16;
+export function cinderY(s: HeartState): number | undefined {
+  const T = P(HEART.rainTele, s);
+  if (s.mode === 'rainTele' && s.t >= T - DROP) return Math.max(0, CINDER_V * (T - s.t));
+  return s.mode === 'rain' && s.t < HEART.rainLive ? 0 : undefined;
+}
+
 export function stepHeart(s: HeartState, dt: number, px: number, alive: boolean, arena: Arena): void {
   const T = HEART;
   s.t += dt;
   if (s.mode === 'dead') { s.y += (T.low - s.y) * Math.min(1, dt); return; }
   if (s.mode === 'dormant') { if (px > arena.x0 + T.wakeAt) enter(s, 'wake'); return; }
   // The mend statement: once per fight, from the first moment after the first mend with no opening for 2.5 s; it counts
-  // only while no opening is up (a Well can open it early: the line yields and finishes after).
+  // only while no opening is up (a Well can open it early: the line yields, then returns for a full 2.5 s).
   if (s.mendNote === 'due' && s.mode !== 'open' && toOpen(s) >= 2.5) { s.mendNote = 'say'; s.mendSay = 2.5; }
-  if (s.mendNote === 'say' && s.mode !== 'open' && (s.mendSay = (s.mendSay ?? 0) - dt) <= 0) s.mendNote = 'done';
+  if (s.mendNote === 'say' && s.mode === 'open') s.mendSay = 2.5; // interrupted: it comes back whole
+  else if (s.mendNote === 'say' && (s.mendSay = (s.mendSay ?? 0) - dt) <= 0) s.mendNote = 'done';
   // It dims back, but only once the pause after the last hit runs out: an opening's light is kept long enough for the
   // next one (it stalemated a player striking every opening with the stock kit).
   // It mends back at most 40 % of what was poured in since it last mended (the ratchet: the floor only falls), so any

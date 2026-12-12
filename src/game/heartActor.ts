@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HEART, heartFill, heartHits, heartZones, heartOpen, hitHeart, newHeart, resetHeart, stepHeart, wellHeart, type HeartMode, type HeartState } from './heart';
+import { CINDER_V, cinderY, HEART, heartFill, heartHits, heartZones, heartOpen, hitHeart, newHeart, resetHeart, stepHeart, wellHeart, type HeartMode, type HeartState } from './heart';
 import type { Arena } from './boss';
 import type { CrawlerHit } from './crawler';
 import { spawnParams, type Particles } from '../render/particles';
@@ -81,6 +81,7 @@ export class HeartActor {
   private readonly waves: THREE.Mesh[] = [];
   private readonly marks: THREE.Mesh[] = [];
   private y = 0; private prevY = 0; private x = 0; private prevX = 0;
+  private cinders = false;
   private prevMode: HeartMode = 'dormant';
   private age = 0; private hitFlash = 0; deathT = 0;
   private readonly hit: CrawlerHit = { x: 0, y: 0, killed: false };
@@ -142,7 +143,11 @@ export class HeartActor {
     this.prevMode = s.mode;
     if (entered === 'flare') { this.onSlam?.(s.x, f + s.y); this.onFlare?.(); }
     if (entered === 'rain') this.onRain?.(s.marks.length);
-    if (entered === 'rain') for (const m of s.marks) { Object.assign(_p, { x: m, y: f + 6, z: 0, bx: 0.3, by: 0.5, bz: 0.3, vx: 0, vy: -16, vz: 0, velSpread: 1, temperature: 2400, brightness: 40, life: 0.4, size: 0.012, resting: false, randomAge: false }); this.fx.burst('ember', 60, _p); Object.assign(_p, { y: f + 0.1, vy: 3, velSpread: 3, life: 0.6 }); this.fx.burst('spark', 80, _p); }
+    // The cinders leave as the telegraph's last DROP s begin, at the speed that lands them as the hitbox goes live.
+    const cy = cinderY(s), falling = s.mode === 'rainTele' && cy !== undefined;
+    if (falling && !this.cinders) for (const m of s.marks) { Object.assign(_p, { x: m, y: f + cy + 0.25, z: 0, bx: 0.3, by: 0.25, bz: 0.3, vx: 0, vy: -CINDER_V, vz: 0, velSpread: 1, temperature: 2400, brightness: 40, life: 0.4, size: 0.012, resting: false, randomAge: false }); this.fx.burst('ember', 60, _p); }
+    this.cinders = falling;
+    if (entered === 'rain') for (const m of s.marks) { Object.assign(_p, { x: m, y: f + 0.1, z: 0, bx: 0.3, by: 0.02, bz: 0.3, vx: 0, vy: 3, vz: 0, velSpread: 3, temperature: 2400, brightness: 40, life: 0.6, size: 0.012, resting: false, randomAge: false }); this.fx.burst('spark', 80, _p); } // the impact
     if (entered === 'dead') this.onDeath?.(this.x, this.y);
     this.x = s.x; this.y = f + s.y + (this.engaged ? 0.12 * Math.sin(this.age * 1.3) : 0);
     this.hitFlash *= Math.exp(-6 * dt);

@@ -7,7 +7,7 @@ import { LimbRig, segmentGeometry, type LimbSpec } from '../render/limbRig';
 import { proceduralMaterial, type CharUniforms } from '../render/materials';
 import { Spring } from '../render/player';
 import { spawnParams, type Particles } from '../render/particles';
-import type { Zone } from './hazards';
+import { DROP, type Zone } from './hazards';
 
 // The Cinder Warden, drawn: a hunched char carcass the size of a house on four long legs (LimbRig, planted by IK, the
 // same rig as the crawler's), two arms driven by the same two-bone IK toward targets, springs on its ride height,
@@ -55,6 +55,8 @@ export class BossActor {
   private readonly legs: LimbRig;
   private readonly arms: LimbRig;
   private readonly ride = new Spring(RIDE); private readonly pitch = new Spring(); private readonly bend = new Spring();
+  private raining = false;
+  private readonly slamFrom: ({ x: number; y: number } | undefined)[] = [];
   private readonly hands = [0, 1].map(() => ({ x: new Spring(), y: new Spring() }));
   private readonly coreS = { x: new Spring(), y: new Spring() };
   private readonly faceS = new Spring(-1);
@@ -175,6 +177,14 @@ export class BossActor {
         case 'stagger': hx = s.x + dir * (1.2 + i * 0.6); hy = f + 0.05; break;
         case 'dead': hx = s.x + dir * (1.6 + i * 0.8); hy = f; k = 30; break;
       }
+      // The slam is driven, not sprung: the hands come down over the telegraph's last DROP s and are on the floor when
+      // the slam's hitbox goes live (hazards.ts), then stay there through it.
+      const T = BOSS.slamTele[Math.min(BOSS.slamTele.length - 1, s.phase)];
+      if ((s.mode === 'slamTele' && t >= T - DROP) || s.mode === 'slam') {
+        if (!this.slamFrom[i]) this.slamFrom[i] = { x: h.x.v, y: h.y.v };
+        const e = s.mode === 'slam' ? 1 : sstep(t, T - DROP, T), o = this.slamFrom[i]!, gx = s.slamX + side * 0.7;
+        h.x.v = o.x + (gx - o.x) * e; h.y.v = o.y + (f + 0.05 - o.y) * e; h.x.vel = h.y.vel = 0;
+      } else this.slamFrom[i] = undefined;
       this.arms.pin(i, h.x.step(hx, k, c, dt), Math.max(f, h.y.step(hy, k, c, dt)));
     }
 
@@ -215,11 +225,14 @@ export class BossActor {
       Object.assign(_p, { x: m, y: f + 0.05, z: 0, bx: BOSS.rainR * 0.8, by: 0.02, bz: 0.3, vx: 0, vy: 0.5 + 2 * (s.t / BOSS.rainTele), vz: 0, velSpread: 0.3, temperature: 1900, brightness: 18 + 30 * (s.t / BOSS.rainTele), life: 0.5, size: 0.01, resting: false, randomAge: false });
       fx.burst('ember', 2, _p);
     }
-    if (entered === 'rain') for (const m of s.marks) {
-      Object.assign(_p, { x: m, y: f + 2.5, z: 0, bx: BOSS.rainR * 0.6, by: 1.5, bz: 0.3, vx: 0, vy: -9, vz: 0, velSpread: 1.2, temperature: 3000, brightness: 50, life: 0.5, size: 0.012, resting: false, randomAge: false });
+    // The fire leaves as the telegraph's last DROP s begin, at the speed that lands it as the rain's hitbox goes live.
+    const falling = s.mode === 'rainTele' && s.t >= BOSS.rainTele - DROP;
+    if (falling && !this.raining) for (const m of s.marks) {
+      Object.assign(_p, { x: m, y: f + 9 * (BOSS.rainTele - s.t) + 0.2, z: 0, bx: BOSS.rainR * 0.6, by: 0.2, bz: 0.3, vx: 0, vy: -9, vz: 0, velSpread: 0.4, temperature: 3000, brightness: 50, life: 0.5, size: 0.012, resting: false, randomAge: false });
       fx.burst('spark', 50, _p);
-      fx.shockwave(m, f, 0, 0.5);
     }
+    this.raining = falling;
+    if (entered === 'rain') for (const m of s.marks) fx.shockwave(m, f, 0, 0.5); // the impact
     if (entered === 'roar' || entered === 'wake') fx.windImpulse(s.x, f + 2, 0, 5, 20);
     if (entered === 'dead') {
       // The death: a burst of fire from the core, the carcass crumbling to ash over a few seconds.

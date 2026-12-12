@@ -1,3 +1,4 @@
+import { DROP } from './hazards';
 import * as THREE from 'three';
 import { hitUndertow, newUndertow, resetUndertow, stepUndertow, undertowCoreX, undertowHits, undertowZones, undertowOpen, UNDERTOW, type UndertowMode, type UndertowState } from './undertow';
 import type { Arena } from './boss';
@@ -124,8 +125,12 @@ export class UndertowActor {
       if (s.mode === 'dormant') { ty = f - 2; }
       if (i < s.spears.length && (s.mode === 'spearTele' || s.mode === 'spear' || s.mode === 'stuck')) {
         tx = s.spears[i];
-        if (s.mode === 'spearTele') { const e = sstep(t, 0, UNDERTOW.spearTele[s.phase]); ty = f + 3 + 2.4 * e + 0.15 * Math.sin(this.age * 40) * e; k = 60; }
-        else { ty = f + 0.05; k = 900; }
+        const T = UNDERTOW.spearTele[s.phase];
+        if (s.mode === 'spearTele' && t < T - DROP) { const e = sstep(t, 0, T - DROP); ty = f + 3 + 2.4 * e + 0.15 * Math.sin(this.age * 40) * e; k = 60; }
+        else { // the stab: driven, not sprung, so the tip is on the floor when the spear's hitbox goes live (hazards.ts DROP)
+          ty = s.mode === 'spearTele' ? f + 5.4 + (0.05 - 5.4) * sstep(t, T - DROP, T) : f + 0.05;
+          tip.x.v = tx; tip.y.v = ty; tip.x.vel = tip.y.vel = 0; k = 900;
+        }
       }
       if (i === 2 && (s.mode === 'sweepTele' || s.mode === 'sweep')) { tx = s.mode === 'sweep' ? s.sweepX : s.x + s.dir * 2; ty = f + (s.mode === 'sweep' ? 0.25 : 1.6); k = s.mode === 'sweep' ? 900 : 60; }
       if (s.mode === 'dead') ty = f - 3;

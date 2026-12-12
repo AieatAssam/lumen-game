@@ -94,5 +94,46 @@ for (const b of BOSSES) for (const off of [0.1, 0.3, 0.5, 0.75, 1.0]) for (const
   }
   assert.ok(fights >= 6, `only ${fights} fights mended`);
   assert.ok(aimed > 0, 'the mend statement never showed over a drift');
+  // Interrupted by a Well's early opening, it returns at the full 2.5 s (review 38).
+  {
+    const s = H.make(a.x0 + 24, 1) as unknown as Ht.HeartState, px = a.x0 + 20;
+    for (let t = 0; t < 120 && s.mendNote !== 'say'; t += DT) { H.step(s as never, px, a); if (H.open(s as never) && s.t > 0.3 && s.t < 0.32) H.hit(s as never, 2, 9000 + Math.floor(t)); }
+    assert.equal(s.mendNote, 'say', 'the mend statement never came');
+    for (let k = 0; k < 24; k++) H.step(s as never, px, a); // 0.4 s of it
+    while (s.mode !== 'drift') H.step(s as never, px, a);
+    assert.ok(Ht.wellHeart(s, s.x), 'the Well could not open it');
+    while (s.mode === 'open') H.step(s as never, px, a);
+    assert.ok(Math.abs((s.mendSay ?? 0) - 2.5) < DT + 1e-6, `after the opening it returned with ${s.mendSay?.toFixed(2)} s, not 2.5`);
+  }
+}
+// Falling strikes (review 38): damage lands only once the drawn shard or cinders are on the floor (within 0.5 m).
+// A player stands on a mark through every shard fall and cinder rain of a long fight.
+{
+  const a = new LevelData(1, 'caverns').arena, g = G.newGeode(a.x0 + 24, 1);
+  let falls = 0, prevShard = false;
+  for (let t = 0; t < 240 && falls < 12; t += DT) {
+    const px = g.marks[0] ?? a.x0 + 20;
+    G.stepGeode(g, DT, px, true, a);
+    G.geodeHits(g, px, 0, () => {
+      if (g.mode !== 'fall') return;
+      const d = G.shardDrop(g, prevShard)! - G.SHARD_REST; falls++;
+      assert.ok(d <= 0.5, `Geode: a shard hurt while drawn ${d.toFixed(2)} m above the floor`);
+    }, a);
+    prevShard = g.mode === 'fall' || (prevShard && g.mode === 'stalk');
+    if (g.mode === 'stunned' || g.mode === 'stagger') g.hp = Math.max(1, g.hp);
+  }
+  assert.ok(falls > 0, 'Geode: no shard fall landed on a player under its mark');
+  const ha = new LevelData(1, 'core').arena, h = Ht.newHeart(ha.x0 + 24, 1);
+  let rains = 0;
+  for (let t = 0; t < 240 && rains < 12; t += DT) {
+    const px = h.mode.startsWith('rain') ? h.marks[0] : ha.x0 + 20;
+    Ht.stepHeart(h, DT, px, true, ha);
+    Ht.heartHits(h, px, 0, () => {
+      if (h.mode !== 'rain') return;
+      const y = Ht.cinderY(h); rains++;
+      assert.ok(y !== undefined && y <= 0.5, `Heart: cinders hurt while drawn ${y?.toFixed(2)} m above the floor`);
+    }, ha);
+  }
+  assert.ok(rains > 0, 'Heart: no cinder rain landed on a player under its mark');
 }
 console.log('check-boss-windows: every opening of all five bosses takes a strike at a fixed moment; each dies in time');

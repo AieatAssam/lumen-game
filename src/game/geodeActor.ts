@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { GEODE, geodeHeartY, geodeHits, geodeZones, geodeOpen, hitGeode, newGeode, resetGeode, stepGeode, type GeodeMode, type GeodeState } from './geode';
+import { GEODE, geodeHeartY, geodeHits, geodeZones, geodeOpen, hitGeode, newGeode, resetGeode, shardDrop, stepGeode, type GeodeMode, type GeodeState } from './geode';
 import type { Arena } from './boss';
 import type { CrawlerHit } from './crawler';
 import { LimbRig, segmentGeometry, type LimbSpec } from '../render/limbRig';
@@ -228,10 +228,9 @@ export class GeodeActor {
     // Shards: hang shaking over their marks through the telegraph, drop, lie and sink.
     this.shards.forEach((m, i) => {
       const x = s.marks[i];
-      const on = x !== undefined && (s.mode === 'fallTele' || s.mode === 'fall' || (s.mode === 'stalk' && s.t < 0.9 && this.prevShard));
-      m.visible = !!on;
-      if (!on) return;
-      const drop = s.mode === 'fallTele' ? 9 - 0.6 * sstep(t, 0, GEODE.fallTele[s.phase]) : s.mode === 'fall' ? lerp(8.4, 1.3, sstep(t, 0, GEODE.fallLive)) : 1.3 - 1.6 * sstep(t, 0.2, 0.9);
+      const drop = x === undefined ? undefined : shardDrop(s, this.prevShard); // geode.ts: on the floor when the fall's hitbox goes live
+      m.visible = drop !== undefined;
+      if (drop === undefined) return;
       m.position.set(x + (s.mode === 'fallTele' ? 0.04 * Math.sin(this.age * 50 + i) : 0), f + drop, 0);
       if (s.mode === 'fallTele' && Math.round(this.age * 60) % 4 === i) {
         Object.assign(_p, { x, y: f + 0.05, z: 0, bx: 0.5, by: 0.02, bz: 0.4, vx: 0, vy: 0.6, vz: 0, velSpread: 0.3, temperature: -0.3, brightness: 10, life: 0.8, size: 0.012, resting: false, randomAge: false });
