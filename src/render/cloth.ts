@@ -31,13 +31,47 @@ const K_AIR = 0.985, K_AIR_Y = 0.998;
 // tick, as a share of the body's own displacement): it streams back on a run, sags behind a rise and lifts in a fall.
 const FLOW = 0.35; // air drag on world motion: how far the cloak trails a run, how much it lifts in a fall
 
-export interface Capsule { ax: number; ay: number; az: number; bx: number; by: number; bz: number; r: number }
+export interface Capsule { ax: number; ay: number; az: number; bx: number; by: number; bz: number; r: number; /** Head, neck or upper arm: the only ones the pinned hood and collar are pushed out of (the torso's would flare the collar off the shoulders). */ head?: boolean }
 /** Body pose the cloak hangs from, in the figure's local frame. */
 export interface ClothBody { hipX: number; hipY: number; lean: number; head: number; colliders: Capsule[]; /** Scales the drape memory (raised in the air so the skirt does not bunch up). */ shapeK: number; /** Hip-to-shoulder length over the drape's own (a longer torso lifts the shoulders and hood). */ torsoK?: number }
 /** World placement of the local frame: origin, and facing (+1 or -1). The local frame is turned by `turn` about y. */
 export interface ClothFrame { ox: number; oy: number; facing: number; turn: number }
 
+/** Capsules laid out for pushOutOfCapsules, once per step: per capsule A, B - A, 1 / |B - A|², r (8 numbers). */
+function packCapsules(colliders: Capsule[], out: Float64Array): Float64Array {
+  if (out.length < colliders.length * 8) out = new Float64Array(colliders.length * 8);
+  colliders.forEach((c, k) => {
+    const abx = c.bx - c.ax, aby = c.by - c.ay, abz = c.bz - c.az, l2 = abx * abx + aby * aby + abz * abz;
+    out.set([c.ax, c.ay, c.az, abx, aby, abz, l2 > 1e-12 ? 1 / l2 : 0, c.r], k * 8);
+  });
+  return out;
+}
+
+/** Pushes a point out of the capsules it is inside, onto their surface. The pushes from every capsule are summed and applied
+ *  together (up to six rounds), so in the crease between two (an arm hanging against the torso) the opposing parts cancel
+ *  and the point leaves outward instead of bouncing from one into the other. */
+function pushOutOfCapsules(X: Float32Array, o: number, C: Float64Array, n: number): void {
+  for (let pass = 0; pass < 6; pass++) {
+    let sx = 0, sy = 0, sz = 0, hit = false;
+    const x = X[o], y = X[o + 1], z = X[o + 2];
+    for (let c = 0; c < n * 8; c += 8) {
+      const px = x - C[c], py = y - C[c + 1], pz = z - C[c + 2], r = C[c + 7];
+      let t = (px * C[c + 3] + py * C[c + 4] + pz * C[c + 5]) * C[c + 6];
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const qx = px - C[c + 3] * t, qy = py - C[c + 4] * t, qz = pz - C[c + 5] * t, d2 = qx * qx + qy * qy + qz * qz;
+      if (d2 >= r * r) continue;
+      const d = Math.sqrt(d2);
+      if (d > 1e-6) { const k = r / d - 1; sx += qx * k; sy += qy * k; sz += qz * k; } else sy += r;
+      hit = true;
+    }
+    if (!hit) return;
+    X[o] = x + sx; X[o + 1] = y + sy; X[o + 2] = z + sz;
+  }
+}
+
 export class Cloth {
+  private caps: Float64Array = new Float64Array(0);
+  private headCaps: Float64Array = new Float64Array(0);
   readonly n: number;
   readonly geometry = new THREE.BufferGeometry();
   private readonly x: Float32Array; private readonly p: Float32Array; // current and previous, xyz interleaved
@@ -139,6 +173,7 @@ export class Cloth {
     for (let i = 0; i < this.n; i++) {
       this.target(i, body, v);
       this.x[i * 3] = this.p[i * 3] = v.x; this.x[i * 3 + 1] = this.p[i * 3 + 1] = v.y; this.x[i * 3 + 2] = this.p[i * 3 + 2] = v.z;
+      if (this.pinned[i]) { const hs = body.colliders.filter((c) => c.head); pushOutOfCapsules(this.x, i * 3, this.headCaps = packCapsules(hs, this.headCaps), hs.length); } this.p[i * 3] = this.x[i * 3]; this.p[i * 3 + 1] = this.x[i * 3 + 1]; this.p[i * 3 + 2] = this.x[i * 3 + 2];
     }
     this.dPrev.set(0, 0, 0); this.lastOx = frame.ox; this.lastOy = frame.oy;
     this.snapCur.set(this.x); this.snapPrev.set(this.x);
@@ -170,11 +205,15 @@ export class Cloth {
     // instead of billowing over the head.
     const falling = dy < 0, g = (falling ? GRAVITY_FALL : GRAVITY) * dt * dt, flowY = falling ? FALL_LIFT : 1;
     const X = this.x, P = this.p, v = new THREE.Vector3();
+    const heads = body.colliders.filter((c) => c.head), H = (this.headCaps = packCapsules(heads, this.headCaps)), nh = heads.length;
     for (let i = 0; i < this.n; i++) {
       const o = i * 3;
       if (this.pinned[i]) {
         this.target(i, body, v);
-        X[o] = P[o] = v.x; X[o + 1] = P[o + 1] = v.y; X[o + 2] = P[o + 2] = v.z;
+        X[o] = v.x; X[o + 1] = v.y; X[o + 2] = v.z;
+        // The hood and collar follow the bones, so a pitching head would carry them into the skin: push them out too.
+        pushOutOfCapsules(X, o, H, nh);
+        P[o] = X[o]; P[o + 1] = X[o + 1]; P[o + 2] = X[o + 2];
         continue;
       }
       // Verlet in a moving frame: relative motion damps (K_REL), world motion feels air drag (K_AIR).
@@ -219,21 +258,12 @@ export class Cloth {
   }
 
   private collide(body: ClothBody, frame: ClothFrame, ground: Ground, boxes: Box[], f: number, cT: number, sT: number): void {
-    const X = this.x, P = this.p;
+    const X = this.x, P = this.p, C = (this.caps = packCapsules(body.colliders, this.caps)), nc = body.colliders.length;
     for (let i = 0; i < this.n; i++) {
       if (this.pinned[i]) continue;
       const o = i * 3;
       // Body: push out of each capsule.
-      for (const cap of body.colliders) {
-        const abx = cap.bx - cap.ax, aby = cap.by - cap.ay, abz = cap.bz - cap.az;
-        const t = THREE.MathUtils.clamp(((X[o] - cap.ax) * abx + (X[o + 1] - cap.ay) * aby + (X[o + 2] - cap.az) * abz) / (abx * abx + aby * aby + abz * abz || 1), 0, 1);
-        const qx = X[o] - (cap.ax + abx * t), qy = X[o + 1] - (cap.ay + aby * t), qz = X[o + 2] - (cap.az + abz * t);
-        const d2 = qx * qx + qy * qy + qz * qz;
-        if (d2 < cap.r * cap.r) {
-          const d = Math.sqrt(d2) || 1e-6, k = cap.r / d - 1;
-          X[o] += qx * k; X[o + 1] += qy * k; X[o + 2] += qz * k;
-        }
-      }
+      pushOutOfCapsules(X, o, C, nc);
       // Ground and level boxes, in world x/y.
       const wx = frame.ox + f * (X[o] * cT + X[o + 2] * sT);
       const gy = ground.height(wx) - frame.oy + 0.025;
@@ -252,10 +282,12 @@ export class Cloth {
     }
   }
 
-  /** Writes the interpolated cloth into the mesh. */
-  render(alpha: number): void {
+  /** Writes the interpolated cloth into the mesh, out of the given capsules (the body as drawn) when there are any. */
+  render(alpha: number, colliders?: Capsule[]): void {
     const out = this.pos.array as Float32Array, a = this.snapPrev, b = this.snapCur;
     for (let i = 0; i < out.length; i++) out[i] = a[i] + (b[i] - a[i]) * alpha;
+    // The body as drawn this frame (between ticks, feet filtered) can stand where the tick's did not: clear it again.
+    if (colliders) { const C = (this.caps = packCapsules(colliders, this.caps)); for (let o = 0; o < out.length; o += 3) pushOutOfCapsules(out, o, C, colliders.length); }
     this.pos.needsUpdate = true;
     this.geometry.computeVertexNormals();
     this.geometry.computeBoundingSphere();

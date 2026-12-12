@@ -108,6 +108,16 @@ const WALL_GAP = 0.12;
 const TURN = 0.35; // three-quarter turn of the figure towards its direction of travel
 const LEG = 0.42, ARM_UP = 0.3, ARM_LO = 0.27, TORSO = 0.52, HIP_H = 0.82, NECK = 0.2;
 const LEG_Z = 0.07, ARM_Z = 0.15; // far-side limbs sit behind the body plane, near-side limbs in front
+/** The hero's cloak colliders: [skin group (a vertex's main bone), from bone, to bone]. */
+const LIMBS: [string, string, string][] = [
+  ['DEF-hips', 'DEF-hips', 'DEF-neck'], ['DEF-spine003', 'DEF-hips', 'DEF-neck'], ['DEF-neck', 'DEF-neck', 'DEF-head'], ['DEF-head', 'DEF-head', 'HEAD-top'],
+  ...(['L', 'R'] as const).flatMap((s): [string, string, string][] => [
+    [`DEF-thigh${s}`, `DEF-thigh${s}`, `DEF-shin${s}`], [`DEF-shin${s}`, `DEF-shin${s}`, `DEF-foot${s}`],
+    [`DEF-upper_arm${s}`, `DEF-upper_arm${s}`, `DEF-forearm${s}`], [`DEF-forearm${s}`, `DEF-forearm${s}`, `DEF-hand${s}`], [`DEF-hand${s}`, `DEF-hand${s}`, `DEF-f_middle02${s}`],
+  ]),
+];
+/** Clearance of the cloak over the skin (m). */
+export const CLOAK_MARGIN = 0.03; // far-side limbs sit behind the body plane, near-side limbs in front
 
 type Key = 'rx' | 'ry' | 'lean' | 'head' | 'armL' | 'armR' | 'elbowL' | 'elbowR' | 'squash' | 'cyc' | 'air' | 'rise' | 'wallK'
   | 'S' | 'D' | 'H' | 'runK' | 'idle' | 'turn' | 'crouch';
@@ -395,7 +405,43 @@ export class Player {
       this.ghost = { root: ghost, form: (gmat as THREE.ShaderMaterial).uniforms?.uForm ?? { value: 1 }, bones: [] };
       ghost.traverse((o) => { if ((o as THREE.Bone).isBone) this.ghost!.bones.push(o); });
       this.boneSkeleton();
+      this.fitLimbs(root);
     }
+  }
+
+  /** The radius each cloak collider needs to cover the skin of its limb, measured once from the rest pose (the bind pose's
+   *  bones, the same segments the colliders use), so the capsules follow the real body width instead of a guessed one. */
+  private fitLimbs(root: THREE.Object3D): void {
+    root.updateMatrixWorld(true); this.boneSkeleton();
+    const rinv = root.matrixWorld.clone().invert(), v = new THREE.Vector3(), w = new THREE.Vector3();
+    const seg: Record<string, [THREE.Vector3, THREE.Vector3]> = {};
+    for (const [name, a, b] of LIMBS) seg[name] = [this.joint(a, new THREE.Vector3()), this.joint(b, new THREE.Vector3())];
+    const r: Record<string, number[]> = {}, hinv = this.bones['DEF-head'].matrixWorld.clone().invert(), hu = new THREE.Vector3();
+    let top = 0;
+    root.traverse((o) => {
+      const sm = o as THREE.SkinnedMesh;
+      if (!sm.isSkinnedMesh) return;
+      sm.skeleton.update();
+      const pos = sm.geometry.attributes.position, si = sm.geometry.attributes.skinIndex, sw = sm.geometry.attributes.skinWeight;
+      const M = new THREE.Matrix4().copy(sm.matrixWorld).premultiply(rinv);
+      for (let i = 0; i < pos.count; i++) {
+        const j = [si.getX(i), si.getY(i), si.getZ(i), si.getW(i)], wt = [sw.getX(i), sw.getY(i), sw.getZ(i), sw.getW(i)];
+        let best = 0; for (let q = 1; q < 4; q++) if (wt[q] > wt[best]) best = q;
+        const name = sm.skeleton.bones[j[best]]?.name, sg = name && seg[name];
+        if (!sg) continue;
+        sm.applyBoneTransform(i, v.fromBufferAttribute(pos, i)); w.copy(v).applyMatrix4(M);
+        if (name === 'DEF-head') top = Math.max(top, hu.copy(v).applyMatrix4(sm.matrixWorld).applyMatrix4(hinv).y);
+        // distance from the point to the segment A-B (figure frame, with each end's z)
+        const [A, B] = sg, abx = B.x - A.x, aby = B.y - A.y, abz = B.z - A.z;
+        const t = THREE.MathUtils.clamp(((w.x - A.x) * abx + (w.y - A.y) * aby + (w.z - A.z) * abz) / (abx * abx + aby * aby + abz * abz || 1), 0, 1);
+        const dx = w.x - (A.x + abx * t), dy = w.y - (A.y + aby * t), dz = w.z - (A.z + abz * t);
+        if (t > 0 && t < 1) (r[name!] ??= []).push(Math.hypot(dx, dy, dz)); // the shaft only: the next capsule covers the joint
+      }
+    });
+    // A high percentile, not the farthest vertex: blend-weighted vertices at a joint (fingers counted as forearm, the jaw as
+    // neck) would double a limb; the mesh check keeps the cloak off the skin those few stray past.
+    this.headLen = top; this.boneSkeleton();
+    for (const [n, d] of Object.entries(r)) { d.sort((a, b) => a - b); this.limbR[n] = d[Math.min(d.length - 1, Math.floor(d.length * 0.99))]; }
   }
 
   /** Reads the skeleton's joints off the posed hero, in the figure's local frame (index 0 is the far side). */
@@ -410,6 +456,13 @@ export class Player {
       at(`DEF-shin${side}`, k.knee[i]); at(`DEF-foot${side}`, k.foot[i]); at(`DEF-toe${side}`, k.toe[i]);
       at(`DEF-forearm${side}`, k.elbow[i]); at(`DEF-hand${side}`, k.hand[i]);
     });
+  }
+
+  /** Root-local position of a cloak collider's end: a bone, or HEAD-top, the crown up the head bone's own axis (the
+   *  skin's top, measured at load). Uses invRoot as last set. */
+  private joint(name: string, out: THREE.Vector3): THREE.Vector3 {
+    if (name === 'HEAD-top') return out.set(0, this.headLen || 0.2, 0).applyMatrix4(this.bones['DEF-head'].matrixWorld).applyMatrix4(this.invRoot);
+    return this.rel(name, out);
   }
 
   /** Root-local position of a bone (the figure's frame: feet origin, +x forward, unmirrored). */
@@ -825,6 +878,8 @@ export class Player {
     if (this.mixer) { this.rest.forEach(([o], i) => { o.quaternion.copy(this.clipPose[i][0]); o.position.copy(this.clipPose[i][1]); }); this.legIK(this.view, 1 - this.view.air, false); this.layers(0, this.view); } // the feet, for this frame's pose
     this.syncPose(this.view, alpha);
     if (this.mixer) { this.group.updateMatrixWorld(true); this.footFilter(); this.drawn = [0, 1].map((k) => new THREE.Vector3().setFromMatrixPosition(this.bones[k ? 'DEF-footR' : 'DEF-footL'].matrixWorld)); }
+    // The drawn legs are the filtered ones, not the tick's: the cloak is drawn out of this frame's capsules.
+    if (this.hero) this.cloth.render(alpha, this.limbR['DEF-hips'] !== undefined ? this.limbCapsules(this.heroLocal(this.view.turn, this.tm3)) : undefined);
   }
 
   /** Solves the skeleton for a pose, in the figure's local frame. */
@@ -898,7 +953,12 @@ export class Player {
 
   /** The drape is fitted to the hero's own torso as first posed (its idle at spawn), not the stick figure's: only a stretch or squash from that moves the hood, kept within 15%. */
   private torso0 = 0;
-  private torsoK(len: number): number { this.torso0 ||= len; return Math.min(1.15, Math.max(0.85, len / this.torso0)); }
+  /** Fitted skin radius of each limb about its cloak collider axis (see fitLimbs). */
+  private limbR: Record<string, number> = {};
+  private readonly capA = new THREE.Vector3(); private readonly capB = new THREE.Vector3();
+  /** Head bone origin to crown along its axis, in its own units (fitLimbs). */
+  private headLen = 0;
+  private torsoK(len: number): number { if (!(len > 0)) return 1; if (!(this.torso0 > 0)) this.torso0 = len; return Math.min(1.15, Math.max(0.85, len / this.torso0)); }
 
   private clothBody(p: Pose): ClothBody {
     // The skeleton is in the body's frame; the cloak hangs in the group's, which the hero's root turns and mirrors against.
@@ -910,7 +970,7 @@ export class Player {
       hipX: hip.x, hipY: hip.y, lean: this.hero ? Math.atan2(sh.x - hip.x, sh.y - hip.y) : p.lean,
       head: this.hero ? Math.atan2(hd.x - sh.x, hd.y - sh.y) - Math.atan2(sh.x - hip.x, sh.y - hip.y) : p.head, shapeK: 1 - 0.6 * p.air, // looser in the air, so it bends and billows instead of holding the drape
       torsoK: this.hero ? this.torsoK(Math.hypot(k.shoulder.x - k.hip.x, k.shoulder.y - k.hip.y)) : 1,
-      colliders: [
+      colliders: this.hero && this.limbR['DEF-hips'] !== undefined ? this.limbCapsules(H) : [
         cap(k.hip, k.shoulder, 0, 0.2),
         cap(k.hip, k.knee[0], -LEG_Z, 0.1), cap(k.knee[0], k.foot[0], -LEG_Z, 0.085),
         cap(k.hip, k.knee[1], LEG_Z, 0.1), cap(k.knee[1], k.foot[1], LEG_Z, 0.085),
@@ -918,6 +978,19 @@ export class Player {
         cap(k.shoulder, k.elbow[1], ARM_Z, 0.07), cap(k.elbow[1], k.hand[1], ARM_Z, 0.065),
       ],
     };
+  }
+
+  /** The hero's cloak colliders: one capsule per limb between its posed bones (this tick's, in 3D), its fitted skin radius
+   *  plus a margin, in the group's frame. */
+  private limbCapsules(H: THREE.Matrix4): Capsule[] {
+    const A = this.capA, B = this.capB, out: Capsule[] = [];
+    for (const [name, a, b] of LIMBS) {
+      const r = this.limbR[name];
+      if (r === undefined) continue;
+      this.joint(a, A).applyMatrix4(H); this.joint(b, B).applyMatrix4(H);
+      out.push({ ax: A.x, ay: A.y, az: A.z, bx: B.x, by: B.y, bz: B.z, r: r + CLOAK_MARGIN, head: name === 'DEF-head' || name === 'DEF-neck' || name.startsWith('DEF-upper_arm') });
+    }
+    return out;
   }
 
   /** The figure's placement for a pose: at the feet, turned, squashed about the feet; the turn flattens through the profile. */
@@ -939,7 +1012,7 @@ export class Player {
     const sx = turn < 0 ? -1 : 1, u = THREE.MathUtils.clamp(turn, -1, 1);
     return out.makeRotationY(sx * (1 - u) * Math.PI / 2).multiply(this.tm2.makeScale(sx, 1, 1));
   }
-  private readonly tm2 = new THREE.Matrix4();
+  private readonly tm2 = new THREE.Matrix4(); private readonly tm3 = new THREE.Matrix4();
 
   /** Last stage of a drawn frame, after the clips, the pose layers, the turn and the leg IK: each ankle's final position
    *  relative to the body (world axes) may move at most the cap this frame; a faster jump is absorbed into an offset that
@@ -1045,7 +1118,8 @@ export class Player {
     // The fog gathers none of the core's light inside the hood (it reaches that air through the collar and lit the face).
     const hood = (this.light.userData.hood ??= new THREE.Vector4()) as THREE.Vector4;
     this.head.updateWorldMatrix(true, false); hood.setFromMatrixPosition(this.head.matrixWorld).setW(0.35);
-    this.cloth.render(alpha);
+    if (!this.hero) this.cloth.render(alpha); // the hero's after its feet settle (render)
+    
     this.arc.position.set(mix(this.arcPrevX, this.arcX, alpha), mix(this.arcPrevY, this.arcY, alpha), 0.25);
     this.arc.scale.set(this.arcFace, 1, 1);
     this.arc.visible = this.arcU.uFade.value > 0.002;
