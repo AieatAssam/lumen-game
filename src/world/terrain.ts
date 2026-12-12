@@ -136,7 +136,9 @@ function makePeaksGround(level: LevelData): Ground {
 export const LAVA_Y = -7;
 /** The molten river in front of the strip: its surface, this far below the strip's lowest ground nearby. */
 export const RIVER_DROP = 1.1;
-export function riverY(level: LevelData, x: number): number { let m = Infinity; for (let d = -5; d <= 5; d += 1) m = Math.min(m, level.height(x + d)); return Math.max(LAVA_Y, m - RIVER_DROP); }
+// Pit floors (below the sea) are skipped: following one dropped the river 6 m into a stepped basin whose walls and
+// edges showed through the strip's gaps as nested orange rectangles.
+export function riverY(level: LevelData, x: number): number { let m = Infinity; for (let d = -5; d <= 5; d += 1) { const h = level.height(x + d); if (h > LAVA_Y) m = Math.min(m, h); } if (m === Infinity) m = LAVA_Y + RIVER_DROP; return Math.max(LAVA_Y, m - RIVER_DROP); }
 
 /** The core: the strip is a basalt causeway. Behind it a broken shelf, then the rock drops under the molten sea; far
  * out, black shores rise in terraces toward the walls of the machine. In front the rock falls into the same sea under
