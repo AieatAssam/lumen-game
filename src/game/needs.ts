@@ -38,9 +38,10 @@ export function bossNeed(biome: string, s: S, novaHeld = false): Need | null {
     case 'core':
       // Mending (only ever after light was poured in) outranks the rest: it explains the mechanic, Nova owned or not. The
       // need timer repeats it while it keeps mending.
-      if (m === 'drift' && (s as HeartState).mended && (s as HeartState).hp < HEART.need) return novaHeld
-        ? { id: 'heart-mend', act: 'nova', also: 'well', say: 'It mends between openings, never all you poured in: keep at it.   hold {key}   Nova to pour in more,   {key2}   a Well drags it down' }
-        : { id: 'heart-mend', act: 'well', say: 'It mends between openings, never all you poured in: keep at it.   {key}   a Well drags it down,  slowed time strikes harder' };
+      // It qualifies for five seconds from each mend's start, in any mode but the opening (a Well-driven fight too).
+      if (m !== 'open' && ((s as HeartState).mendSay ?? 0) > 0 && (s as HeartState).hp < HEART.need) return novaHeld
+        ? { id: 'heart-mend', act: 'nova', also: 'well', say: 'It mends a little between openings:   hold {key}   Nova,   or   {key2}   a Well' }
+        : { id: 'heart-mend', act: 'well', say: 'It mends a little between openings: keep at it,   {key}   a Well drags it down' };
       if (m === 'drift') return novaHeld
         ? { id: 'heart-nova', act: 'nova', also: 'well', say: 'Out of reach:   hold {key}   Nova,   or   {key2}   a Well drags it down' }
         : { id: 'heart-well', act: 'well', say: 'Out of reach:   {key}   a Gravity Well drags it down' };

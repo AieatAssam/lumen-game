@@ -575,6 +575,7 @@ async function runBiome(): Promise<() => void> {
   };
   const sample = (t: number): RawInput => {
     if (endingActive()) return { move: 0, jump: false, attack: false, dash: false }; // the Core ending owns the screen: the hero stands
+    if (veiled) return { move: 0, jump: false, attack: false, dash: false }; // a respawn's dark: the hero stands until it lifts (the world runs on)
     if (fxMode === 'nova') return { move: 0, jump: false, attack: false, dash: false, nova: t > 0.5 && t < 2.1 }; // ?fx=nova&nova=1: one scripted burst
     if (demo === 'boss') return { ...bossAgent(boss.s as BossState, game.x, game.facing, arena, Math.round(t * 60)), dash: false };
     if (q.get('agent') === 'undertow' && biome === 'city') return undertowAgent(boss.s as UndertowState, game.x, game.facing, arena, Math.round(t * 60));
@@ -1146,7 +1147,7 @@ async function runBiome(): Promise<() => void> {
     // On the tick a phase ends, what was used and dealt still counts for the phase that ended (read before the new one).
     if (running && (need || needPrev)) {
       const acts = [need?.act, need?.also, ...(needPrev && needPrev.id !== need?.id ? [needPrev.act, needPrev.also] : [])];
-      const used = acts.find((a) => (a === 'dash' && game.combat.dashT > 0) || (a === 'well' && !!game.well) || (a === 'arc' && game.arcCd > needArcCd) || (a === 'nova' && game.nova.t >= 0)); // Arc: its cooldown restarting (the bolts are gone by now)
+      const used = acts.find((a) => (a === 'dash' && game.combat.dashT > 0) || (a === 'well' && !!game.well) || (a === 'arc' && game.arcCd > needArcCd) || (a === 'nova' && game.nova.t >= 0) || (a === 'attack' && game.combat.attackT > 0)); // a swing too: one that hurts nothing earns the range line // Arc: its cooldown restarting (the bolts are gone by now)
       if (used) { needUsed = true; needUsedAct = used; }
       if (game.combat.hp < needPHp) needHurt = true;
       if (boss.s.hp < needHp) { needWon = true; if (need && needPrev?.id === need.id) needTimer.succeed(need.id); }
