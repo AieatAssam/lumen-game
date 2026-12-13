@@ -6,7 +6,7 @@ import { GUST, gustAt, newMoveState, stepController, TUNING, tuningFor, type Eve
 import { LEVEL_CHUNKS, LIFT_THICK, liftTop, resumeInLevel, RESUME_MIN, RESUME_MAX, type Lift } from '../world/levelgen';
 import { CHAR_FOOT, CHAR_HALF_HEIGHT, CHAR_RADIUS, moveBody, Physics } from './physics';
 import type { RawInput } from './input';
-import { COMBAT, canDash, dashMotion, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
+import { LIGHT, COMBAT, canDash, dashMotion, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
 import type { Crawlers, CrawlerHit } from './crawler';
 import type { Flyers } from './flyer';
 export interface ArcTarget { x: number; y: number; hit: (dmg: number, dir: number, id: number) => void }
@@ -123,6 +123,12 @@ export class Game {
   /** Power-ups held for the rest of the level; the Swarm's strike timer; Phoenix's revive (frame loop dresses it). */
   readonly ups = new Set<PowerUp>();
   private swarmT = 0;
+  /** The light meter the powers spend (LIGHT in combat.ts). Refilled by motes and landed strikes, capped at lightMax. */
+  light = LIGHT.max;
+  readonly lightMax = LIGHT.max;
+  addLight(n: number): void { this.light = Math.min(LIGHT.max, this.light + n); }
+  /** Spends n of the light if there is that much: true when it was spent. */
+  spendLight(n: number): boolean { if (this.light < n) return false; this.light -= n; return true; }
   onPhoenix?: (x: number, y: number) => void;
   readonly nova = { level: 0, cd: 0, t: -1 };
   /** Drop a Nova being gathered without bursting (focus lost: the release was not the player's). */
@@ -179,6 +185,7 @@ export class Game {
     if (this.nImpacts < this.impacts.length) Object.assign(this.impacts[this.nImpacts++], { x, y, strength, kind });
   }
   private readonly onEnemyHit = (h: CrawlerHit) => {
+    this.addLight(LIGHT.strike);
     if (h.killed) { (this.kills[this.nKills] ??= { x: 0, y: 0 }).x = h.x; this.kills[this.nKills++].y = h.y; }
     this.impact(h.x, h.y, h.killed ? 1.5 : 1, h.killed ? 'kill' : 'hit');
   };
@@ -330,18 +337,18 @@ export class Game {
         this.boss?.strike(this.prevX, this.x, y, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit);
       }
     this.arcCd = Math.max(0, this.arcCd - DT);
-    if (input.arc && this.arcLevel > 0 && this.arcCd === 0 && this.combat.hp > 0) this.castArc();
+    if (input.arc && this.arcLevel > 0 && this.arcCd === 0 && this.combat.hp > 0 && this.spendLight(LIGHT.cost.arc)) this.castArc();
     this.wellCd = Math.max(0, this.wellCd - DT); this.shieldT = Math.max(0, this.shieldT - DT);
-    if (input.well && this.wellLevel > 0 && this.wellCd === 0 && !this.well && this.combat.hp > 0) {
+    if (input.well && this.wellLevel > 0 && this.wellCd === 0 && !this.well && this.combat.hp > 0 && this.spendLight(LIGHT.cost.well)) {
       // A boss whose phase only the Well ends (wellTarget, set by the frame loop from game/needs.ts) and within the
       // cast's reach either way: the Well lands under it, whichever way the figure faces.
       this.well = { x: wellAt(this.x, this.facing, this.wellLevel, this.wellTarget), y: this.y + 0.4, t: 0, r: wellRadius(this.wellLevel) };
       this.wellCd = WELL.cooldown;
       this.onWell?.('cast', this.well.x, this.well.y);
     }
-    this.stepDilation(input.time === true);
-    this.stepNova(input.nova === true);
-    if (this.ups.has('swarm') && (this.swarmT -= DT) <= 0) this.swarmStrike();
+    this.stepDilation(input.time === true && this.light >= LIGHT.cost.dilation);
+    this.stepNova(input.nova === true && this.light >= LIGHT.cost.nova);
+    if (this.ups.has('swarm') && (this.swarmT -= DT) <= 0 && this.light >= LIGHT.cost.swarm) this.swarmStrike();
     const wdt = DT * this.worldScale;
     if (this.burn) this.stepBurn(wdt);
     if (this.well) this.stepWell(wdt);
@@ -375,6 +382,7 @@ export class Game {
   /** Time Dilation: afterimages (third level) strike what they touch, each once (one strike id per afterimage). */
   private stepDilation(press: boolean): void {
     const ev = tickDilation(this.dilation, DT, press, this.combat.hp > 0, this.x, this.y, () => ++this.strikeId);
+    if (ev === 'start') this.spendLight(LIGHT.cost.dilation);
     if (ev) this.onDilate?.(ev);
     if (!echoesStrike(this.dilation.level)) return;
     const r = DILATION.echoReach, f = this.facing;
@@ -390,6 +398,7 @@ export class Game {
     const ev = tickNova(this.nova, held, DT, this.combat.hp > 0);
     if (ev && ev !== 'burst') this.onNova?.(ev, this.x, this.y);
     if (ev !== 'burst') return;
+    this.spendLight(LIGHT.cost.nova);
     const T: ArcTarget[] = [];
     this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
     const id = ++this.strikeId;
@@ -410,6 +419,7 @@ export class Game {
     T.forEach((t, i) => { const d = Math.hypot(t.x - this.x, t.y - this.y); if (d < bd) { bd = d; best = i; } });
     if (best < 0) return;
     this.swarmT = BOON.swarmEvery;
+    this.spendLight(LIGHT.cost.swarm);
     const t = T[best];
     t.hit(BOON.swarmDamage * this.dmgK, Math.sign(t.x - this.x) || this.facing, ++this.strikeId);
     this.swarmBolt = [this.x, this.y + 0.9, t.x, t.y]; this.player.flashAt(t.x, t.y, 20);

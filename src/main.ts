@@ -52,7 +52,7 @@ import { tempestAgent, type TempestState } from './game/tempest';
 import { undertowAgent, type UndertowState } from './game/undertow';
 import type { BossState } from './game/boss';
 import { ArcBolts } from './render/arc';
-import { BOON, type PowerUp, arcLevel, DILATION, dilationLevel, novaCharge, novaLevel, WELL, wellLevel, wellRadius } from './game/combat';
+import { LIGHT, BOON, type PowerUp, arcLevel, DILATION, dilationLevel, novaCharge, novaLevel, WELL, wellLevel, wellRadius } from './game/combat';
 import { bossAgent } from './game/bossAgent';
 import { RelightFx, firePoint } from './render/relight';
 
@@ -394,6 +394,7 @@ async function runBiome(): Promise<() => void> {
   const drop = (x: number, y: number, n: number) => { const over = motes.spawnDrop(x, y, n); if (over) progression.collect(over); };
   const onMote = (id: string | null) => {
     progression.collect(1);
+    game.addLight(LIGHT.mote);
     seen.add('mote');
     if (id) progression.taken.add(id);
     const o = music.effectsBus(); if (o) sfxMote(o);
@@ -1005,7 +1006,7 @@ async function runBiome(): Promise<() => void> {
     get veil() { return Number(veil.style.opacity || 0); }, get flood() { return Number(flood.style.opacity || 0); },
     mem: () => ({ ...renderer.info.memory, programs: renderer.info.programs?.length ?? 0, heap: (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0, draws: drawCalls }),
   };
-  window.__lumen.state = () => ({ x: +game.x.toFixed(2), hp: game.combat.hp, motes: progression.motes, total: progression.total, lum: +luminance.toFixed(3), relit: progression.relit.size, boss: boss.s.mode, bossHp: boss.s.hp, bossX: +boss.s.x.toFixed(1), bossMesh: boss.mesh.position.toArray().map((v) => +v.toFixed(1)), bossVis: boss.mesh.visible, phase: boss.s.phase, dash: game.dashUnlocked, flash: biome === 'peaks' ? +(world as Peaks).lightning.flash.toFixed(3) : 0, key: +world.moon.intensity.toFixed(2), py: +game.y.toFixed(2), live: motes.debug() });
+  window.__lumen.state = () => ({ x: +game.x.toFixed(2), hp: game.combat.hp, motes: progression.motes, total: progression.total, lum: +luminance.toFixed(3), relit: progression.relit.size, boss: boss.s.mode, bossHp: boss.s.hp, bossX: +boss.s.x.toFixed(1), bossMesh: boss.mesh.position.toArray().map((v) => +v.toFixed(1)), bossVis: boss.mesh.visible, phase: boss.s.phase, dash: game.dashUnlocked, flash: biome === 'peaks' ? +(world as Peaks).lightning.flash.toFixed(3) : 0, key: +world.moon.intensity.toFixed(2), py: +game.y.toFixed(2), light: +game.light.toFixed(1), live: motes.debug() });
   const timer = new THREE.Timer();
   timer.connect(document); // a hidden tab's time is not caught up on return
   const tmpV = new THREE.Vector3(), tmpM4 = new THREE.Matrix4();
