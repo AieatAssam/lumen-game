@@ -15,6 +15,8 @@ const CSS = `
 @keyframes lmSpend { 0% { box-shadow: 0 0 0 transparent; } 30% { box-shadow: 0 0 14px #ffb060; } 100% { box-shadow: none; } }
 @keyframes lmRefill { 0% { filter: brightness(1.9); } 100% { filter: none; } }
 @keyframes lmShort { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+.lm-row span { white-space: nowrap; }
+@media (max-width: 480px) { .lm-bar { flex-basis: 96px; min-width: 72px; } .lm-row { font-size: 13px; gap: 6px; } .lm-chips, .lm-note { font-size: 12px; } }
 .lm-chips { display: flex; flex-wrap: wrap; gap: 6px; font: 600 13px Georgia, serif; color: #ffd9a0; }
 .lm-chip { padding: 1px 8px; border-radius: 10px; border: 1px solid rgba(255, 190, 120, 0.55); }
 .lm-chip.dry { border-style: dashed; color: rgba(255, 217, 160, 0.5); border-color: rgba(255, 190, 120, 0.3); }
@@ -48,7 +50,7 @@ export class LightMeter {
   private readonly bar: HTMLDivElement;
   private readonly chips = new Map<string, HTMLSpanElement>();
   private readonly note: HTMLDivElement;
-  private shownLight = -1; private shownMax = -1; private dry = new Map<string, boolean>(); private prevPressed = new Map<string, boolean>();
+  private shownLight = -1; private shownMax = -1; private dry = new Map<string, { owned: boolean; dry: boolean }>(); private prevPressed = new Map<string, boolean>();
   private noteT = 0;
   private prevLight = -1;
 
@@ -88,18 +90,19 @@ export class LightMeter {
       }
       this.el.classList.toggle('low', whole < LIGHT.cost.swarm);
       this.shownLight = whole; this.shownMax = f.max;
-      // Chips: a power is dry when light is below its cost; the chip says so in words, not only in colour.
-      for (const p of POWERS) {
-        const c = this.chips.get(p.key)!;
-        const owned = !!f.has[p.key];
+    }
+    // Chips: checked every frame, written only when a power is owned or dry state changes.
+    for (const p of POWERS) {
+      const c = this.chips.get(p.key)!;
+      const owned = !!f.has[p.key];
+      const dryNow = owned && light < p.cost;
+      const prev = this.dry.get(p.key);
+      if (prev === undefined || prev.owned !== owned || prev.dry !== dryNow) {
+        this.dry.set(p.key, { owned, dry: dryNow });
         c.style.display = owned ? '' : 'none';
-        const dryNow = owned && whole < p.cost;
-        if (this.dry.get(p.key) !== dryNow || !c.dataset.init) {
-          this.dry.set(p.key, dryNow); c.dataset.init = '1';
-          c.classList.toggle('dry', dryNow);
-          c.textContent = `${p.label} ${p.cost}${dryNow ? ' · low' : ''}`;
-          dryTarget?.setDry(p.key, dryNow);
-        }
+        c.classList.toggle('dry', dryNow);
+        c.textContent = `${p.label} ${p.cost}${dryNow ? ' · low' : ''}`;
+        dryTarget?.setDry(p.key, dryNow);
       }
     }
     this.prevLight = light;
