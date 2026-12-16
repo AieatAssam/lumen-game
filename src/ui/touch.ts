@@ -16,6 +16,7 @@ const CSS = `
   box-shadow: 0 0 14px rgba(255, 130, 40, 0.35), inset 0 0 12px rgba(255, 170, 80, 0.25); opacity: 0.62; transition: opacity 0.12s, transform 0.08s; }
 .lt-btn.down { opacity: 1; transform: scale(0.93); box-shadow: 0 0 26px rgba(255, 150, 60, 0.8), inset 0 0 18px rgba(255, 200, 120, 0.5); }
 .lt-btn.cool { opacity: 0.28; }
+.lt-btn.dry { opacity: 0.55; border-style: dashed; box-shadow: inset 0 0 0 1px rgba(255, 220, 160, 0.35); filter: saturate(0.2); }
 .lt-btn.hide { display: none; }
 .lt-zone { position: absolute; left: 0; bottom: 0; width: 46%; height: 62%; pointer-events: auto; touch-action: none; }
 .lt-ring, .lt-knob { position: absolute; border-radius: 50%; pointer-events: none; display: none; transform: translate(-50%, -50%); }
@@ -141,6 +142,9 @@ export class TouchControls {
       el.classList.toggle('cool', !!has[b] && ready[b] === false);
     }
   }
+
+  /** A power's button marked dry: not enough light for it (the meter sets this). Distinct from cool (cooling down). */
+  setDry(b: 'arc' | 'well' | 'time' | 'nova', on: boolean): void { this.btn.get(b)?.classList.toggle('dry', on); }
 
   /** Held now, or tapped since the last sample (a tap shorter than a tick still counts). */
   isHeld(a: GameAction): boolean { return this.held.has(a as Btn) || this.tapped.has(a as Btn); }

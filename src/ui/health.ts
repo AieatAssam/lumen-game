@@ -1,7 +1,8 @@
 // Health pips top left, with the mote count beside them: one cluster for what the player holds. DOM, as the touch
-// buttons are. A lost pip flashes and fades; a regained one flares. Hidden on the title and in the menus.
+// buttons are. A lost pip flashes and fades; a regained one flares. Hidden on the title and in the menus. The light
+// meter (lightMeter.ts) sits under it in the same cluster.
 const CSS = `
-.hp-cluster { position: fixed; display: flex; align-items: center; gap: 8px; pointer-events: none; z-index: 4;
+.hp-cluster { position: fixed; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; pointer-events: none; z-index: 4;
   font: 600 18px Georgia, serif; color: #ffd9a0; text-shadow: 0 0 8px #ff7a2a; }
 .hp-pip { width: 16px; height: 16px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid rgba(255, 170, 100, 0.4); }
 .hp-pip.on { background: radial-gradient(circle at 40% 35%, #fff3d0, #ffb050 45%, #ff6a1f 85%); border-color: transparent;
@@ -14,8 +15,11 @@ const CSS = `
 .hp-motes { margin-left: 8px; white-space: nowrap; }
 `;
 
+import { LightMeter, type DryTarget, type LightFrame } from './lightMeter';
+
 export class HealthHUD {
-  private readonly el: HTMLDivElement;
+  readonly el: HTMLDivElement;
+  private readonly light: LightMeter;
   private readonly motesEl: HTMLSpanElement;
   private pips: HTMLSpanElement[] = [];
   private want: boolean[] = [];
@@ -26,8 +30,12 @@ export class HealthHUD {
     this.el = document.createElement('div'); this.el.className = 'hp-cluster'; this.el.setAttribute('role', 'status'); this.el.setAttribute('aria-label', 'Health and motes');
     this.motesEl = document.createElement('span'); this.motesEl.className = 'hp-motes';
     this.el.appendChild(this.motesEl);
+    this.light = new LightMeter(this.el);
     root.appendChild(this.el);
   }
+
+  /** The light meter, once per frame: frame is what the game holds this frame; touch marks the dry buttons. */
+  updateLight(dt: number, frame: LightFrame, visible: boolean, touch?: DryTarget): void { this.light.update(dt, frame, visible, touch); }
 
   /** Call once per frame. hp and max: combat health; motes: the spendable count; visible: false on title and menus. */
   update(hp: number, max: number, motes: number, visible: boolean, touch: boolean): void {

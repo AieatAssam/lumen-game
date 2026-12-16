@@ -1,7 +1,7 @@
 // Shrine upgrades applied to the real gameplay values. Base values are captured once; every apply starts from them,
 // so buying is idempotent and the check can reapply freely. Also the plain sentences that describe them, read from the
 // same constants. Erasable TypeScript only.
-import { COMBAT, ARC, DILATION, NOVA, WELL } from './combat.ts';
+import { COMBAT, ARC, DILATION, NOVA, WELL, LIGHT } from './combat.ts';
 import { Progression, UPGRADES } from './progression.ts';
 import type { GameAction } from './input.ts';
 
@@ -57,11 +57,11 @@ export function effectText(id: string, L: number): string {
 /** A power's name, the sentence saying what it does, and the action that uses it. */
 export interface PowerInfo { name: string; sentence: string; action: GameAction }
 export const POWER_INFO: Record<string, PowerInfo> = {
-  dash: { name: 'Flare Dash', action: 'dash', sentence: `Streak through anything, untouchable, for ${BASE.dashDamage} damage. Recharges in ${BASE.dashCooldown} s.` },
-  arc: { name: 'Arc', action: 'arc', sentence: `Lightning leaps from foe to foe, ${ARC.damage} damage a bolt. Recharges in ${ARC.cooldown} s.` },
-  well: { name: 'Gravity Well', action: 'well', sentence: `Pulls foes in from ${WELL.cast} m ahead, ${WELL.damage} damage. Recharges in ${WELL.cooldown} s.` },
-  dilation: { name: 'Time Dilation', action: 'time', sentence: `The storm slows to ${pct(DILATION.scale)} speed for ${DILATION.time[0]} s; you do not. Recharges in ${DILATION.cooldown} s.` },
-  nova: { name: 'Nova', action: 'nova', sentence: `Hold to gather the core's light, let go to burst for ${NOVA.damage} damage within ${NOVA.radius} m. Recharges in ${NOVA.cooldown} s.` },
+  dash: { name: 'Flare Dash', action: 'dash', sentence: `Streak through anything, untouchable, for ${BASE.dashDamage} damage. Recharges in ${BASE.dashCooldown} s. Free: it takes no light.` },
+  arc: { name: 'Arc', action: 'arc', sentence: `Lightning leaps from foe to foe, ${ARC.damage} damage a bolt. Recharges in ${ARC.cooldown} s. Costs ${LIGHT.cost.arc} light; motes and landed strikes refill it.` },
+  well: { name: 'Gravity Well', action: 'well', sentence: `Pulls foes in from ${WELL.cast} m ahead, ${WELL.damage} damage. Recharges in ${WELL.cooldown} s. Costs ${LIGHT.cost.well} light.` },
+  dilation: { name: 'Time Dilation', action: 'time', sentence: `The storm slows to ${pct(DILATION.scale)} speed for ${DILATION.time[0]} s; you do not. Recharges in ${DILATION.cooldown} s. Costs ${LIGHT.cost.dilation} light.` },
+  nova: { name: 'Nova', action: 'nova', sentence: `Hold to gather the core's light, let go to burst for ${NOVA.damage} damage within ${NOVA.radius} m. Recharges in ${NOVA.cooldown} s. Costs ${LIGHT.cost.nova} light.` },
 };
 
 /** A shrine entry: the title (name, level, state) and the sentence beneath it. */
