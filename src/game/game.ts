@@ -6,7 +6,7 @@ import { GUST, gustAt, newMoveState, stepController, TUNING, tuningFor, type Eve
 import { LEVEL_CHUNKS, LIFT_THICK, liftTop, resumeInLevel, RESUME_MIN, RESUME_MAX, type Lift } from '../world/levelgen';
 import { CHAR_FOOT, CHAR_HALF_HEIGHT, CHAR_RADIUS, moveBody, Physics } from './physics';
 import type { RawInput } from './input';
-import { LIGHT, COMBAT, canDash, dashMotion, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
+import { PRESSURE, LIGHT, COMBAT, canDash, dashMotion, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
 import type { Crawlers, CrawlerHit } from './crawler';
 import type { Flyers } from './flyer';
 export interface ArcTarget { x: number; y: number; hit: (dmg: number, dir: number, id: number) => void }
@@ -123,6 +123,8 @@ export class Game {
   /** Power-ups held for the rest of the level; the Swarm's strike timer; Phoenix's revive (frame loop dresses it). */
   readonly ups = new Set<PowerUp>();
   private swarmT = 0;
+  /** Seconds the figure has stood still on the ground (PRESSURE). */
+  stillT = 0;
   /** The light meter the powers spend (LIGHT in combat.ts). Refilled by motes and landed strikes, capped at lightMax. */
   light = LIGHT.max;
   readonly lightMax = LIGHT.max;
@@ -355,7 +357,8 @@ export class Game {
     // A lethal hit respawns at once: the tick ends there, so no later actor acts on (and onTick never runs at) the
     // respawn point with this tick's stale state.
     const lives = this.respawns;
-    this.enemies?.step(wdt, this.x, this.y, this.combat.hp > 0, this.hurtFn, this.move.grounded);
+    this.stillT = Math.abs(this.x - this.prevX) < 0.002 && this.move.grounded ? this.stillT + DT : 0;
+    this.enemies?.step(wdt, this.x, this.y, this.combat.hp > 0, this.hurtFn, this.move.grounded, this.stillT > PRESSURE.still);
     if (this.respawns === lives) this.flyers?.step(wdt, this.x, this.y, this.combat.hp > 0, this.hurtFn);
     if (this.respawns === lives) this.boss?.step(wdt, this.x, this.y - CHAR_FOOT, this.combat.hp > 0, this.hurtFn);
     this.updateSeal();

@@ -24,6 +24,8 @@ export const COMBAT = {
   /** Dashes in one chain: 1 is a single dash; the Flare Dash chain upgrade sets 3. */
   dashChain: 1,
 };
+/** Standing still: after still seconds, patrolling enemies within range of the figure come for it (no safe spot to wait in). */
+export const PRESSURE = { still: 2, range: 20 };
 /** The light meter: what the powers spend. Melee and dashing are free; motes and landed strikes refill it. */
 export const LIGHT = { max: 100, mote: 12, strike: 2, cost: { arc: 25, well: 30, dilation: 35, nova: 30, swarm: 8 } };
 /** Seconds after a chained dash's streak in which the next dash may start. */

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { runtime } from '../render/quality';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import RAPIER from '@dimforge/rapier2d-compat';
-import { CRAWLER, STRIDER, crawlerRules, guarded, hitCrawler, lungeLive, newCrawler, thinkCrawler, type CrawlerKind, type CrawlerMode, type CrawlerState } from './combat';
+import { PRESSURE, CRAWLER, STRIDER, crawlerRules, guarded, hitCrawler, lungeLive, newCrawler, thinkCrawler, type CrawlerKind, type CrawlerMode, type CrawlerState } from './combat';
 import { CHAR_FOOT } from './controller';
 import { ENEMY_GROUPS, type Physics } from './physics';
 import { LimbRig, segmentGeometry, type LimbSpec } from '../render/limbRig';
@@ -391,10 +391,11 @@ export class Crawlers {
     this.render(1);
   }
 
-  step(dt: number, px: number, py: number, alive: boolean, hurt: (amount: number, fromX: number) => void, grounded = true): void {
+  step(dt: number, px: number, py: number, alive: boolean, hurt: (amount: number, fromX: number) => void, grounded = true, pressed = false): void {
     this.glow = 0;
     for (const c of this.list) {
       if (!this.on(c)) continue;
+      if (pressed && c.s.mode === 'patrol' && Math.abs(c.x - px) < PRESSURE.range) c.s.mode = 'notice'; // standing still: it comes
       c.step(dt, this.kcc, px, py, grounded, alive, hurt, this.fx);
       if (c.glow > this.glow) { this.glow = c.glow; this.glowX = c.x; this.glowY = c.y + 0.3; }
     }
