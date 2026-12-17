@@ -36,7 +36,7 @@ const swingHigh = swingTable(gltf), swingLow = swingTable(gltfLow);
 
 type Internals = { bones: Record<string, THREE.Object3D>; lock: { on: boolean }[]; model: THREE.Object3D; modelY: number };
 const bad: string[] = [];
-for (const slope of [0, 0.3, -0.3]) for (const v of [0.2, 1, 2.5, 4.3]) {
+for (const slope of [0, 0.3, -0.3]) for (const v of [0.2, 1, 2.5, TUNING.maxSpeed]) {
   const height = (x: number) => slope * x;
   const player = new Player(1, { height, groundY: height, killY: () => -1e9, boxes: [] } as never);
   player.attachHero({ scene: clone(gltf.scene) as THREE.Group, animations: gltf.animations }); // a fresh rig per run
@@ -83,9 +83,9 @@ const dashLen = COMBAT.dashTime, D0 = 2, D1 = D0 + dashLen;
 type Sc = { name: string; low?: boolean; ticks: number; vx: (t: number) => number; dashAt?: number; air?: (t: number) => boolean };
 const scenarios: Sc[] = [];
 for (const low of [false, true]) scenarios.push(
-  { name: 'run reversal', low, ticks: 240, vx: (t) => t < 2 ? 4.3 : Math.max(-4.3, 4.3 - (t - 2) * 40) },
+  { name: 'run reversal', low, ticks: 240, vx: (t) => t < 2 ? TUNING.maxSpeed : Math.max(-TUNING.maxSpeed, TUNING.maxSpeed - (t - 2) * 40) },
   { name: 'ground dash', low, ticks: 240, dashAt: 120, // gather, streak, then the follow-through run eases down to a jog
-    vx: (t) => t < D0 ? 2.5 : t < D0 + COMBAT.dashWindup ? 1.5 : t < D1 ? COMBAT.dashSpeed : Math.max(2.5, 4.3 - (t - D1) * 6) },
+    vx: (t) => t < D0 ? 2.5 : t < D0 + COMBAT.dashWindup ? 1.5 : t < D1 ? COMBAT.dashSpeed : Math.max(2.5, TUNING.maxSpeed - (t - D1) * 6) },
   { name: 'landing', low, ticks: 240, vx: () => 3, air: (t) => t > 2 && t < 2.05 },
   { name: 'creep right', low, ticks: 1200, vx: () => 0.22 },
   { name: 'creep left', low, ticks: 1200, vx: () => -0.22 },
@@ -98,8 +98,8 @@ for (const low of [false, true]) for (let n = 0; n < SWEEP; n++) {
   const t0 = 1.5 + rnd() * 1.5, decel = 25 + rnd() * 35, dir = rnd() < 0.5 ? 1 : -1, creep = (0.1 + rnd() * 0.25) * dir;
   const da = 100 + Math.floor(rnd() * 40), air0 = 1.5 + rnd() * 1.2, dashCycle = 0.5 + rnd() * 1.5;
   sweep.push(
-    { name: `sweep reversal t0=${t0.toFixed(2)} decel=${decel.toFixed(0)}`, low, ticks: 240, vx: (t) => t < t0 ? 4.3 : Math.max(-4.3, 4.3 - (t - t0) * decel) },
-    { name: `sweep dash at=${da} k=${dashCycle.toFixed(2)}`, low, ticks: 240, dashAt: da, vx: (t) => t < da * dt0 ? 2.5 : t < da * dt0 + COMBAT.dashWindup ? 1.5 : t < da * dt0 + dashLen ? COMBAT.dashSpeed : Math.max(2.5, 4.3 - (t - da * dt0 - dashLen) * dashCycle * 6) },
+    { name: `sweep reversal t0=${t0.toFixed(2)} decel=${decel.toFixed(0)}`, low, ticks: 240, vx: (t) => t < t0 ? TUNING.maxSpeed : Math.max(-TUNING.maxSpeed, TUNING.maxSpeed - (t - t0) * decel) },
+    { name: `sweep dash at=${da} k=${dashCycle.toFixed(2)}`, low, ticks: 240, dashAt: da, vx: (t) => t < da * dt0 ? 2.5 : t < da * dt0 + COMBAT.dashWindup ? 1.5 : t < da * dt0 + dashLen ? COMBAT.dashSpeed : Math.max(2.5, TUNING.maxSpeed - (t - da * dt0 - dashLen) * dashCycle * 6) },
     { name: 'sweep landing', low, ticks: 240, vx: () => 3, air: (t) => t > air0 && t < air0 + 0.05 },
     { name: 'sweep creep', low, ticks: 600, vx: (t) => (t < t0 ? 0.22 * dir : creep) },
   );

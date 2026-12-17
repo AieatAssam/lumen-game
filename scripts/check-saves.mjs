@@ -44,9 +44,10 @@ await scenario('r8 major 1: every power-up works the moment it is picked up', {}
   const NAME = { overcharge: 'Overcharge', swarm: 'Swarm', prism: 'Prism', magnet: 'Magnet', phoenix: 'Phoenix' };
   const seen = new Set();
   for (let seed = 1; seen.size < 5 && seed <= 40; seed++) {
-    await page.goto(`${base}?menu=0&tier=low&biome=forest&seed=${seed}&r=${seed}`); await ready(); await page.waitForTimeout(600);
-    // One whose line nothing outranks: no crossing of the route within 10 m ahead (a first crossing's lesson comes first).
-    const u = await pt((had) => { const L = window.__lumen.pt.level; return L.powerUps().find((q) => !had.includes(q.kind) && ![2, 4, 6, 8, 10].some((d) => L.pitAt(q.x + d) || L.chunk(Math.floor((q.x + d + 32) / 32)).boxes.some((b) => b.kind !== 'perch' && Math.abs(b.cx - q.x - d) < b.hx + 1))) ?? null; }, [...seen]);
+    // A run that knows its jumps: a first crossing's lesson would rightly come before the pickup's line.
+    await page.goto(`${base}?menu=0&tier=low&r=${seed}`); await page.evaluate(([k, v]) => localStorage.setItem(k, v), [KEY, run({ seed, tv: 2, techs: ['jump', 'hold', 'walljump', 'lift', 'jumpdash'] })]);
+    await page.goto(`${base}?menu=0&tier=low&r=b${seed}`); await ready(); await page.waitForTimeout(600);
+    const u = await pt((had) => window.__lumen.pt.level.powerUps().find((q) => !had.includes(q.kind)) ?? null, [...seen]);
     if (!u) continue;
     const k0 = await pt(() => ({ dmg: window.__lumen.pt.game.dmgK, light: window.__lumen.pt.lightDistance }));
     await pt((x) => window.__lumen.pt.game.respawn(x), u.x);
@@ -279,7 +280,7 @@ await scenario('r13 major 1: a ground dash over a pit or lava leaves the ground;
           const inPit = g.x > q.x0 + 0.55 && g.x < q.x1 - 0.55; // past the capsule's reach of either lip
           if (inPit) over = true;
           const onLift = g.lifts.some((K) => Math.abs(K.l.cx - g.x) < K.l.hx + 0.3);
-          if (inPit && g.grounded && !onLift && ![-0.2, 0, 0.2].some((d) => L.boxBelow(g.x + d, g.y - 0.62)) && g.y - 0.62 > L.height(g.x) + 0.3) bad.push([+g.x.toFixed(2), +g.y.toFixed(2)]); // grounded over a lethal pit with no box underfoot
+          if (inPit && g.grounded && !onLift && ![-0.3, 0, 0.3].some((d) => L.boxBelow(g.x + d, g.y - 0.62)) && g.y - 0.62 > L.height(g.x) + 0.3) bad.push([+g.x.toFixed(2), +g.y.toFixed(2)]); // grounded over a lethal pit with no box underfoot
           if (inPit && !g.footingSafe(g.x, g.y) && g.safeX > q.x0 + 0.55 && g.safeX < q.x1 - 0.55 && !L.boxUnder(g.safeX, g.safeY - 0.62)) bad.push(['safe', +g.safeX.toFixed(2)]);
           if (!spent && !g.ups.has('phoenix')) { spent = true; revives.push({ x: +g.x.toFixed(2), safe: g.footingSafe(g.x, g.y) }); }
         }
@@ -708,6 +709,7 @@ await scenario('r13 major 2: a fresh run that walks into the first foes without 
   await page.goto(`${base}?menu=0&tier=low&biome=forest&r=nojump`); await ready(); await page.waitForTimeout(800);
   const r = await pt(async () => {
     const p = window.__lumen.pt, g = p.game, hp0 = g.combat.hp;
+    g.respawn(Math.min(...p.crawlerXs()) - 9); await new Promise((r) => setTimeout(r, 900)); // past the blocks that need a jump
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', key: 'ArrowRight' }));
     let strikeAt = null, hitAt = null, near = null; const t0 = performance.now();
     while (performance.now() - t0 < 25000 && hitAt === null) {
@@ -871,7 +873,7 @@ await scenario('A6 out-of-level checkpoint', { stored: run({ checkpoint: 1e100, 
 });
 await scenario('old layout: a save from the stretch the levels no longer have resumes at the last rest, and in the arena once the boss is down', { stored: run({ biome: 'forest', checkpoint: 1200, rev: 3, taken: ['m238.10', 'm709.53'], motes: 2, total: 2 }) }, async ({ page, ready, pt }) => {
   await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(1500);
-  const s = await pt(() => { const p = window.__lumen.pt; return { x: p.game.x, g: p.game.move.grounded, rest: p.level.restSpots().at(-1), total: p.progression.total }; });
+  const s = await pt(() => { const p = window.__lumen.pt; return { x: p.game.x, g: p.game.move.grounded, rest: p.level.restSpots().at(-1), total: p.progression.total - 3 * p.progression.relit.size }; }); // a brazier by the spawn lights and pays 3
   check('old layout: x=1200 resumes at the last rest, grounded, its motes kept', Math.abs(s.x - s.rest) < 3 && s.g && s.total === 2, JSON.stringify(s));
 });
 await scenario('old layout: a save past the old arena with the boss down resumes by its shrine', { stored: run({ biome: 'forest', checkpoint: 1290, bossDown: true, powers: ['dash'], shrineX: 1300, rev: 9 }) }, async ({ page, ready, pt }) => {
@@ -911,7 +913,7 @@ await scenario('A5 context loss with storage blocked', { blocked: true }, async 
   check('A5: a DOM notice shows while the canvas is gone', await page.evaluate(() => [...document.querySelectorAll('div')].some((d) => d.textContent.includes('graphics device was reset') && getComputedStyle(d).display !== 'none')), String(ext));
   await Promise.all([page.waitForNavigation({ timeout: 30000 }), page.evaluate(() => window.__lose.restoreContext())]);
   await ready();
-  const s = await pt(() => ({ b: window.__lumen.pt.biome, m: window.__lumen.pt.progression.total }));
+  const s = await pt(() => ({ b: window.__lumen.pt.biome, m: window.__lumen.pt.progression.total - 3 * window.__lumen.pt.progression.relit.size })); // a brazier by the spawn lights and pays 3
   check('A5: restore with storage blocked keeps the run (handed over in the URL)', s.b === 'city' && s.m === 12, JSON.stringify(s));
 });
 

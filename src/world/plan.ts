@@ -129,5 +129,5 @@ export function follow(plan: Plan, g: Game, lv: LevelData, w: Walker): Steer {
   if (wait || past > 0.15 || (!fast && -past < ENVELOPE.runUp * (1 - (mv.vx * d / TUNING.maxSpeed) ** 2) - 0.02)) w.back = true;
   if (w.back) { w.why = wait ? 'wait' : 'back up'; if (go(from, 0.1) && !wait) w.back = false; return o; }
   w.stuck = Math.abs(mv.vx) < 0.1 ? w.stuck + 1 : 0; // caught on a pit's lip: a hop frees it
-  w.why = 'run up'; o.move = d; o.jump = w.stuck > 12; return o;
+  w.why = 'run up'; o.move = d; o.jump = w.stuck > 12 && w.stuck % 20 < 10; return o;
 }

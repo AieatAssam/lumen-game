@@ -117,7 +117,7 @@ const LIMBS: [string, string, string][] = [
   ]),
 ];
 /** Clearance of the cloak over the skin (m). */
-export const CLOAK_MARGIN = 0.03; // far-side limbs sit behind the body plane, near-side limbs in front
+export const CLOAK_MARGIN = 0.033; // far-side limbs sit behind the body plane, near-side limbs in front
 
 type Key = 'rx' | 'ry' | 'lean' | 'head' | 'armL' | 'armR' | 'elbowL' | 'elbowR' | 'squash' | 'cyc' | 'air' | 'rise' | 'wallK'
   | 'S' | 'D' | 'H' | 'runK' | 'idle' | 'turn' | 'crouch';
@@ -594,10 +594,10 @@ export class Player {
       if (commit && contact && !L.on && !L.wait) { L.on = true; L.off.set(0, 0, 0); L.w.copy(this.drawn[i] ?? cur.clone().add(delta).applyMatrix4(G)); } // held where it was last drawn
       if (L.on) {
         delta.subVectors(this.held(L.w, cur, d[i] * k + drop, G, Gi), cur);
-        // Let go once the clip lifts the foot, or once the held spot is 60 cm from the clip's foot along the ground in
+        // Let go once the clip lifts the foot, or once the held spot is 50 cm from the clip's foot along the ground in
         // world space (the root frame squeezes depth during a turn).
         const gap = cur.clone().add(delta).applyMatrix4(G).sub(cur.clone().applyMatrix4(G));
-        if (commit && (!contact || Math.hypot(gap.x, gap.z) > 0.6)) letGo[i] = true;
+        if (commit && (!contact || Math.hypot(gap.x, gap.z) > 0.5)) letGo[i] = true;
       }
       if (commit && !L.on) { // height first, so the heel peels with the clip; along the ground only once the clip's foot is in its swing
         const clear = this.onGround ? sstep(f[i].y, this.footRest + 0.08, this.footRest + 0.16) : 1; // in the air it eases out too

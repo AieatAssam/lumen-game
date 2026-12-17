@@ -2,6 +2,7 @@
 // body's speed up to a run) or, if higher, 1.15 x the walk and run clips' own foot speed at the phase they are at. The
 // clips' speeds come from the model's animations alone, sampled against phase, so no turn, IK, pose layer or filter
 // can raise the limit.
+import { TUNING } from '../src/game/controller.ts';
 import * as THREE from 'three';
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
@@ -31,7 +32,7 @@ export function swingTable(gltf: { scene: THREE.Group; animations: THREE.Animati
 /** The most a foot may move against the body this frame. `p0`, `p1`: the locomotion phase at the last frame and now;
  *  `w`: the walk and run weights. The clips' speed is the highest over the phase covered. */
 export function allowedStep(t: SwingTable, k: number, p0: number, p1: number, w: { walk: number; run: number }, body: number, dt: number): number {
-  const rule = (2.5 + Math.min(body, 4.3)) * dt;
+  const rule = (2.5 + Math.min(body, TUNING.maxSpeed)) * dt;
   const dp = ((p1 - p0) % 1 + 1) % 1;
   if (dp > 0.5) return rule; // not advancing (a reset or a jump back)
   let peak = 0;

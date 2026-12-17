@@ -593,7 +593,7 @@ export class Game {
     // Outside the resume range (the end wall), or a footing no longer standable: the nearest spawn (the ground or the
     // block on it) that is.
     const x = Math.min(RESUME_MAX, Math.max(RESUME_MIN, this.safeX));
-    for (let d = 0; d <= 8; d += 0.25) for (const t of [x - d, x + d]) { const y = spawnY(lv, t); if (standable(lv, t, y)) return Math.abs(y - CHAR_FOOT - lv.height(t)) < 0.05 ? { x: t } : { x: t, y }; }
+    for (let d = 0; d <= 12; d += 0.25) for (const t of [x - d, x + d]) { const y = spawnY(lv, t); if (standable(lv, t, y)) return Math.abs(y - CHAR_FOOT - lv.height(t)) < 0.05 ? { x: t } : { x: t, y }; }
     return { x: this.checkpoint, y: this.checkpointY };
   }
 

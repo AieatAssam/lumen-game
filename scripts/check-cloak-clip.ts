@@ -60,12 +60,12 @@ function odd(p: THREE.Vector3, DIR: THREE.Vector3, tris: Float32Array[]): boolea
 type Pose = { name: string; ticks: number; input: (t: number) => { vx: number; vy: number; grounded: boolean; wall: -1 | 0 | 1; wallSliding: boolean; y: number } };
 const poses: Pose[] = [
   { name: 'idle', ticks: 120, input: () => ({ vx: 0, vy: 0, grounded: true, wall: 0, wallSliding: false, y: 0 }) },
-  { name: 'run', ticks: 120, input: () => ({ vx: 4.3, vy: 0, grounded: true, wall: 0, wallSliding: false, y: 0 }) },
+  { name: 'run', ticks: 120, input: () => ({ vx: TUNING.maxSpeed, vy: 0, grounded: true, wall: 0, wallSliding: false, y: 0 }) },
   { name: 'jump apex', ticks: 90, input: (t) => ({ vx: 3, vy: 0, grounded: false, wall: 0, wallSliding: false, y: 1.2 + 0.3 * Math.sin(t * 6) }) },
   { name: 'fall', ticks: 60, input: (t) => ({ vx: 3, vy: -6 - 4 * t, grounded: false, wall: 0, wallSliding: false, y: 1.5 - 3 * t }) },
   { name: 'dash', ticks: 60, input: (t) => ({ vx: t < 0.3 ? 1.5 : COMBAT.dashSpeed, vy: 0, grounded: true, wall: 0, wallSliding: false, y: 0 }) },
   { name: 'wall slide', ticks: 90, input: () => ({ vx: 0, vy: -2, grounded: false, wall: 1, wallSliding: true, y: 1.5 }) },
-  { name: 'turn about', ticks: 120, input: (t) => ({ vx: t < 0.6 ? 4.3 : -4.3, vy: 0, grounded: true, wall: 0, wallSliding: false, y: 0 }) },
+  { name: 'turn about', ticks: 120, input: (t) => ({ vx: t < 0.6 ? TUNING.maxSpeed : -TUNING.maxSpeed, vy: 0, grounded: true, wall: 0, wallSliding: false, y: 0 }) },
 ];
 
 const worst: { pose: string; inside: number; frame: number; where: string; caps: number; capsSeen: boolean }[] = [];

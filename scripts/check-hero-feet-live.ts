@@ -5,6 +5,7 @@
 //   drift     - a planted ankle stays within 3 cm of where it planted (world x, z);
 // over a randomized sweep of transition timings per case (run reversal, ground dash, jump and landing, creep either way),
 // on both heroes, at 60 and 30 Hz displays. Run via `npm run check`; SWEEP=n sets the timings per case (default 200).
+import { TUNING } from '../src/game/controller.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
@@ -81,7 +82,7 @@ for (const tier of ['high', 'low'] as const) for (const hz of [60, 30]) {
           wasOn[k] = on;
         }
       }
-      if (t > 1.5) { frames += 2; planted += +P.lock[0].on + +P.lock[1].on; }
+      if (t > 1.5 && Math.abs(g.move.vx) > TUNING.maxSpeed * 0.9) { frames += 2; planted += +P.lock[0].on + +P.lock[1].on; }
       if (process.env.FOFF && t > 1.5 && c.name === 'steady run') for (const k of [0, 1]) { const o = P.foff?.[k].length() ?? 0; foffSum += o; foffMax = Math.max(foffMax, o); }
       prevRel = rel; prevRoot = root; prevPhase = P.phase; prevW = { walk: P.weights.get('walk') ?? 0, run: P.weights.get('run') ?? 0 }; t += 1 / hz;
     }
@@ -91,7 +92,7 @@ for (const tier of ['high', 'low'] as const) for (const hz of [60, 30]) {
     if (over > 0 || drift >= 0.03) bad.push(line);
     if (c.name === 'steady run' && process.env.FOFF) console.log('foff', tier, hz, 'mean', (100 * foffSum / frames).toFixed(1), 'max', (100 * foffMax).toFixed(1), 'cm');
     if (c.name === 'steady run' && process.env.DUTY) console.log('duty', tier, hz, (100 * planted / frames).toFixed(1));
-    if (c.name === 'steady run' && planted / frames <= 0.2) bad.push(`steady run ${tier} ${hz} Hz: planted duty ${(100 * planted / frames).toFixed(0)}%, wants above 20%`);
+    if (c.name === 'steady run' && planted / frames <= 0.2) bad.push(`steady run ${tier} ${hz} Hz: planted duty while running ${(100 * planted / frames).toFixed(0)}%, wants above 20%`);
   }
   for (const w of worst.values()) console.log(`check-hero-feet-live: ${w.line}`);
 }
