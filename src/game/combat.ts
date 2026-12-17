@@ -29,7 +29,7 @@ export const PRESSURE = { still: 2, range: 20 };
 /** The light meter: what the powers spend. Melee and dashing are free; motes and landed strikes refill it. */
 /** Motes a foe drops on death, by biome: the peaks' and the core's swarms are cut, else they out-earn the early shrine. */
 export const KILL_MOTES: Record<string, number> = { forest: 2, city: 2, caverns: 2, peaks: 0, core: 0 };
-export const LIGHT = { max: 100, start: 60, mote: 12, dropMote: 0.4, strike: 2, trickle: 5, floor: 30, cost: { arc: 25, well: 30, dilation: 35, nova: 30, swarm: 8 } };
+export const LIGHT = { max: 100, start: 60, mote: 12, dropMote: 0.4, strike: 2, trickle: 8, floor: 30, cost: { arc: 25, well: 30, dilation: 35, nova: 30, swarm: 8 } };
 // Gate powers cost at most `floor`; during a boss fight light trickles up to `floor`, so every boss gate stays reachable.
 /** Seconds after a chained dash's streak in which the next dash may start. */
 export const CHAIN_WINDOW = 0.3;
