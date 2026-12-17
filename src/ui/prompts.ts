@@ -9,6 +9,10 @@ export const OPENING = 'Carry the light forward. Relight the dead world.';
 
 export * from './promptRules';
 import { firstActive, type PromptCtx, type PromptTrigger } from './promptRules';
+import { cardShowing, promptHolds } from './cardState.ts';
+
+/** Movement lines: they never hold the power card back, and they are hidden while it shows. */
+const HINTS = new Set(['move', 'jump', 'attack']);
 /** The smallest prompt text, in CSS px: below it a line wraps instead of shrinking. */
 export const MIN_PX = 13;
 /** A label no wider than w: a long line shrinks a little, then wraps at its gaps (the key groups first, then words),
@@ -54,6 +58,7 @@ export class PromptHUD {
   private readT = 0;
   private readId = '';
   private lastShown = '';
+  private lineId = '';
 
   constructor(private ft: FireText, private readonly openingText = OPENING) {}
 
@@ -78,7 +83,7 @@ export class PromptHUD {
     }
 
     // One prompt line: fade out the old, then fade in the new.
-    const want = visible ? firstActive(c) : undefined;
+    const want = visible && !cardShowing.on ? firstActive(c) : undefined;
     // A suggestion, not a lesson: once read (5 s on screen), it is done, bought or not (it used to return every time
     // motes became affordable again).
     // Announcements (a power won, the upgrade hint) are read once shown for 6 s, used or not, so they never hold back
@@ -95,7 +100,7 @@ export class PromptHUD {
     } else if (text) {
       if (!this.line) {
         const si = safeInsets(), px = Math.min(30, Math.max(17, small * 0.034));
-        if (c.device === 'touch') { // on a phone: the first band, from the middle up, with a wide gap between the touch buttons
+        if (c.device === 'touch' || this.avoid().length) { // on a phone, or wherever touch buttons show: the first band, from the middle up, with a wide gap between the touch buttons
           // Each band from the middle up: the label fitted (and wrapped) to the band's clear width, then tested again with
           // its real height; the first that holds it whole, else the widest.
           const rs = this.avoid(); let best: { l: FireLabel; x: number; y: number; room: number } | undefined;
@@ -112,12 +117,13 @@ export class PromptHUD {
         if (!this.line) { this.line = fitLabel(text, px, style, w - si.l - si.r); this.lineX = safeX(w / 2, this.line.width, w); this.lineY = c.device === 'touch' ? h * (h > w ? 0.66 : 0.5) : h - Math.max(70, h * 0.13); }
         // The same lesson back after something hid it (a menu, the shrine) is marked: a return, not a second show.
         const pid = want?.id ?? 'forced'; logEvent('prompt', { id: pid, ...(pid === this.lastShown ? { back: true } : {}) }); this.lastShown = pid;
-        this.lineText = text; this.layW = w; this.layH = h;
+        this.lineText = text; this.lineId = want?.id ?? 'forced'; this.layW = w; this.layH = h;
         this.lineAlpha = this.relaid ? 1 : 0; this.relaid = false;
       }
       this.lineAlpha = Math.min(1, this.lineAlpha + dt * 2.5);
       this.line.alpha = this.lineAlpha;
       this.ft.add(this.line, this.lineX, this.lineY); // placed when made: clear of the thumbs' buttons on a phone
     }
+    promptHolds.on = visible && (this.openingAlpha > 0 || (!!this.line && !!this.lineText && !HINTS.has(this.lineId)));
   }
 }

@@ -40,10 +40,13 @@ export class HealthHUD {
   /** Call once per frame. hp and max: combat health; motes: the spendable count; visible: false on title and menus. */
   update(hp: number, max: number, motes: number, visible: boolean, touch: boolean): void {
     this.el.style.display = visible ? 'flex' : 'none';
-    if (touch !== this.wasTouch) { // beside the pause button on a phone, which sits top left
-      this.wasTouch = touch;
-      this.el.style.left = touch ? 'calc(env(safe-area-inset-left) + 96px)' : 'calc(env(safe-area-inset-left) + 24px)';
-      this.el.style.top = touch ? 'calc(env(safe-area-inset-top) + 26px)' : 'calc(env(safe-area-inset-top) + 24px)';
+    // Beside the pause button on a phone, which sits top left. A phone is still a phone after a key press (the input
+    // device follows the last press), so a coarse pointer keeps the cluster clear of the button.
+    const phone = touch || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
+    if (phone !== this.wasTouch) {
+      this.wasTouch = phone;
+      this.el.style.left = phone ? 'calc(env(safe-area-inset-left) + 96px)' : 'calc(env(safe-area-inset-left) + 24px)';
+      this.el.style.top = phone ? 'calc(env(safe-area-inset-top) + 26px)' : 'calc(env(safe-area-inset-top) + 24px)';
     }
     if (max !== this.max) {
       this.max = max; this.pips.forEach((p) => p.remove());

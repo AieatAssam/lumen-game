@@ -69,7 +69,7 @@ export const POWER_INFO: Record<string, PowerInfo> = {
 export function powerCardLines(p: string, keys: string): { title: string; desc: string; cost: string; keys: string } | null {
   const info = POWER_INFO[p];
   if (!info) return null;
-  return { title: info.name, desc: info.desc, cost: info.light > 0 ? `Costs ${info.light} light. Motes and landed strikes refill it.` : 'Free: it takes no light.', keys: `${keys}   use it` };
+  return { title: info.name, desc: info.desc, cost: info.light > 0 ? `Costs ${info.light} light. Motes and landed strikes refill it.` : 'Free: it takes no light.', keys: `Use: ${keys}` };
 }
 
 /** A shrine entry: the title (name, level, state) and the sentence beneath it. */
