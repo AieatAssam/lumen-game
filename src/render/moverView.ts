@@ -50,7 +50,9 @@ export class MoverView {
     }
     if (keys.length) {
       const spike = (x: number, z: number, h: number, r: number, tilt: number) => { const g = new THREE.ConeGeometry(r, h, 6); g.translate(0, h / 2, 0); g.rotateZ(tilt); g.translate(x, -0.1, z); return plain(g); };
-      this.crystals = add(mergeGeometries([spike(0, -0.5, 1.7, 0.2, 0), spike(-0.25, -0.55, 1.1, 0.15, 0.35), spike(0.27, -0.45, 1.2, 0.15, -0.32), spike(0.1, -0.35, 0.6, 0.1, -0.7)])!, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2, emissive: 0xffffff, emissiveIntensity: 0.6 }));
+      const crystal = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2, emissive: 0xffffff, emissiveIntensity: 0.7 });
+      crystal.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance *= vColor.rgb;'); }; // each crystal glows by its own state
+      this.crystals = add(mergeGeometries([spike(0, -0.5, 1.7, 0.2, 0), spike(-0.25, -0.55, 1.1, 0.15, 0.35), spike(0.27, -0.45, 1.2, 0.15, -0.32), spike(0.1, -0.35, 0.6, 0.1, -0.7)])!, crystal);
     }
   }
 
@@ -66,7 +68,7 @@ export class MoverView {
         if (k === 'bough') {
           const u = Math.min(1, M.t / MOVER.hold); // cracked: it shudders harder and burns brighter until it goes
           if (M.t > 0) { x += Math.sin(t * 70) * 0.03 * u; y -= 0.06 * u; rz = Math.sin(t * 43) * 0.025 * u; }
-          SEAM.setRGB(1, 0.28, 0.05).multiplyScalar(0.35 + 14 * u * u);
+          SEAM.setRGB(1, 0.28, 0.05).multiplyScalar(1.6 + 13 * u * u);
         } else if (k === 'lume') {
           const left = this.keys.find((c) => c.k.group === M.l.group)?.lit ?? 0, fade = left < 1.8 ? 0.45 + 0.55 * Math.sin(left * 18) ** 2 : 1; // it stammers before it goes
           if (M.on) SEAM.setRGB(0.25, 0.85, 1).multiplyScalar(6 * fade); else { SEAM.setRGB(0.1, 0.35, 0.45).multiplyScalar(0.35 + 0.1 * Math.sin(t * 1.6 + x)); thin = 0; }
@@ -85,7 +87,7 @@ export class MoverView {
       for (const c of this.keys) {
         if (n >= CAP || Math.abs(c.k.x - camX) > NEAR) continue;
         const k = c.lit / MOVER.lit; // it drains as its light runs out
-        SEAM.setRGB(0.2, 0.75, 1).multiplyScalar(c.lit > 0 ? 1.2 + 5 * k : 0.16 + 0.1 * (0.5 + 0.5 * Math.sin(t * 2.2)));
+        SEAM.setRGB(0.2, 0.75, 1).multiplyScalar(c.lit > 0 ? 1.2 + 5 * k : 0.3 + 0.3 * (0.5 + 0.5 * Math.sin(t * 2.2)));
         C.setMatrixAt(n, m.makeTranslation(c.k.x, c.k.y, 0)); C.setColorAt(n++, SEAM);
       }
       C.count = n; C.instanceMatrix.needsUpdate = true; C.instanceColor!.needsUpdate = true;

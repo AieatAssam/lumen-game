@@ -87,12 +87,15 @@ export const CROSS: Record<Tech, (d: Device) => string> = {
   jumpdash: (d) => `Too far to jump:   ${actionKeys('jump', d)}   then   ${actionKeys('dash', d)}   in the air to cross`,
 };
 
+/** A held jump into an updraught is taught by the updraught's own line. */
+const drawn = (c: PromptCtx, t: Tech) => t === 'hold' && c.mech === 'draught' && !c.seen.has('mech-draught');
+
 export const PROMPTS: PromptTrigger[] = [
   { id: 'need', when: (c) => !!c.need, done: 'need-never', text: (_d, c) => c.need! },
   // A foe within 7 m before Strike was ever used: Strike, over every lesson and announcement (review 13).
   { id: 'strikeNow', when: (c) => (c.threat ?? Infinity) < 7 && !c.seen.has('attack'), done: 'attack', text: (d) => d === 'touch' ? 'Tap Strike to strike outward with light' : `${actionKeys('attack', d)}   strike outward with light` },
   // A crossing within reach whose technique is not yet learned: its lesson first (a power-up's line waits for it).
-  { id: 'crossNow', when: (c) => !!c.aheadNear && (c.aheadNear !== 'jumpdash' || c.dashUnlocked), done: 'cross-never', text: (d, c) => CROSS[c.aheadNear!](d) },
+  { id: 'crossNow', when: (c) => !!c.aheadNear && !drawn(c, c.aheadNear) && (c.aheadNear !== 'jumpdash' || c.dashUnlocked), done: 'cross-never', text: (d, c) => CROSS[c.aheadNear!](d) },
   // A power-up's line comes first: it is shown for its first 7 s only, whatever lesson is under way.
   { id: 'overcharge', when: (c) => c.boon === 'overcharge', done: 'up-overcharge', text: () => 'Overcharge: your light burns twice as far and strikes twice as hard, to the end of the land' },
   { id: 'swarm', when: (c) => c.boon === 'swarm', done: 'up-swarm', text: () => 'Swarm: motes circle you and strike whatever comes near' },
@@ -109,7 +112,7 @@ export const PROMPTS: PromptTrigger[] = [
   { id: 'jump', when: (c) => c.seen.has('move'), done: 'jump', text: (d) => d === 'touch' ? 'Press Jump to jump' : `${actionKeys('jump', d)}   jump` },
   // One rule for what comes next: a foe within a few metres first (Strike, before the fight), then the nearest crossing
   // ahead whose technique has not yet been used to make such a crossing (the route's own classification of it).
-  { id: 'cross', when: (c) => !!c.ahead && (c.ahead !== 'jumpdash' || c.dashUnlocked), done: 'cross-never', text: (d, c) => CROSS[c.ahead!](d) },
+  { id: 'cross', when: (c) => !!c.ahead && !drawn(c, c.ahead) && (c.ahead !== 'jumpdash' || c.dashUnlocked), done: 'cross-never', text: (d, c) => CROSS[c.ahead!](d) },
   // The area's own mechanic, for as long as it is first in reach (main.ts retires it once passed).
   ...(Object.keys(MECH) as Mech[]).map((m): PromptTrigger => ({ id: `mech-${m}`, when: (c) => c.mech === m, done: `mech-${m}`, text: (d) => MECH[m](d) })),
   { id: 'slide', when: (c) => nearWall(c) && !c.seen.has('wallSlide'), done: 'wallSlide', text: () => 'Fall against the wall to slide down it' },
