@@ -56,7 +56,7 @@ function building(rng: Rng, cols: number, dcols: number, floors: number, far = f
   const shell: THREE.BufferGeometry[] = [], iron: THREE.BufferGeometry[] = [];
   const ruin = !far && rng() < 0.45;
   // Body. A ruin loses its top storeys unevenly: stepped broken mass, slabs sticking out where floors were.
-  const keep = ruin ? Math.max(1, floors - 1 - Math.floor(rng() * 3)) : floors;
+  const keep = ruin ? Math.max(Math.min(2, floors), floors - 1 - Math.floor(rng() * 3)) : floors; // a ruin keeps two storeys at least
   shell.push(boxAt(0, W, -8, keep * FLOOR, -D, 0));
   if (ruin) {
     let x = 0;
@@ -75,6 +75,8 @@ function building(rng: Rng, cols: number, dcols: number, floors: number, far = f
       }
       x += w;
     }
+    // A jagged cap on the broken top: stepped slabs of uneven height, so no ruin ends in one flat box.
+    for (let x = 0; x < W - 0.1; x += COL * 0.9) if (rng() < 0.7) shell.push(boxAt(x, Math.min(W, x + COL * 0.9), keep * FLOOR, keep * FLOOR + 0.25 + rng() * 0.9, -D * 0.75, -D * 0.1));
   }
   if (far) {
     // Towers: setbacks and a mast.
@@ -391,6 +393,27 @@ export function buildCity(seed: number): City {
   for (const [k, g] of Object.entries(pr)) band(k, g, k === 'slab' ? concrete : iron, 48, k === 'slab');
   const nN = near.length, nM = midB.length;
 
+  // The mid band's plan: rows of blocks laid from a fixed origin, so the same seed gives the same street whichever
+  // chunks are streamed and a block that starts in one chunk is drawn in full into the next.
+  const MID_ROWS = [-34, -48, -64, -84, -108, -138, -172, -212];
+  const hash01 = (x: number, z0: number, salt: number) => {
+    let v = Math.imul((Math.round(x * 10) | 0) ^ Math.imul(z0 | 0, 73856093) ^ Math.imul(seed, 2654435761) ^ salt, 0x85ebca6b);
+    v ^= v >>> 13; v = Math.imul(v, 0xc2b2ae35); v ^= v >>> 16;
+    return (v >>> 0) / 4294967296;
+  };
+  const MAX_W = Math.max(...midB.map((b) => b.w));
+  const midPlan = new Map<number, { x: number; z: number; k: number }[]>();
+  for (const z0 of MID_ROWS) {
+    const plan: { x: number; z: number; k: number }[] = [];
+    for (let x = snapTo(LEVEL_X0 - 600 - MAX_W, COL); x < LEVEL_X1 + 600;) {
+      const r = hash01(x, z0, 1);
+      if (r < 0.3) { x += COL * (1 + Math.floor(hash01(x, z0, 3) * 3)); continue; }
+      const k = (z0 > -70 ? 0 : 4) + Math.floor(hash01(x, z0, 2) * 4), b = midB[k];
+      plan.push({ x, z: snapTo(z0 - hash01(x, z0, 4) * 8, COL), k });
+      x += b.w + COL * Math.floor(hash01(x, z0, 3) * 3);
+    }
+    midPlan.set(z0, plan);
+  }
   const dressing: Dressing = {
     ground: asphalt, blocks: facade, bands,
     blockGeometry: (boxes, groundY) => cityBlocks(boxes, groundY),
@@ -443,16 +466,13 @@ export function buildCity(seed: number): City {
       }
       for (let x = snapTo(d.x0, 4.8); x < d.x1; x += 4.8) if (rng() < 0.4 && !blocked(x, -3.6, 1)) put('rail', { x, y: g.groundY(x + 2.4, -3.6) - 0.05, z: -3.6, s: 1, ry: 0, tilt: range(rng, -0.05, 0.05) });
     },
-    *mid(d, { rng, ground: g, put }) {
-      // Streets of buildings receding into the rain, standing on the embankment or in the flood.
-      const rows = [-34, -48, -64, -84, -108, -138, -172, -212];
-      for (const z0 of rows) {
-        for (let x = snapTo(d.x0, COL); x < d.x1;) {
-          const k = (z0 > -70 ? 0 : 4) + Math.floor(rng() * 4), b = midB[k]; // low blocks in the first rows, towers behind
-          if (rng() < 0.3) { x += COL * (1 + Math.floor(rng() * 3)); continue; }
-          const z = snapTo(z0 - rng() * 8, COL), y = Math.floor(Math.min(g.groundY(x, z), SEA_Y) / FLOOR) * FLOOR;
-          put(`mid${k}`, { x, y, z, s: 1, ry: 0 }); put(`midIron${k}`, { x, y, z, s: 1, ry: 0 });
-          x += b.w + COL * Math.floor(rng() * 3);
+    *mid(d, { ground: g, put }) {
+      // Streets of buildings receding into the rain: the plan is global (midPlan), so a building belongs to the chunk
+      // its start falls in and is drawn whole across the border.
+      for (const plan of midPlan.values()) {
+        for (const p of plan) if (p.x >= d.x0 && p.x < d.x1) {
+          const y = Math.floor(Math.min(g.groundY(p.x, p.z), SEA_Y) / FLOOR) * FLOOR;
+          put(`mid${p.k}`, { x: p.x, y, z: p.z, s: 1, ry: 0 }); put(`midIron${p.k}`, { x: p.x, y, z: p.z, s: 1, ry: 0 });
         }
         yield;
       }
