@@ -339,6 +339,10 @@ export class Game {
       // Carried up, and held a hair clear of the slab: Rapier pins a body pressed against a kinematic one, so walking on
       // a platform that stood still or sank stopped dead. Going down, the snap to ground follows it.
       if (on) { this.y += Math.max(0, L.top - L.prevTop) + 0.002; this.phys.teleport(this.x, this.y); }
+      else { // The same from below: a head pressed to its underside or its corner hung there for as long as the jump pushed.
+        const low = L.prevTop - LIFT_THICK, hy = this.y + CHAR_FOOT - CHAR_RADIUS, nx = this.x - Math.max(L.l.cx - L.l.hx, Math.min(L.l.cx + L.l.hx, this.x)), ny = hy - low, d = Math.hypot(nx, ny);
+        if (ny < 0 && d > 0.01 && d < CHAR_RADIUS + 0.03) { const k = 0.004 / d; this.x += nx * k; this.y += ny * k - Math.max(0, L.prevTop - L.top); this.phys.teleport(this.x, this.y); }
+      }
       L.body.setNextKinematicTranslation({ x: L.l.cx, y: L.top - LIFT_THICK / 2 });
     }
     const r = moveBody(this.phys, this.x, this.y, this.move, kx + drift, DT);

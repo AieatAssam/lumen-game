@@ -2,7 +2,7 @@
 // platform that is still or sinking used to freeze in place, unable to walk.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { MOVER, TIDE, tideAt, LevelData, LEVEL_CHUNKS, type Lift } from '../src/world/levelgen.ts';
+import { LIFT_THICK, MOVER, TIDE, tideAt, LevelData, LEVEL_CHUNKS, type Lift } from '../src/world/levelgen.ts';
 import { AWAY, newMover, stepMover, strikeKeys, type MoverEvent } from '../src/game/movers.ts';
 import { initRapier } from '../src/game/physics.ts';
 import { makeGround } from '../src/world/terrain.ts';
@@ -46,4 +46,18 @@ for (const [biome, kind] of [['core', 'lift'], ['city', 'raft'], ['city', 'debri
   }
   assert.equal(n, 1, `${biome}: no ${kind}`);
 }
-console.log('check-movers: boughs hold, crumble and regrow on time; debris sinks and rises; crystals light their own platforms; a body walks freely on every mover at six phases');
+// A jump into a platform's underside comes back down, even while it pushes along it: the body used to hang there.
+for (const [biome, kind] of [['caverns', 'lume'], ['city', 'debris'], ['forest', 'bough']] as const) {
+  const g = new Game(makeGround(new LevelData(1, biome)), stub as never, new THREE.PerspectiveCamera(), 0), L = g.lifts.find((q) => q.l.kind === kind)!;
+  for (const q of g.keys) q.lit = 99;
+  g.step({ move: 0, jumpPressed: false, jumpHeld: false, attack: false });
+  let hung = 0;
+  for (let dx = -0.45; dx < 0.5; dx += 0.05) for (const vy of [3, 5, 7, 9]) { // met anywhere about its near edge, at any pace
+    for (const q of g.keys) q.lit = 99;
+    const under = L.top - LIFT_THICK - CHAR_FOOT; g.x = L.l.cx - L.l.hx + dx; g.y = under - 0.25; g.phys.teleport(g.x, g.y); g.move.vx = 5; g.move.vy = vy;
+    let n = 0; for (let t = 0; t < 40; t++) { const x = g.x, y = g.y; g.step({ move: 1, jumpPressed: false, jumpHeld: true, attack: false }); if (!g.move.grounded && Math.abs(g.x - x) < 1e-3 && Math.abs(g.y - y) < 1e-3) n++; }
+    hung = Math.max(hung, n);
+  }
+  assert.ok(hung < 12, `${biome}: a head against a ${kind} hung there for ${hung} ticks`);
+}
+console.log('check-movers: boughs hold, crumble and regrow on time; debris sinks and rises; crystals light their own platforms; a body walks freely on every mover at six phases and never hangs from one');
