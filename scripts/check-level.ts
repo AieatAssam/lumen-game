@@ -382,20 +382,22 @@ console.log(`  sections ${JSON.stringify(sections)}`);
   }
   // Variety: the first block and shelf a chunk is climbed by never stand the same way in the next chunk, and every section
   // has at least three layouts.
-  const module = (c: ChunkData): string => {
-    const st = c.boxes.filter((b) => b.kind === 'step').sort((p, q) => p.cx - q.cx)[0], pe = st && c.boxes.filter((b) => b.kind === 'perch').sort((p, q) => Math.abs(p.cx - st.cx) - Math.abs(q.cx - st.cx))[0];
-    return pe && Math.abs(pe.cx - st.cx) < 4.5 ? [st.hx * 2, pe.cx - st.cx, pe.cy + pe.hy - st.cy - st.hy].map((v) => v.toFixed(1)).join() : '';
+  const module = (c: ChunkData): [string, number[]] | null => {
+    const [p, q] = c.boxes.filter((b) => b.kind === 'step' || b.kind === 'perch').sort((a, b) => a.cx - a.hx - b.cx + b.hx);
+    return q ? [p.kind! + q.kind!, [2 * p.hx, 2 * q.hx, q.cx - p.cx, q.cy + q.hy - p.cy - p.hy, p.cy + p.hy - c.heights[0]]] : null; // the first two blocks as they stand to each other and to the ground
   };
-  const twins = (chunks: ChunkData[]) => chunks.filter((c, i) => i > 0 && module(c) !== '' && module(c) === module(chunks[i - 1]));
+  let compared = 0;
+  const twins = (chunks: ChunkData[]) => chunks.filter((c, i) => { const a = i ? module(chunks[i - 1]) : null, b = module(c); if (!a || !b) return false; compared++; return a[0] === b[0] && a[1].every((v, k) => Math.abs(v - b[1][k]) < 0.3); });
   const layouts = new Map<string, Set<number>>();
   for (const b of ['forest', 'city', 'caverns', 'peaks', 'core'] as const) for (let seed = 1; seed <= SEEDS; seed++) {
     const lv = new LevelData(seed, b), cs = Array.from({ length: LEVEL_CHUNKS }, (_, i) => lv.chunk(i)), t = twins(cs);
-    assert.equal(t.length, 0, `${b} seed ${seed}: the same climb in neighbouring chunks at ${t.map((c) => `${c.index} (${c.section}: ${module(c)})`).join(', ')}`);
+    assert.equal(t.length, 0, `${b} seed ${seed}: the same climb in neighbouring chunks at ${t.map((c) => `${c.index} (${c.section}: ${module(c)![1].map((v) => v.toFixed(1))})`).join(', ')}`);
     for (const c of cs) if (c.form !== undefined) (layouts.get(c.section) ?? layouts.set(c.section, new Set()).get(c.section)!).add(c.form);
   }
   for (const [k, v] of layouts) assert.equal(v.size, 3, `${k}: ${v.size} layouts`);
-  { const c = new LevelData(1, 'forest').chunk(11); assert.equal(twins([c, c]).length, module(c) ? 1 : 0, 'the variety check passed a chunk beside its twin'); }
-  console.log(`check-level: no climb repeats in the next chunk; three layouts for each of ${layouts.size} sections`);
+  const pairs = compared, c0 = Array.from({ length: LEVEL_CHUNKS }, (_, i) => new LevelData(1, 'forest').chunk(i)).find((c) => module(c))!;
+  assert.equal(twins([c0, c0]).length, 1, 'the variety check passed a chunk beside its twin');
+  console.log(`check-level: no two neighbours open with the same two blocks (${pairs} pairs compared, to 30 cm); three layouts for each of ${layouts.size} sections`);
   const bare = emptiest(new Edited(1, (c) => { plain(c); c.foes.length = 0; c.landmarks.length = 0; }));
   assert.ok(bare[0] > PACE, `the pace check passed a bare chunk (${bare[0].toFixed(1)} s)`);
   assert.equal(outOfReach(new Edited(1, (c) => { c.motes.push({ x: c.x0 + 2, y: c.heights[8] + 9, side: true }); })).length, 1, 'the reach check passed a mote 9 m up');
