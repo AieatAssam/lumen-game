@@ -280,7 +280,8 @@ export function route(lv: LevelData, lift = lv.biome === 'core' ? 0.5 : 1): Cros
     const n = open.splice(bi, 1)[0]; if (done.has(n)) continue; done.add(n);
     if (goal(n)) { end = n; break; }
     for (const [m, e] of g.via[n] ?? []) {
-      const d = dist.get(n)! + TECH_COST[e.tech];
+      const box = m < g.surfaces.length ? g.surfaces[m].box : -1;
+      const d = dist.get(n)! + TECH_COST[e.tech] + (box >= 0 && g.boxes[box].kind === 'perch' ? 1000 : 0); // lessons follow the main path, not the high one
       if (d < (dist.get(m) ?? Infinity)) { dist.set(m, d); prev.set(m, [n, e]); open.push(m); }
     }
   }

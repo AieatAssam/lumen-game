@@ -13,7 +13,7 @@ const STYLES = (process.env.STYLES ?? (quick ? 'careful' : 'careful,rusher,colle
 const SEEDS = (process.env.SEEDS ?? (quick ? '1' : '1,7')).split(',').map(Number);
 const UNTIL = process.env.UNTIL ?? (quick ? 'forest' : 'ngplus');
 const CONC = Number(process.env.CONC ?? 2), LIMIT_S = Number(process.env.LIMIT ?? (quick ? 600 : 3600)); // wall seconds a run
-const AGENT = readFileSync(new URL('./route-bot.js', import.meta.url), 'utf8') + '\n' + readFileSync(new URL('./playtest-agent.js', import.meta.url), 'utf8'); // the shared route rules, then the agent
+const AGENT = readFileSync(new URL('./playtest-agent.js', import.meta.url), 'utf8');
 mkdirSync(OUT, { recursive: true });
 
 // Its own process group: npx's vite child dies with it on any exit (a timeout's SIGTERM included), never left holding the port.
@@ -52,7 +52,7 @@ async function run(style, seed) {
     if (!s) continue;
     cur = byLoad.get(s.load);
     if (!cur) { cur = { url: '', biome: '?', events: [], mem: [], sim: 0, ng: 0 }; byLoad.set(s.load, cur); loads.push(cur); }
-    Object.assign(cur, { url: s.url, biome: s.biome, sim: s.sim, ng: s.ng }); cur.mem.push(s.mem);
+    Object.assign(cur, { url: s.url, biome: s.biome, sim: s.sim, ng: s.ng }); cur.mem.push(s.mem); if (s.agent?.pace) cur.pace = s.agent.pace;
     s.events = cur.events;
     if (s.nan) fail(`${s.biome}: NaN position`);
     if (s.lum >= 0 && s.lum < 0.004 && s.veil < 0.05 && s.flood < 0.05 && !s.leaving && !s.screen) fail(`${s.biome}: black frame at x ${s.x.toFixed(1)}`);
@@ -91,7 +91,9 @@ async function run(style, seed) {
   }
   if (errors.length) await page.screenshot({ path: `${OUT}/${name}-error.png` }).catch(() => {});
   for (const e of errors.slice(0, 3)) fail(`console: ${e.slice(0, 160)}`);
-  const row = { name, style, seed, ok: !fails.length, fails, wall: Math.round((Date.now() - t0) / 1000), biomes: loads.map((l) => `${l.biome}${l.ng ? '+' : ''}:${l.sim.toFixed(0)}s:${l.events.filter((e) => e.type === 'respawn').length}d`).join(' ') };
+  const PACE = 8; // a person stops to look; the replays hold the route itself to 5 s
+  for (const l of loads) if (l.pace?.quiet > PACE && style === 'careful') fail(`${l.biome}: ${l.pace.quiet} s with nothing to do at x ${l.pace.at}`);
+  const row = { name, style, seed, ok: !fails.length, fails, wall: Math.round((Date.now() - t0) / 1000), biomes: loads.map((l) => `${l.biome}${l.ng ? '+' : ''}:${l.sim.toFixed(0)}s:${l.events.filter((e) => e.type === 'respawn').length}d${l.pace?.arena ? `(arena ${l.pace.arena}s, quiet ${l.pace.quiet}s@${l.pace.at})` : ''}`).join(' ') };
   console.log(`${row.ok ? 'PASS' : 'FAIL'} ${name} (${row.wall} s) ${row.biomes}${fails.length ? '\n    ' + fails.join('\n    ') : ''}`);
   await ctx.close();
   return row;

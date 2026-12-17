@@ -20,7 +20,16 @@
   const out = (o) => { for (const [a, c] of Object.entries(K)) if (a in o) key(c, !!o[a]); };
 
   const fresh = () => ({ jit: 0, retry: 0, dashPit: false, lastX: -1e9, bestX: -1e9, stallT: 0, jumpT: 0, atkT: 0, menuT: 0, shrineDone: new Set(), phase: 0, pauseT: 0, ticks: 0 });
-  let A = fresh();
+  let A = fresh(), follow = null; // the game's own route planner and follower (src/world/plan.ts), once fetched
+  // The pace of a level: seconds to the arena, and the longest stretch with no jump, blow, mote, foe or landmark.
+  function pace(pt, g, lv, fighting) {
+    const P = A.pace ??= { biome: pt.biome, t0: g.simTime, arena: 0, quiet: 0, at: 0, now: 0, met: 0, things: Array.from({ length: 28 }, (_, i) => lv.chunk(i)).flatMap((c) => [...c.motes, ...c.foes, ...c.landmarks].map((m) => m.x).concat(c.crawlers, c.flyers, c.shards, c.striders, c.swarm)).sort((a, b) => a - b) };
+    if (P.arena) return;
+    if (g.x > pt.arena.x0 - 1) { P.arena = +(g.simTime - P.t0).toFixed(1); return; }
+    P.now += 1 / 60; if (!g.move.grounded || fighting) P.now = 0;
+    while (P.met < P.things.length && P.things[P.met] < g.x + 2) { P.met++; P.now = 0; }
+    if (P.now > P.quiet) { P.quiet = P.now; P.at = g.x; }
+  }
   const log = (m) => { const l = JSON.parse(sessionStorage.getItem('pt.notes') || '[]'); l.push(m); sessionStorage.setItem('pt.notes', JSON.stringify(l.slice(-50))); };
 
   // Menu driver: move the selection to the wanted item, confirm.
@@ -51,10 +60,11 @@
       const d = pt.events.filter((e) => e.type === 'death').at(-1);
       A.retry = d && Math.abs(d.x - (A.lastDeathX ?? -1e9)) < 3 ? (A.retry || 0) + 1 : 0; A.lastDeathX = d?.x;
       A.jit = A.retry ? (rnd() - 0.6) * 0.9 : 0; // another try: take off somewhere else
-      A.deaths = deaths; A.bestX = x; A.stallT = 0; } // a respawn restarts the progress mark
+      A.w = null; A.deaths = deaths; A.bestX = x; A.stallT = 0; } // a respawn restarts the progress mark
     if (x > A.bestX + 0.3) { A.bestX = x; A.stallT = 0; } else A.stallT += 1 / 60;
     if (A.retry && x > (A.lastDeathX ?? 0) + 6) A.retry = 0; // past it: the style's own play comes back
-    window.__lumen.ptAgent = { stallT: A.stallT, bestX: A.bestX, style };
+    window.__lumen.ptAgent = { stallT: A.stallT, bestX: A.bestX, style, pace: A.pace && { arena: A.pace.arena, quiet: +A.pace.quiet.toFixed(1), at: Math.round(A.pace.at) } };
+    if (!follow) return; // still being fetched
     const arena = pt.arena, inArena = x > arena.x0 - 1 && pt.boss.s.mode !== 'dead' && !pt.progression.bossDown;
     const o = { left: false, right: false, jump: false, attack: false, dash: false, arc: false, well: false, time: false, nova: false };
     // QUITS=1: every ~75 s of play outside a fight, Quit to menu and Continue (the save must carry everything).
@@ -70,20 +80,23 @@
       A.shrineDone.add(sh.x); tap(K.interact); out(o); return;
     }
     // Nova orb (core): jump over it at the apex sometimes (finding 10), else walk through.
-    o.right = true;
+    // The route, through the game's own planner; a fight on firm ground, clear of every edge, comes first.
+    A.plan ??= follow.makePlan(lv, g.dashUnlocked); A.w ??= follow.newWalker();
+    const firm = mv.grounded && Math.abs(g.y - 0.62 - lv.height(x)) < 0.15 && ![-2.5, 0, 2.5].some((d) => lv.pitAt(x + d));
     // Enemies ahead: face and strike.
     const foes = [...pt.crawlers.list, ...pt.flyers.list].filter((c) => c.active && c.deathT === 0 && Math.abs(c.x - x) < 6 && Math.abs(c.y - g.y) < 3);
     const near = foes.sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0];
     if (near && style !== 'rusher') {
       const d = near.x - x;
-      if (Math.abs(d) < 2.2) { o.right = d > 0.3; o.left = d < -0.3; if (++A.atkT % 9 === 0) tap(K.attack); }
+      if (Math.abs(d) < 2.2) { if (firm) { A.fight = 20; o.right = d > 0.3; o.left = d < -0.3; } if (++A.atkT % 9 === 0) tap(K.attack); }
       if (g.arcLevel > 0 && g.arcCd === 0 && Math.abs(d) < 5 && rnd() < 0.05) tap(K.arc);
     } else if (near && Math.abs(near.x - x) < 2) { if (++A.atkT % 9 === 0) tap(K.attack); }
-    o.dash = false; const longJ = globalThis.routeBot(g, lv, A, o, rnd);
-    if (o.dash) tap(K.dash); o.dash = false;
-    // Dash over pits once owned (careful players use it only when stuck).
+    A.foeT = near && near === A.foe ? A.foeT + 1 : 0; A.foe = near; // ten seconds on one foe is enough: it may be out of reach
+    if (A.fight > 0 && firm && near && style !== 'rusher' && A.foeT < 600) A.fight--;
+    else { A.fight = 0; const p = follow.follow(A.plan, g, lv, A.w); o.right = p.move > 0; o.left = p.move < 0; o.jump = p.jump; if (p.dash) tap(K.dash); if (p.attack && ++A.atkT % 9 === 0) tap(K.attack); }
+    pace(pt, g, lv, !!near && Math.abs(near.x - x) < 2.5);
     const steady = A.retry >= 3; // dying again and again in one place: the style's noise drops until past it
-    if (longJ && g.dashUnlocked && style === 'rusher' && !steady && mv.vy < 0 && !mv.grounded && rnd() < 0.3) tap(K.dash);
+    if (g.dashUnlocked && style === 'rusher' && !steady && firm && o.right && rnd() < 0.02) tap(K.dash); // a rusher dashes along the flat
     // Clumsy: late reactions and random noise.
     if (style === 'clumsy' && !steady) { if (rnd() < 0.08) o.jump = !o.jump; if (rnd() < 0.05) { o.right = false; o.left = rnd() < 0.5; } }
     // Masher: everything, all the time, and pauses at awkward moments.
@@ -117,7 +130,7 @@
   function frame() {
     requestAnimationFrame(frame);
     const pt = window.__lumen?.pt; if (!pt || !window.__lumen.ready) return;
-    if (!pt.game.__ptHooked) { pt.game.__ptHooked = true; A = fresh(); pt.setTick(tick); } // a new biome build: a new run of the route
+    if (!pt.game.__ptHooked) { pt.game.__ptHooked = true; A = fresh(); pt.setTick(tick); pt.plan().then((m) => { follow = m; }); } // a new biome build: a new run of the route
     const s = window.__lumen.screen();
     for (const c of taps) key(c, false); taps = [];
     if (!s) return;

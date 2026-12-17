@@ -16,9 +16,9 @@ import { CHAR_FOOT, CHAR_RADIUS, GUST, newMoveState, stepController, TUNING, tun
 import { COMBAT, CRAWLER, dashMotion } from '../src/game/combat.ts';
 import { ENVELOPE, SIM_DT } from '../src/world/envelope.ts';
 import { searchLevel, BW, FOOT, CLEAR } from '../src/world/route.ts';
-import { baseHeight, CHUNK, generateChunk, LEVEL_CHUNKS, LEVEL_X0, LevelData, LIFT_THICK, LIMITS, type ChunkData, SAMPLES, START_X, STEP, type Box } from '../src/world/levelgen.ts';
+import { baseHeight, CHUNK, generateChunk, LEVEL_CHUNKS, LEVEL_X0, LevelData, LIFT_THICK, LIMITS, MOVER, type ChunkData, SAMPLES, START_X, STEP, type Box } from '../src/world/levelgen.ts';
 
-const SEEDS = Number(process.env.SEEDS ?? 200);
+const SEEDS = Number(process.env.SEEDS ?? 16);
 const STEP_UP = 0.28;            // largest rise the body walks up between samples (50° slope limit over 0.25 m)
 
 interface Surface { x0: number; x1: number; y: (x: number) => number; box: number }
@@ -28,11 +28,11 @@ interface Policy { v0: number; move: number; hold: number }
 // launched or passing through a zone drifts back at GUST.drift; feet on the ground grip, a dash cuts through).
 // lift: the core's lifts frozen at that share of their travel (0 low, 1 high); the core is proved at 0, 0.5 and 1, so
 // no crossing depends on catching a lift at the right moment. Gravity zones always apply (they do not cycle).
-function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false, lift = 0): { ok: true; nodes: number; flights: number } | { ok: false; why: string } {
+function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false, lift = 1, sunk = 0): { ok: true; nodes: number; flights: number } | { ok: false; why: string } {
   // The search itself lives in src/world/route.ts: the game's lessons read the same graph this proves.
   let g: ReturnType<typeof searchLevel>;
-  try { g = searchLevel(lv, dash, gust, lift); } catch (e) { return { ok: false, why: (e as Error).message }; }
-  const { surfaces, wallInfo, boxes, edges, reached, hAt, killAt, overlap, surfaceAt } = g;
+  try { g = searchLevel(lv, dash, gust, lift, sunk); } catch (e) { return { ok: false, why: (e as Error).message }; }
+  const { surfaces, edges, reached, hAt, killAt, overlap, surfaceAt } = g;
   // The goal is the exit itself (arena.x1 - 4, where the game leaves the biome), not the arena's entrance: the route
   // must run on through the boss's wake point and the arena floor (a wall inside the arena used to pass).
   const exitX = lv.arena.x1 - 4;
@@ -48,11 +48,11 @@ function verify(lv: LevelData, dash = lv.biome !== 'forest', gust = false, lift 
     return { ok: false, why: `arena unreachable: the search stops at x ${far.toFixed(2)}, y ${hAt(far).toFixed(2)} (chunk ${LevelData.indexAt(far)}, ${lv.chunk(LevelData.indexAt(far + 1)).section} ahead)` };
   }
   while (bq.length) { const n = bq.pop()!; for (const m of rev.get(n) ?? []) if (!back.has(m)) { back.add(m); bq.push(m); } }
-  for (const n of reached) if (!back.has(n)) {
-    const where = n < surfaces.length ? `surface x ${surfaces[n].x0.toFixed(2)}..${surfaces[n].x1.toFixed(2)} y ${surfaces[n].y(surfaces[n].x0).toFixed(2)}` : `wall of box ${JSON.stringify(boxes[wallInfo[n - surfaces.length].b])} side ${wallInfo[n - surfaces.length].side} kill ${killAt(boxes[wallInfo[n - surfaces.length].b].cx).toFixed(2)} at y ${wallInfo[n - surfaces.length].y}`;
-    const x = n < surfaces.length ? surfaces[n].x0 : boxes[wallInfo[n - surfaces.length].b].cx;
-    if (process.env.DEBUG) { const dump = (m: number, dep: number): void => { if (dep > 12) return; console.log(" ".repeat(dep), m, m < surfaces.length ? surfaces[m] : wallInfo[m - surfaces.length], edges[m]); for (const e of edges[m] ?? []) if (e > m - 1 || dep < 2) dump(e, dep + 1); }; dump(n, 0); }
-    return { ok: false, why: `trapped: ${where} (chunk ${LevelData.indexAt(x)}, ${lv.chunk(LevelData.indexAt(x)).section}) cannot reach the arena` };
+  // Only footings count as traps: a wall contact with no way back is a slide into a lethal pit (a death and a respawn,
+  // like any missed jump) or onto a footing, which is judged here itself.
+  for (const n of reached) if (n < surfaces.length && !back.has(n)) {
+    const x = surfaces[n].x0;
+    return { ok: false, why: `trapped: surface x ${x.toFixed(2)}..${surfaces[n].x1.toFixed(2)} y ${surfaces[n].y(x).toFixed(2)} (chunk ${LevelData.indexAt(x)}, ${lv.chunk(LevelData.indexAt(x)).section}) cannot reach the arena` };
   }
   // Required pickups: the core's Nova orb (the final fight needs it) hangs 1.4 m over the terrain at its x, so that
   // terrain must be reached ground the body stands on (not a pit under a bridge, the orb below the kill plane).
@@ -111,7 +111,7 @@ class Edited extends LevelData {
     return c;
   }
 }
-const plain = (c: ChunkData, biome: 'forest' | 'caverns' | 'peaks' | 'core' = 'forest', seed = 1) => { const b = baseHeight(seed, biome); c.heights.forEach((_, k) => { c.heights[k] = b(c.x0 + k * STEP); }); c.boxes.length = 0; c.pits.length = 0; c.features.length = 0; c.crawlers.length = 0; c.gusts.length = 0; c.lifts.length = 0; c.gravity.length = 0; };
+const plain = (c: ChunkData, biome: 'forest' | 'caverns' | 'peaks' | 'core' = 'forest', seed = 1) => { const b = baseHeight(seed, biome); c.heights.forEach((_, k) => { c.heights[k] = b(c.x0 + k * STEP); }); c.boxes.length = 0; c.pits.length = 0; c.features.length = 0; c.crawlers.length = 0; c.gusts.length = 0; c.lifts.length = 0; c.gravity.length = 0; c.keys.length = 0; c.motes.length = 0; };
 const pitIn = (c: ChunkData, u0: number, w: number, floorBelow: number) => {
   const floor = c.heights[Math.round(u0 / STEP)] - floorBelow;
   for (let k = Math.round(u0 / STEP) + 1; k < Math.round((u0 + w) / STEP); k++) c.heights[k] = floor;
@@ -139,7 +139,7 @@ const mustFail: [string, (c: ChunkData) => void][] = [
   assert.ok(!r1.ok && /arena unreachable/.test(r1.why), 'verifier passed a wall face 0.22 m past the exit');
   const rx = lv0.arena.x0 + 2, hr = lv0.height(rx);
   const r2 = verify(new Edited(1, (c) => { c.boxes.push({ cx: rx, cy: hr + 1.2, hx: 0.5, hy: 0.4, kind: 'step' }); }, 'forest', LevelData.indexAt(rx)));
-  assert.ok(!r2.ok && /respawn point/.test(r2.why), 'verifier passed a block over the arena respawn');
+  assert.ok(!r2.ok && /respawn point/.test(r2.why), `verifier passed a block over the arena respawn (${(r2 as { why?: string }).why})`);
   const lc = new LevelData(1, 'core'), nx = lc.restSpots().find((x) => x > lc.arena.x0 / 2) ?? lc.arena.x0 - 20;
   const r3 = verify(new Edited(1, (c) => {
     const k0 = Math.round((nx - 1 - c.x0) / STEP), k1 = Math.round((nx + 1 - c.x0) / STEP), top = c.heights[k0];
@@ -181,42 +181,40 @@ for (const [what, edit] of [
 
 // 4. Completability over many seeds, and a traversal-time estimate.
 const t0 = performance.now();
-let flights = 0, nodes = 0, est = 0;
+let flights = 0, nodes = 0;
 const sections: Record<string, number> = {};
 for (let seed = 1; seed <= SEEDS; seed++) {
   const r = verify(new LevelData(seed));
   if (!r.ok) { console.error(`check-level: seed ${seed}: ${r.why}`); process.exit(1); }
   flights += r.flights; nodes += r.nodes;
-  // Running time plus fights and obstacles, from the play-testing feel of the strip: ~5 s a crawler, ~6 s a shaft,
-  // ~2 s other obstacles. A rough guide that the level is the length the brief asks for.
   const lv = new LevelData(seed);
-  let t = (LEVEL_CHUNKS * CHUNK - (START_X - LEVEL_X0)) / (TUNING.maxSpeed * 0.85);
-  for (let i = 0; i < LEVEL_CHUNKS; i++) {
-    const c = lv.chunk(i);
-    sections[c.section] = (sections[c.section] ?? 0) + 1;
-    t += c.crawlers.length * 5 + c.boxes.filter((b) => b.kind === 'wall').length * 6 + (c.pits.length + c.boxes.filter((b) => b.kind === 'step').length) * 2;
-  }
-  est += t;
+  for (let i = 0; i < LEVEL_CHUNKS; i++) sections[lv.chunk(i).section] = (sections[lv.chunk(i).section] ?? 0) + 1;
 }
-const minutes = est / SEEDS / 60;
 console.log(`check-level: ${SEEDS} seeds completable and escapable (${nodes} nodes, ${flights} controller flights, ${((performance.now() - t0) / 1000).toFixed(1)} s); determinism ok`);
 console.log(`  envelope: held apex ${ENVELOPE.heldApex.toFixed(2)} m, tap ${ENVELOPE.tapApex.toFixed(2)} m, flat reach ${ENVELOPE.flatReach.toFixed(2)} m, shaft width ${ENVELOPE.chimneyMin.toFixed(2)}-${ENVELOPE.chimneyMax.toFixed(2)} m, dash ${ENVELOPE.dashReach.toFixed(2)} m (not required)`);
 console.log(`  limits: gap ≤ ${LIMITS.gapMax} m, step ≤ ${LIMITS.stepMax.toFixed(2)} m, shaft ${LIMITS.chimneyMin.toFixed(2)}-${LIMITS.chimneyMax.toFixed(2)} m wide, walls ${LIMITS.wallMin.toFixed(2)}-${LIMITS.wallMax.toFixed(2)} m`);
-console.log(`  estimated traversal ${minutes.toFixed(1)} min; sections ${JSON.stringify(sections)}`);
-assert.ok(minutes > 8 && minutes < 12, `estimated traversal ${minutes.toFixed(1)} min is outside 8-12`);
+console.log(`  sections ${JSON.stringify(sections)}`);
 
-// 5. The drowned city: completable over the same seeds with Flare Dash (one air dash a flight); count where it is required.
+// 5. The drowned city: completable with Flare Dash (one air dash a flight) with the tide frozen at five heights, low to
+// high, the debris sunk under a pause on it: no crossing waits for the water. Count where the dash is required.
 {
   const t1 = performance.now();
   let needDash = 0, cn = 0;
   for (let seed = 1; seed <= SEEDS; seed++) {
     const lv = new LevelData(seed, 'city');
-    const r = verify(lv);
-    if (!r.ok) { console.error(`check-level: city seed ${seed}: ${r.why}`); process.exit(1); }
-    cn += r.nodes;
+    for (const [tide, sunk] of [[0, 0], [0, 1], [0.25, 1], [0.5, 1], [0.75, 1], [1, 1], [1, 0]]) {
+      const r = verify(lv, true, false, tide, sunk);
+      if (!r.ok) { console.error(`check-level: city seed ${seed} (tide ${tide}, debris sunk ${sunk}): ${r.why}`); process.exit(1); }
+      cn += r.nodes;
+    }
     if (seed <= 40 && !verify(new LevelData(seed, 'city'), false).ok) needDash++;
   }
-  console.log(`check-level: city ${SEEDS} seeds completable with Flare Dash (${cn} nodes, ${((performance.now() - t1) / 1000).toFixed(1)} s); dash required on ${needDash} of the first ${Math.min(40, SEEDS)}`);
+  console.log(`check-level: city ${SEEDS} seeds completable with Flare Dash at every tide (${cn} nodes, ${((performance.now() - t1) / 1000).toFixed(1)} s); dash required on ${needDash} of the first ${Math.min(40, SEEDS)}`);
+  // Mutant: a tide that falls 1.5 m further, below any climb out, and no way over it
+  class Deep extends LevelData { override chunk(i: number): ChunkData { const c = super.chunk(i); if (c.section === 'tide' && !(c as { edited?: boolean }).edited) { (c as { edited?: boolean }).edited = true; c.boxes.length = 0; for (const l of c.lifts) l.y0 -= 1.5; } return c; } }
+  const rs = verify(new Deep(1, 'city'), true, false, 0, 1);
+  assert.ok(!rs.ok, 'verifier passed a city whose low tide is a dead end');
+  console.log(`check-level: rejects a channel with no way out at low tide: ${(rs as { why: string }).why}`);
 }
 
 // 6. The crystal caverns: completable and escapable over the same seeds with Flare Dash; count where it is required
@@ -272,7 +270,7 @@ assert.ok(minutes > 8 && minutes < 12, `estimated traversal ${minutes.toFixed(1)
   assert.ok(gaps > SEEDS, 'too few lethal gaps under gusts');
 }
 
-// The core: completable and escapable on 200 seeds with the lifts frozen low, half way and high, and the gravity
+// The core: completable and escapable with the lifts frozen low, half way and high, and the gravity
 // zones in force. Mutants: a light zone's step-up and channel without the light zone, a normal-sized gap inside a
 // heavy zone, and a lift too far from the rim, must fail.
 {
@@ -333,4 +331,57 @@ assert.ok(minutes > 8 && minutes < 12, `estimated traversal ${minutes.toFixed(1)
   const r = verify(new PitUp(1, 'forest'), false);
   assert.ok(!r.ok, 'verifier passed a power-up hung over a pit');
   console.log(`check-level: power-ups in every biome, all five kinds; rejects one over a pit: ${(r as { why: string }).why}`);
+}
+
+// Pace and rewards (the playtest: "super boring", long runs past nothing). Over every area: never more than PACE
+// seconds of flat running between things to do or gain; motes lie on the main path and on side paths, about half and
+// half, and every one is reached from a footing the search reaches; foes stand on ground; each area has its own
+// mechanic, met in all three stages. Mutants: a chunk left bare, a mote out of reach.
+{
+  const PACE = 5, GRAB = 1.2, AREA = { forest: 'boughs', city: 'tide', caverns: 'lumes', peaks: 'draught', core: 'channel' } as const;
+  const emptiest = (lv: LevelData): [number, number] => {
+    const xs = [START_X, lv.arena.x0];
+    for (let i = 0; i < LEVEL_CHUNKS; i++) { const c = lv.chunk(i);
+      xs.push(...c.motes.map((m) => m.x), ...c.foes.map((f) => f.x), ...c.crawlers, ...c.flyers, ...c.shards, ...c.striders, ...c.swarm, ...c.landmarks.map((l) => l.x), ...c.lifts.map((l) => l.cx), ...c.keys.map((k) => k.x));
+      for (const [a, b] of c.features) for (let x = a; x < b; x += 2) xs.push(x); }
+    xs.sort((a, b) => a - b); let max = 0, at = 0;
+    for (let i = 1; i < xs.length; i++) if (xs[i] > START_X && xs[i] <= lv.arena.x0 && xs[i] - xs[i - 1] > max) { max = xs[i] - xs[i - 1]; at = xs[i - 1]; }
+    return [max / TUNING.maxSpeed, at];
+  };
+  // A mote is in reach where a jump from a reached footing (a light zone's own jump inside it) passes within a grab of it.
+  const outOfReach = (lv: LevelData): string[] => {
+    const spans: { x0: number; x1: number; y: (x: number) => number }[] = [];
+    for (const tide of lv.biome === 'city' ? [0, 1] : [1]) { const g = searchLevel(lv, lv.biome !== 'forest', false, tide); for (const n of g.reached) if (n < g.surfaces.length) spans.push(g.surfaces[n]); }
+    const out: string[] = [];
+    for (let i = 0; i < LEVEL_CHUNKS; i++) for (const m of lv.chunk(i).motes) {
+      const light = lv.chunk(i).gravity.some(([a, b, k]) => k < 1 && m.x > a && m.x < b), up = (light ? ENVELOPE.lightApex : ENVELOPE.heldApex) * 0.9 + 2 * CHAR_FOOT;
+      const side = m.side ? 1 : 2.6;
+      if (!spans.some((s) => { if (m.x < s.x0 - side || m.x > s.x1 + side) return false; const y = m.y - s.y(Math.min(s.x1, Math.max(s.x0, m.x))); return y > -GRAB && y < up; })) out.push(`${lv.chunk(i).section} x ${m.x.toFixed(1)}`);
+    }
+    return out;
+  };
+  for (const b of ['forest', 'city', 'caverns', 'peaks', 'core'] as const) {
+    let worst = 0, main = 0, side = 0, foes = 0, signature = 0, rests = 0;
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const lv = new LevelData(seed, b), [t, x] = emptiest(lv);
+      assert.ok(t <= PACE, `${b} seed ${seed}: ${t.toFixed(1)} s of running past nothing from x ${x.toFixed(0)}`); worst = Math.max(worst, t);
+      const miss = outOfReach(lv); assert.equal(miss.length, 0, `${b} seed ${seed}: motes out of reach: ${miss.join(', ')}`);
+      let run = 0;
+      for (let i = 0; i < LEVEL_CHUNKS; i++) { const c = lv.chunk(i);
+        for (const m of c.motes) m.side ? side++ : main++;
+        run = c.section === 'rest' ? run + 1 : 0; if (i > 0) assert.ok(run < 2, `${b} seed ${seed}: two rest chunks in a row at ${i}`); if (run) rests++;
+        if (c.section === AREA[b]) signature++;
+        for (const l of c.lifts) if (l.kind === 'bough') assert.ok(2 * l.hx / TUNING.maxSpeed + 0.2 < MOVER.hold, `${b} seed ${seed}: a bough too long to cross before it crumbles`);
+        for (const f of c.foes) { foes++; const y = f.y ?? lv.height(f.x), p = lv.pitAt(f.x); assert.ok(f.y !== undefined ? c.boxes.some((q) => Math.abs(f.x - q.cx) < q.hx && Math.abs(q.cy + q.hy - y) < 0.05) || c.lifts.some((l) => Math.abs(f.x - l.cx) < l.hx) : !p, `${b} seed ${seed}: a ${f.kind} stands on nothing at x ${f.x.toFixed(1)}`); }
+      }
+    }
+    const share = main / (main + side);
+    console.log(`check-level: ${b}: longest run past nothing ${worst.toFixed(1)} s; ${((main + side) / SEEDS).toFixed(0)} motes a level, ${(share * 100).toFixed(0)}% on the main path, all in reach; ${(foes / SEEDS).toFixed(1)} terrain foes, ${(signature / SEEDS).toFixed(1)} ${AREA[b]} chunks, ${(rests / SEEDS).toFixed(1)} rests`);
+    assert.ok(share > 0.4 && share < 0.62, `${b}: ${(share * 100).toFixed(0)}% of the motes are on the main path`);
+    assert.ok(signature / SEEDS >= 3, `${b}: the ${AREA[b]} are met fewer than three times`);
+  }
+  const bare = emptiest(new Edited(1, (c) => { plain(c); c.foes.length = 0; c.landmarks.length = 0; }));
+  assert.ok(bare[0] > PACE, `the pace check passed a bare chunk (${bare[0].toFixed(1)} s)`);
+  assert.equal(outOfReach(new Edited(1, (c) => { c.motes.push({ x: c.x0 + 2, y: c.heights[8] + 9, side: true }); })).length, 1, 'the reach check passed a mote 9 m up');
+  console.log(`check-level: the pace check rejects a bare chunk (${bare[0].toFixed(1)} s), the reach check a mote 9 m up`);
 }

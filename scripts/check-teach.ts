@@ -40,29 +40,28 @@ export function walk(seed: number, biome: typeof BIOMES[number], learned: Set<Te
 const SEEDS = Number(process.env.TEACH_SEEDS ?? 12);
 let taught = 0;
 for (let seed = 1; seed <= SEEDS; seed++) { const learned = new Set<Tech>(); for (const b of BIOMES) taught += walk(seed, b, learned); }
-// The review's instances.
-// Review 27: terrain rising through a ledge's top (forest 1993950256, x 106.3) once split the walk there; the search
-// stopped and the level lost every route lesson.
-assert.ok(route(new LevelData(1993950256, 'forest')).some((k) => k.x0 > 100), 'forest 1993950256: the route continues past the ledge at x 106');
-const c1 = route(new LevelData(1, 'caverns'));
-assert.ok(!c1.some((k) => k.tech === 'jumpdash' && k.x0 < 100), `caverns 1: the crystal bridge near x 72 needs no jump-dash: ${JSON.stringify(c1.filter((k) => k.x0 < 100))}`);
-assert.ok(c1.some((k) => k.tech === 'jumpdash' && k.x0 <= 655 && k.x1 >= 657), 'caverns 1: the chasm at 654-658 is a jump-dash');
-const k1 = route(new LevelData(1, 'core')).find((k) => k.x0 < 82 && k.x1 > 70);
-assert.equal(k1?.tech, 'lift', `core 1: the 8.25 m channel near x 73-81 is crossed on the lifts, said ${k1?.tech}`);
-// Review 12's instances: seed 11's city flooded crossing (a long held jump) after a forest with none; seed 6's caverns
-// chasm right after the Prism pickup.
+// Each area's own crossings, as the route sees them over the first seeds: dash chasms ask for the jump-dash, the core's
+// channels for the lifts, the crystal platforms for neither, and no forest crossing needs a dash.
+const techs = (b: typeof BIOMES[number], section: string, seeds = 6): Set<Tech> => {
+  const out = new Set<Tech>();
+  for (let s = 1; s <= seeds; s++) { const lv = new LevelData(s, b); for (const k of route(lv)) if (lv.chunk(LevelData.indexAt((k.x0 + k.x1) / 2)).section === section) out.add(k.tech); }
+  return out;
+};
+for (const b of ['city', 'caverns', 'peaks', 'core'] as const) assert.ok(techs(b, 'chasm').has('jumpdash'), `${b}: no chasm is crossed by a jump-dash`);
+assert.ok(techs('core', 'channel').has('lift') && !techs('core', 'channel').has('jumpdash'), `core: the channels are crossed on their lifts (${[...techs('core', 'channel')].join(', ')})`);
+assert.ok(!techs('caverns', 'lumes').has('jumpdash'), 'caverns: the lit platforms need no jump-dash');
+for (let s = 1; s <= 6; s++) assert.ok(!route(new LevelData(s, 'forest')).some((k) => k.tech === 'jumpdash'), `forest ${s}: a crossing needs the dash`);
+// Review 27: the route runs the whole level, whatever the terrain does under a ledge.
+for (const s of [1993950256, 1, 2, 3]) assert.ok(route(new LevelData(s, 'forest')).some((k) => k.x0 > 600), `forest ${s}: the route stops early`);
+// Review 12: a crossing's lesson outranks a pickup's announcement. Seed and place are found, not fixed.
 {
-  const learned = new Set<Tech>(); walk(11, 'forest', learned);
-  const k = route(new LevelData(11, 'city')).find((c) => c.x0 < 209.75 && c.x1 > 206.5);
-  assert.equal(k?.tech, 'hold', `city 11: the flooded crossing at 206.5-209.75 is a long held jump, said ${k?.tech}`);
-  assert.ok(!learned.has('hold'), 'forest 11 makes no held-jump crossing');
-  let at: string | undefined; walk(11, 'city', learned, (x, l) => { if (x === 206) at = l; });
-  assert.equal(at, CROSS.hold('keyboard'), `city 11 x 206: the held-jump lesson is on screen (says ${at})`);
+  let found = 0;
+  for (let s = 1; s <= 60 && !found; s++) {
+    const lv = new LevelData(s, 'caverns'), k = route(lv).find((q) => q.tech === 'jumpdash'); if (!k) continue;
+    const up = lv.powerUps().find((u) => u.x < k.x0 - 6 && u.x > k.x0 - 30); if (!up) continue;
+    let at: string | undefined; walk(s, 'caverns', new Set<Tech>(['jump', 'hold', 'walljump']), (x, l) => { if (x <= k.x0 - 2) at = l; });
+    assert.equal(at, CROSS.jumpdash('keyboard'), `caverns ${s}: after a ${up.kind} at ${up.x.toFixed(0)}, the jump-dash lesson before x ${k.x0.toFixed(0)} (says ${at})`); found = s;
+  }
+  assert.ok(found, 'no caverns seed has a pickup just before a chasm');
 }
-{
-  const learned = new Set<Tech>(['jump', 'hold', 'walljump']); let at: string | undefined;
-  assert.ok(new LevelData(6, 'caverns').powerUps().some((u) => u.kind === 'prism' && Math.abs(u.x - 342) < 1), 'caverns 6: Prism lies at 342');
-  walk(6, 'caverns', learned, (x, l) => { if (x === 362) at = l; });
-  assert.equal(at, CROSS.jumpdash('keyboard'), `caverns 6 x 362: the jump-dash lesson, not Prism (says ${at})`);
-}
-console.log(`check-teach: ${SEEDS} seeds played forest to core through the HUD's own pick, power-ups and all: ${taught} first crossings of a technique, each taught on screen before it; city 11 hold, caverns 6 jump-dash after Prism; caverns 72 bridge no jump-dash, 654 jump-dash; core 73 lift`);
+console.log(`check-teach: ${SEEDS} seeds played forest to core through the HUD's own pick, power-ups and all: ${taught} first crossings of a technique, each taught on screen before it; chasms teach the jump-dash, channels the lifts`);

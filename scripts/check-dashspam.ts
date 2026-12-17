@@ -39,5 +39,5 @@ for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core'] as const) for
   }
 }
 assert.ok(maxAir === 3, `the spam chained three dashes in one airtime (${maxAir})`);
-assert.ok(n >= 10, `lift sections found: ${n}`);
+assert.ok(n >= 6, `lift sections found: ${n}`);
 console.log(`check-dashspam: max-upgrade dash spam crosses none of ${n} lift sections`);

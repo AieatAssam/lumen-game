@@ -449,7 +449,7 @@ await scenario('r19 major: stopping at any shrine makes it the checkpoint; quit 
 
 await scenario('r23 major 3: once a boss wakes the arena is sealed, and a passive player anywhere inside is hit', {}, async ({ page, ready, pt }) => {
   for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core']) {
-    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=1&r=q5&at=1262`); await ready(); await page.waitForTimeout(1500);
+    await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=1&r=q5&at=814`); await ready(); await page.waitForTimeout(1500);
     const r = await pt(() => {
       const p = window.__lumen.pt, g = p.game, a = p.arena, L = p.level, out = { biome: p.biome, x0: a.x0, x1: a.x1 };
       const idle = { move: 0, jumpPressed: false, jumpHeld: false, attack: false };
@@ -592,7 +592,7 @@ await scenario('r21 major 2: a quit while grounded resumes within 5 m, every 5 m
     await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=${seed}&r=q5`); await ready(); await page.waitForTimeout(400);
     const res = await pt(() => {
       const p = window.__lumen.pt, g = p.game, L = p.level, out = { n: 0, bad: [] };
-      const end = 1330; // past the end wall: arenas sit at the level's far end (review 22: a quit at x=1309)
+      const end = p.resumeMax + 22; // past the end wall
       for (let x = 10; x <= end; x += 5) {
         g.respawn(x); g.x = x; g.phys.teleport(x, L.height(x) + 0.62); g.y = L.height(x) + 0.62; g.phys.contacts = { ...g.phys.contacts, grounded: true };
         const qp = g.quitPoint(), q = qp.x, r = qp.y !== undefined && p.standable(q, qp.y) ? q : p.resumeX(q), ref = Math.min(x, p.resumeMax), dist = Math.abs(r - ref); // past the end wall the quit clamps to it
@@ -613,7 +613,7 @@ await scenario('r25 major: a grounded quit on any surface resumes on it', {}, as
       const out = { n: 0, kinds: {}, bad: [], skip: {} };
       const boxes = [], lifts = [];
       for (let i = 0; i < 80; i++) { let c; try { c = L.chunk(i); } catch { break; } boxes.push(...c.boxes); lifts.push(...c.lifts); }
-      for (let x = 2; x <= 1310; x += 2) {
+      for (let x = 2; x <= p.resumeMax + 2; x += 2) {
         // The surfaces a figure can stand on at x: the ground (outside lethal pits), every box top, a lift deck.
         const tops = [];
         const pit = L.pitAt(x);
@@ -667,7 +667,7 @@ await scenario('r26 major: continue on any surface spawns cleanly (no death, HP 
       for (let i = 0; i < 80; i++) { let c; try { c = L.chunk(i); } catch { break; } boxes.push(...c.boxes); lifts.push(...c.lifts); }
       const W = g.phys.world, C = g.phys.collider, S = C.shape, small = new S.constructor(S.halfHeight, S.radius - 0.06);
       const inside = () => { let hit = false; W.intersectionsWithShape(C.translation(), C.rotation(), small, () => { hit = true; return false; }, undefined, undefined, C); return hit; };
-      for (let x = 2; x <= 1310; x += 2) {
+      for (let x = 2; x <= p.resumeMax + 2; x += 2) {
         const tops = [], pit = L.pitAt(x);
         if (!pit || pit.shallow) tops.push([pit ? 'pool' : 'ground', L.height(x)]);
         for (const b of boxes) if (Math.abs(x - b.cx) < b.hx - 0.2) tops.push([pit ? 'bridge' : 'platform', b.cy + b.hy]);
@@ -879,16 +879,21 @@ await scenario('A6 out-of-level checkpoint', { stored: run({ checkpoint: 1e100, 
   // Review 23: a number outside the range is clamped into it (the biome start only when there is no number at all).
   check('A6: a damaged checkpoint of 1e100 starts at the level start, on the ground (review 24: not the boss arena)', s.x < 60 && s.g && s.d === 0, JSON.stringify(s));
 });
-await scenario('r23 major 1: an old save at x=1309.01 resumes at the end wall, not the biome start', { stored: run({ biome: 'forest', checkpoint: 1309.01, rev: 3 }) }, async ({ page, ready, pt }) => {
+await scenario('old layout: a save from the stretch the levels no longer have resumes at the last rest, and in the arena once the boss is down', { stored: run({ biome: 'forest', checkpoint: 1200, rev: 3, taken: ['m238.10', 'm709.53'], motes: 2, total: 2 }) }, async ({ page, ready, pt }) => {
   await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(1500);
-  const s = await pt(() => ({ x: window.__lumen.pt.game.x, g: window.__lumen.pt.game.move.grounded }));
-  check('r23 major 1: the stored x=1309.01 resumes within 10 m of the end of the range, grounded', s.x > 1298 && s.x <= 1308.01 && s.g, JSON.stringify(s));
+  const s = await pt(() => { const p = window.__lumen.pt; return { x: p.game.x, g: p.game.move.grounded, rest: p.level.restSpots().at(-1), total: p.progression.total }; });
+  check('old layout: x=1200 resumes at the last rest, grounded, its motes kept', Math.abs(s.x - s.rest) < 3 && s.g && s.total === 2, JSON.stringify(s));
+});
+await scenario('old layout: a save past the old arena with the boss down resumes by its shrine', { stored: run({ biome: 'forest', checkpoint: 1290, bossDown: true, powers: ['dash'], shrineX: 1300, rev: 9 }) }, async ({ page, ready, pt }) => {
+  await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(1500);
+  const s = await pt(() => { const p = window.__lumen.pt; return { x: p.game.x, g: p.game.move.grounded, x0: p.arena.x0, x1: p.arena.x1, sh: p.shrines.map((q) => q.x) }; });
+  check('old layout: boss down at x=1290 resumes in the arena, every shrine inside the level', s.x > s.x0 && s.x < s.x1 && s.g && s.sh.every((x) => x < s.x1), JSON.stringify(s));
 });
 await scenario('r23 major 1b: every biome clamps stale positions', {}, async ({ page, ready, pt }) => {
   for (const biome of ['forest', 'caverns', 'city', 'peaks', 'core']) {
     await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=1&r=q5`); await ready(); await page.waitForTimeout(400);
-    const r = await pt(() => { const p = window.__lumen.pt; const far = (v) => v > p.resumeMax + 8 || v < -38; return [1309.01, 1314, 1320, 5000, -40, -1e9, 1e100, 640.5].map((v) => { const x = p.resumeX(v), c = Math.min(p.resumeMax, Math.max(-30, v)); return { v, x: +x.toFixed(2), ok: p.resumeOK(x) && (far(v) ? x < 60 : Math.abs(x - c) <= 64 && !(v > 100 && x < 50)) }; }); });
-    check(`r23 major 1 ${biome}: stale positions just past the range clamp in; damaged ones far outside start at the start`, r.every((e) => e.ok), JSON.stringify(r.filter((e) => !e.ok)));
+    const r = await pt(() => { const p = window.__lumen.pt, L = p.level, rest = L.restSpots().at(-1); return [861.2, 866, 1309.01, 1314, 5000, -40, -1e9, 1e100, 640.5, 200, 300.25, 455].map((v) => { const x = p.resumeX(v), c = Math.min(p.resumeMax, Math.max(-30, v)); return { v, x: +x.toFixed(2), ok: p.resumeOK(x) && p.standable(x, L.height(x) + 0.62) && (v > 868 && v < 1400 ? Math.abs(x - rest) < 3 : v >= 1400 || v < -38 ? x < 60 : Math.abs(x - c) <= 64) }; }); });
+    check(`r23 major 1 ${biome}: stale positions land on footing in the level; damaged ones start at the start`, r.every((e) => e.ok), JSON.stringify(r.filter((e) => !e.ok)));
   }
 });
 

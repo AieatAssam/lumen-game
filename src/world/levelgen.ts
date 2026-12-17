@@ -240,8 +240,8 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
   flatten(A, B, PAD, L);
   const gap = (max = LIMITS.gapMax) => snap(LIMITS.gapMin + 0.25 + (max - LIMITS.gapMin - 0.25) * Math.min(1, hard * range(rng, 0.8, 1.15)));
   const solid = (u: number, w: number, h: number, kind: BoxKind = 'step', deep = 2) => { c.boxes.push(box(x0 + u, x0 + u + w, L - deep, L + h, kind)); };
-  /** A block standing on the ground: crawlers keep clear of it. */
-  const block = (u: number, w: number, h: number) => { solid(u, w, Math.min(h, minIn(u - 1.5, u) - L + LIMITS.stepMax)); feature(u, u + w); };
+  /** A block standing h over the ground in front of it: crawlers keep clear of it. */
+  const block = (u: number, w: number, h: number): number => { h = Math.min(h, h + minIn(u - 1.5, u) - L); solid(u, w, h); feature(u, u + w); return h; };
   const slab = (u: number, w: number, h: number, kind: BoxKind = 'perch') => { c.boxes.push(box(x0 + u, x0 + u + w, L + h - (kind === 'perch' ? 0.35 : 0.5), L + h, kind)); };
   /** A lethal pit: bare in the forest, the caverns and the peaks, flooded in the city, molten in the core. */
   const pit = (u0: number, w: number) => {
@@ -275,14 +275,15 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
   /** So the main path's footings under one stay this low (a held jump from them just clears it). */
   const LOW = HIGH - LIFT_THICK - ENVELOPE.heldApex - 2 * CHAR_FOOT - 0.02;
   const highPath = (u: number, n: number, kind?: MoverKind): number => {
-    block(u, 1.75, 1.4);
-    slab(u + 2.5, 1.75, 3);
-    let v = u + 2.5 + 1.75 + 1;
+    // Where the ground comes up from below, the block stands lower and the climb takes its height back over more perches.
+    let h = Math.min(3, block(u, 1.75, 1.4) + 1.6), v = u + 2.5 + 1.75 + 1;
+    slab(u + 2.5, 1.75, h);
     for (let i = 0; i < n; i++) {
       const w = snap(range(rng, 1.75, 2.25));
       if (v + w > CHUNK - 1) break;
-      if (kind && i > 0) mover(kind, v, w, HIGH, HIGH); else slab(v, w, HIGH);
-      if (i > 0) mote(v + w / 2, HIGH, true);
+      h = Math.min(HIGH, h + 1.75);
+      if (kind && i > 0) mover(kind, v, w, h, h); else slab(v, w, h);
+      if (i > 0) mote(v + w / 2, h, true);
       v = snap(v + w + LIMITS.gapMax + (LIMITS.hardGap - LIMITS.gapMax) * hard * rng());
     }
     return v;
@@ -315,7 +316,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
       mote(u0 + 0.75, 1.2); mote(P[n - 1][0] + P[n - 1][1] / 2, P[n - 1][2]);
       highPath(1.75, gale ? 3 : 4);
       if (gale) c.gusts.push([x0 + u0 - 3, x0 + Math.min(B, u + 2)]);
-      if (hard > 0.4) foe(Math.min(u + 1.5, B));
+      if (hard > 0.4) foe(Math.min(CHUNK - 1, u + 1.5));
       break;
     }
     case 'trench': {
@@ -327,7 +328,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
       for (const b of c.boxes) if (b.cy + b.hy > L - 0.1) { const top = b.cy + b.hy; b.hy = 0.3; b.cy = top - 0.3; b.kind = 'perch'; }
       mote(5.5);
       mote(u0 + 4, -TRENCH, true); mote(u0 + 10, -TRENCH, true);
-      foe(u0 + 7, -TRENCH);
+      foe(u0 + 7);
       break;
     }
     case 'towers': {
@@ -342,7 +343,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
       mote(11 + g1 / 2, h2 + 0.6); mote(u2 + w2 + g2 / 2, h3 + 0.5);
       // The high way starts back over the first step, clear of the jumps below it.
       slab(4.75, 1.75, h2 + 1.9); mote(5.6, h2 + 1.9, true);
-      slab(8.25, 1.75, h2 + 3.7); slab(u2 + 0.5, 1.75, h3 + 4.2); mote(u2 + 1.4, h3 + 4.2, true);
+      slab(8.25, 1.75, h2 + 3.7); slab(u2, 2.25, h3 + 4.1); mote(u2 + 1.1, h3 + 4.1, true);
       foe(u2 + w2 / 2, h3);
       break;
     }
@@ -358,7 +359,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
       mote(wf - w / 2, 1.6); mote(p + pw / 2, Math.max(0.4, H - 1.6));
       // Over the overhang, back the way you came: lights only the climber sees.
       mote(A + 2, H + 0.8, true); mote(A + 3.5, H + 0.8, true);
-      foe(Math.min(B, p + pw + g2 + 1.5));
+      foe(Math.min(CHUNK - 1, p + pw + g2 + 1.5));
       break;
     }
     case 'tunnel': {
@@ -374,13 +375,14 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
       break;
     }
     case 'chasm': {
-      // A chasm only the dash crosses from the rim, or jump by jump from the high blocks; often a second one after it.
+      // A chasm only the dash crosses, along the ground or up from perch to perch; often a second gap after it.
       const w = snap(range(rng, LIMITS.dashGapMin, LIMITS.dashGapMin + (LIMITS.dashGapMax - LIMITS.dashGapMin) * hard));
       pit(8, w); mote(8 + w / 2, 1.4);
       const e = 8 + w;
       if (hard > 0.35) { const g2 = gap(), g3 = gap(); pit(e + 3.5, g2 + 2 + g3); pillar(e + 3.5 + g2, 2, range(rng, 0.2, 1.1)); mote(e + 4.5 + g2, 1.1); }
       else { block(e + 4, 3, 1.3); mote(e + 5.5, 1.3); }
-      highPath(1.5, 3);
+      let h = Math.min(3, block(1.5, 1.75, 1.4) + 1.6), v = 5.75 + LIMITS.dashGapMin; slab(4, 1.75, h);
+      for (let i = 0; i < 3; i++) { h = Math.min(HIGH, h + (i ? 1.75 : 1.2)); slab(v, 2, h); mote(v + 1, h, true); v += 2 + LIMITS.gapMax; }
       foe(e + 1.75);
       break;
     }
@@ -388,11 +390,11 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
       // A rope bridge in the gale, a jump onto it and off it, and a ledge high over its middle.
       const g1 = LIMITS.gustGapMax, bl = snap(range(rng, 4.5, 6)), u0 = 8;
       pit(u0, g1 + bl + g1);
-      slab(u0 + g1, bl, range(rng, -0.1, 0.4), 'bridge');
+      const deck = range(rng, -0.1, 0.4); slab(u0 + g1, bl, deck, 'bridge');
       c.gusts.push([x0 + u0 - 3, x0 + u0 + 2 * g1 + bl + 3]);
       mote(u0 + g1 + 1.5, 0.4); mote(u0 + g1 + bl - 1, 0.4);
       highPath(1.5, 4);
-      foe(u0 + g1 + bl - 1, 0.4);
+      foe(u0 + g1 + bl - 1, deck);
       break;
     }
     case 'encounter': {
@@ -431,13 +433,13 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
         }
         u = snap(u + gap()); pit(u0, u - u0); for (const [a, t] of P) pillar(a, w, t);
         highPath(1.25, 5, 'bough');
-        foe(Math.min(B, u + 1.5));
+        foe(Math.min(CHUNK - 1, u + 1.5));
       }
       break;
     }
     case 'tide': {
       // The tide: a channel crossed on what floats, up at the rims when it is high and down by the bed when it is low;
-      // the high water reaches the perches, the low bares the causeway and its lights.
+      // the high water reaches the perches, the low bares a step out by the far rim.
       const u0 = 8;
       const cause = (a: number, b: number) => { c.boxes.push(box(x0 + a, x0 + b, L - PIT_DEPTH - 2, L - LIMITS.stepMax, 'step')); };
       if (stage === 0) { // a safe bridge over it all, the rafts riding beside it: watch the water work
@@ -457,7 +459,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
         // Never shut: at low water it is crossed down on the bed, and climbed out of by this step the high tide drowns.
         c.boxes.push(box(x0 + u - 1, x0 + u, L - PIT_DEPTH - 2, L - 1.1, 'step'));
         highPath(1.5, 4);
-        foe(Math.min(B, u + 1.5)); if (stage === 2) foe(5.5);
+        foe(Math.min(CHUNK - 1, u + 1.5)); if (stage === 2) foe(5.5);
       }
       break;
     }
@@ -477,9 +479,9 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
         else mote(u0 + 0.75, 1);
         u = snap(u + gap()); pit(u0, u - u0);
         // The high way: more of the same light, climbing.
-        block(1.75, 1.75, 1.4); slab(4.25, 1.75, 3);
-        let v = 7; for (let i = 0; i < 4; i++) { mover('lume', v, 2, HIGH, HIGH, { group: G }); if (i % 2) mote(v + 1, HIGH, true); v = snap(v + 2 + LIMITS.gapMax); }
-        foe(Math.min(B, u + 1.5));
+        let hh = Math.min(3, block(1.75, 1.75, 1.4) + 1.6); slab(4.25, 1.75, hh);
+        let v = 7; for (let i = 0; i < 4; i++) { hh = Math.min(HIGH, hh + 1.75); mover('lume', v, 2, hh, hh, { group: G }); if (i % 2) mote(v + 1, hh, true); v = snap(v + 2 + LIMITS.gapMax); }
+        foe(Math.min(CHUNK - 1, u + 1.5));
       }
       break;
     }
@@ -511,7 +513,7 @@ export function generateChunk(seed: number, index: number, biome: Biome = 'fores
       pit(u0, e - u0); mote(u0 + G + lw / 2, 0.6);
       highPath(1.5, 4);
       if (stage === 2) c.gravity.push([x0 + 5, x0 + e + 1, GRAVITY.light]);
-      foe(Math.min(B, e + 1.5));
+      foe(Math.min(CHUNK - 1, e + 1.5));
       break;
     }
     case 'heavy': {

@@ -173,7 +173,7 @@ export const DEMOS: Record<string, { startX: number; steps: DemoStep[]; crawlers
     startX: 36, crawlers: [39.5, 43.5],
     steps: [{ to: 0.6, move: 0 }, { to: 0.65, move: 1, dash: true }, { to: 1.6, move: 0 }, { to: 1.65, move: 1, dash: true }, { to: 3.5, move: 0 }],
   },
-  boss: { startX: 1259, steps: [] },
+  boss: { startX: 811, steps: [] },
   motes: { startX: -12, crawlers: [22, 36], steps: [] }, // relights the start brazier, gathers tutorial motes and two crawlers' drops (agent in main.ts) // the boss fight, played by the rule-based agent (bossAgent.ts)
   // Up the tutorial shaft pressing jump alone after the first leap: no direction held (direction-free wall jumps).
   'wall-free': { startX: 55, steps: [{ to: 3.45, move: 1 }, { to: 3.55, move: 1, jump: true }, { to: 3.75, move: 0 }, { to: 3.87, move: 0, jump: true }, { to: 4.17, move: 0 }, { to: 4.29, move: 0, jump: true }, { to: 4.59, move: 0 }, { to: 4.71, move: 0, jump: true }, { to: 5.01, move: 0 }, { to: 5.13, move: 0, jump: true }, { to: 5.43, move: 0 }, { to: 5.55, move: 0, jump: true }, { to: 5.85, move: 0 }, { to: 5.97, move: 0, jump: true }, { to: 6.27, move: 0 }, { to: 6.39, move: 0, jump: true }, { to: 6.69, move: 0 }, { to: 6.81, move: 0, jump: true }, { to: 7.11, move: 0 }, { to: 7.23, move: 0, jump: true }, { to: 7.53, move: 0 }, { to: 7.65, move: 0, jump: true }, { to: 7.95, move: 0 }] },

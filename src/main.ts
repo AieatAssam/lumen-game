@@ -636,10 +636,12 @@ let lastMech: ReturnType<typeof mechNear> = null, mechX = 0;
   }
   function resumeX(x: number): number {
     // Far outside the range is damage, not a stale build's end wall: the start, not the boss arena (review 24).
+    // Levels once ran on to x 1376: a save from that stretch resumes at the last rest before the boss, or, with the boss
+    // already down, in its arena.
+    if (x > RESUME_MAX + 8 && x < 1400) x = saved?.bossDown ? world.level.arena.x0 + 6 : world.level.restSpots().at(-1)!;
     if (!Number.isFinite(x) || x > RESUME_MAX + 8 || x < RESUME_MIN - 8) return safeStart(START_X);
     x = Math.min(RESUME_MAX, Math.max(RESUME_MIN, x));
-    const p = world.level.pitAt(x);
-    if (!p || !!p.shallow || world.level.boxUnder(x, world.level.height(x))) return x;
+    if (standable(world.level, x, world.level.height(x) + CHAR_FOOT)) return x; // a save from another layout may lie in a pit or inside a block
     for (let d = 0.25; d <= 64; d += 0.25) for (const t of [x - d, x + d]) if (resumeInLevel(t) && footOK(t)) return t;
     return x;
   }
@@ -751,7 +753,7 @@ let lastMech: ReturnType<typeof mechNear> = null, mechX = 0;
   let interactKey = false, padY = false;
   on(window, 'keydown', (e) => { if (e.code === 'KeyE' && !e.repeat) interactKey = true; });
   applyBoons(); game.combat.hp = COMBAT.maxHealth; // made before the upgrades set the maximum: start full
-  if (saved && progression.bossDown) { restoreBossDown(); if (biome === 'core') bossDeadT = 0; else { bossDeadT = 15; shrinePlace(progression.shrineX ?? boss.s.x); } } // past the power's announcement: it was made before the save
+  if (saved && progression.bossDown) { restoreBossDown(); if (biome === 'core') bossDeadT = 0; else { bossDeadT = 15; shrinePlace(Math.min(arena.x1 - 5, progression.shrineX ?? boss.s.x)); } } // past the power's announcement: it was made before the save
   // The city follows the forest: its lessons are already learned, only Arc is still to come.
   const seen = new Set<string>(biome !== 'forest' ? ['move', 'jump', 'shortHop', 'wallSlide', 'wallJump', 'ledge', 'attack', 'dash', 'mote', 'shrine', 'upgrade', 'relight', ...(biome === 'caverns' || biome === 'peaks' ? ['arc'] : []), ...(biome === 'peaks' || biome === 'core' ? ['well'] : []), ...(biome === 'core' ? ['arc', 'dilation'] : [])] : []);
   for (const t of progression.techs) seen.add(`tech:${t}`); // techniques crossed with earlier in the run (saved)
@@ -989,6 +991,7 @@ let lastMech: ReturnType<typeof mechNear> = null, mechX = 0;
   // Playtest API: what the in-page agent and the harness read (game state, level data, this biome's boss fighter).
   (window.__lumen as unknown as Record<string, unknown>).pt = {
     game, level: world.level, arena, sealMesh, biome, tier, boss, resumeX, resumeOK: (x: number) => resumeInLevel(x), standable: (x: number, y: number) => standable(world.level, x, y), resumeMax: RESUME_MAX, bossInput, progression, menu, shrines, crawlers, flyers, novaX, novaOrb, live, touch, seed,
+    plan: () => import('./world/plan'), // the route follower the playtest agent plays by, fetched only when asked for
     drop, save, load: playtest.load, events: playtest.events, setTick: (f: ((t: number) => void) | null) => { playtest.tick = f; },
     music, get leaving() { return leaving; }, get techs() { return [...progression.techs]; }, get promptText() { return promptHUD.text; }, get promptRect() { return promptHUD.rect; }, get promptPx() { return promptHUD.px; }, get tierDue() { return tierDue; }, needMissed: () => [...needTimer.missed], crawlerXs: () => crawlers.list.filter((k) => k.s.mode !== 'dead').map((k) => k.x),
     forcePrompt: (t: string) => { promptHUD.forced = t; },
