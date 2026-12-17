@@ -6,7 +6,7 @@ const CSS = `
 .pc-card { position: fixed; left: 50%; top: 33%; transform: translateX(-50%); z-index: 6; width: max-content; max-width: 92vw;
   box-sizing: border-box; padding: 14px 22px 15px; border-radius: 10px; background: rgba(14, 8, 4, 0.84);
   border: 1px solid rgba(255, 190, 120, 0.35); color: #ffe6bf; text-align: center; pointer-events: none;
-  font-family: Georgia, serif; opacity: 0; transition: opacity 0.6s ease; display: none; }
+  font-family: Georgia, serif; opacity: 0; transition: opacity 0.6s ease; }
 .pc-card.on { opacity: 1; }
 @media (orientation: portrait) { .pc-card { top: 47%; } }
 .pc-title { font-size: 26px; font-weight: 600; color: #fff4dc; margin-bottom: 6px; }
@@ -34,6 +34,7 @@ export class PowerCard {
     this.cost = document.createElement('div'); this.cost.className = 'pc-cost';
     this.keys = document.createElement('div'); this.keys.className = 'pc-keys';
     this.el.append(this.title, this.desc, this.cost, this.keys);
+    this.el.style.display = 'none';
     root.appendChild(this.el);
   }
 
