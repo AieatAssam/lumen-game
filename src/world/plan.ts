@@ -49,8 +49,8 @@ function solve(p: Way, lv: LevelData): void {
 }
 
 /** What the follower remembers between ticks. */
-export interface Walker { air: { e: Edge; t: number; wall: boolean; p: Way } | null; back: boolean; why: string; /** The jump was held last tick: a wall kick needs a fresh press. */ held: boolean; best: number }
-export const newWalker = (): Walker => ({ air: null, back: false, why: '', held: false, best: -1e9 });
+export interface Walker { air: { e: Edge; t: number; wall: boolean; p: Way } | null; back: boolean; why: string; /** The jump was held last tick: a wall kick needs a fresh press. */ held: boolean; best: number; /** Ticks of pushing on and going nowhere. */ stuck: number }
+export const newWalker = (): Walker => ({ air: null, back: false, why: '', held: false, best: -1e9, stuck: 0 });
 export interface Steer { move: number; jump: boolean; dash: boolean; attack: boolean }
 
 /** One tick of input. */
@@ -128,5 +128,6 @@ export function follow(plan: Plan, g: Game, lv: LevelData, w: Walker): Steer {
   if (!wait && mv.wall === d && past > -0.6) return start(); // hard against the face it climbs: no run to be had
   if (wait || past > 0.15 || (!fast && -past < ENVELOPE.runUp * (1 - (mv.vx * d / TUNING.maxSpeed) ** 2) - 0.02)) w.back = true;
   if (w.back) { w.why = wait ? 'wait' : 'back up'; if (go(from, 0.1) && !wait) w.back = false; return o; }
-  w.why = 'run up'; o.move = d; return o;
+  w.stuck = Math.abs(mv.vx) < 0.1 ? w.stuck + 1 : 0; // caught on a pit's lip: a hop frees it
+  w.why = 'run up'; o.move = d; o.jump = w.stuck > 12; return o;
 }

@@ -587,16 +587,18 @@ export class LevelData {
     const a = this.chunk(LEVEL_CHUNKS - 1);
     this.arena = { x0: LEVEL_X1 - ARENA_CHUNKS * CHUNK + 10, x1: LEVEL_X1 - 1, floor: a.heights[0] };
   }
-  /** A box (a bridge, a ledge) whose top is under feet at (x, feetY), within 0.3 m. */
+  /** A block the high tide covers deep enough to drown on: footing for now, never a place to come back to. */
+  private drowns(c: ChunkData, b: Box): boolean { return c.pits.some((p) => !!p.tidal && b.cx > p.x0 && b.cx < p.x1 && b.cy + b.hy < p.water! - WATER_KILL); }
+  /** A box (a bridge, a ledge) whose top is under feet at (x, feetY), within 0.3 m, and stays above the tide. */
   boxUnder(x: number, feetY: number): boolean {
     const i = Math.floor((x - LEVEL_X0) / CHUNK);
-    for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < LEVEL_CHUNKS && this.chunk(j).boxes.some((b) => Math.abs(x - b.cx) < b.hx && Math.abs(feetY - (b.cy + b.hy)) < 0.3)) return true;
+    for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < LEVEL_CHUNKS && this.chunk(j).boxes.some((b) => Math.abs(x - b.cx) < b.hx && Math.abs(feetY - (b.cy + b.hy)) < 0.3 && !this.drowns(this.chunk(j), b))) return true;
     return false;
   }
-  /** A box whose top lies at or below feetY (within 0.3 m above) at x: something to land on. */
+  /** A box whose top lies at or below feetY (within 0.3 m above) at x: something to land on, above the tide. */
   boxBelow(x: number, feetY: number): boolean {
     const i = Math.floor((x - LEVEL_X0) / CHUNK);
-    for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < LEVEL_CHUNKS && this.chunk(j).boxes.some((b) => Math.abs(x - b.cx) < b.hx && b.cy + b.hy <= feetY + 0.3)) return true;
+    for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < LEVEL_CHUNKS && this.chunk(j).boxes.some((b) => Math.abs(x - b.cx) < b.hx && b.cy + b.hy <= feetY + 0.3 && !this.drowns(this.chunk(j), b))) return true;
     return false;
   }
   /** The pit (gap, water or lava) whose span holds x, if any. */

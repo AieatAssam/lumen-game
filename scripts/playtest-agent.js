@@ -98,10 +98,12 @@
     const steady = A.retry >= 3; // dying again and again in one place: the style's noise drops until past it
     if (g.dashUnlocked && style === 'rusher' && !steady && firm && o.right && rnd() < 0.02) tap(K.dash); // a rusher dashes along the flat
     // Clumsy: late reactions and random noise.
-    if (style === 'clumsy' && !steady) { if (rnd() < 0.08) o.jump = !o.jump; if (rnd() < 0.05) { o.right = false; o.left = rnd() < 0.5; } }
+    if (style === 'clumsy' && !steady) { // a wrong thumb for a fifth of a second, every two seconds or so
+      if (!(A.slip > 0) && rnd() < 0.008) { A.slip = 12; A.slipJump = rnd() < 0.6; A.slipLeft = rnd() < 0.5; }
+      if (A.slip > 0) { A.slip--; if (A.slipJump) o.jump = !o.jump; else { o.right = false; o.left = A.slipLeft; } } }
     // Masher: everything, all the time, and pauses at awkward moments.
     if (style === 'masher' && !steady) { // dying again and again in one place: it calms down until past it, as the clumsy player does
-      for (const a of ['attack', 'dash', 'arc', 'well', 'time', 'nova']) if (rnd() < 0.06) tap(K[a]);
+      for (const a of ['attack', 'dash', 'arc', 'well', 'time', 'nova']) if (rnd() < (a === 'dash' ? 0.004 : 0.06)) tap(K[a]);
       if (rnd() < 0.001 || (pt.leaving && pt.veil > 0.2 && rnd() < 0.05) || (g.combat.hp <= 0 && rnd() < 0.2)) { tap(K.pause); A.pauseT = performance.now() + 500 + rnd() * 2000; } // 0.5-2.5 s of wall time, whatever the frame rate
     }
     out(o);
@@ -130,7 +132,7 @@
   function frame() {
     requestAnimationFrame(frame);
     const pt = window.__lumen?.pt; if (!pt || !window.__lumen.ready) return;
-    if (!pt.game.__ptHooked) { pt.game.__ptHooked = true; A = fresh(); pt.setTick(tick); pt.plan().then((m) => { follow = m; }); } // a new biome build: a new run of the route
+    if (!pt.game.__ptHooked) { pt.game.__ptHooked = true; for (const c of [...held]) key(c, false); /* a key held through the handoff is unknown to the new build */ A = fresh(); pt.setTick(tick); pt.plan().then((m) => { follow = m; }); } // a new biome build: a new run of the route
     const s = window.__lumen.screen();
     for (const c of taps) key(c, false); taps = [];
     if (!s) return;

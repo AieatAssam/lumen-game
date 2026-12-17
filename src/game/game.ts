@@ -553,7 +553,7 @@ export class Game {
   groundUnder(x: number, y: number): boolean {
     const p = this.ground.level.pitAt(x), feet = y - CHAR_FOOT;
     if (!p || p.shallow) return feet > this.ground.level.killY(x);
-    return this.ground.level.boxBelow(x, feet) || this.lifts.some((L) => Math.abs(L.l.cx - x) < L.l.hx && L.top <= feet + 0.3);
+    return this.ground.level.boxBelow(x, feet) || this.lifts.some((L) => L.on && ((L.l.kind ?? 'lift') === 'lift' || L.l.kind === 'raft') && Math.abs(L.l.cx - x) < L.l.hx && L.top <= feet + 0.3); // never on what gives way
   }
 
   /** A fall into a pit: same as dying in a fight, except that Phoenix sets the figure back on the last ground it stood on. */

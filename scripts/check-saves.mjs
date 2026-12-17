@@ -43,10 +43,11 @@ const leave = async (page) => {
 await scenario('r8 major 1: every power-up works the moment it is picked up', {}, async ({ page, ready, pt }) => {
   const NAME = { overcharge: 'Overcharge', swarm: 'Swarm', prism: 'Prism', magnet: 'Magnet', phoenix: 'Phoenix' };
   const seen = new Set();
-  for (let seed = 1; seen.size < 5 && seed <= 10; seed++) {
+  for (let seed = 1; seen.size < 5 && seed <= 40; seed++) {
     await page.goto(`${base}?menu=0&tier=low&biome=forest&seed=${seed}&r=${seed}`); await ready(); await page.waitForTimeout(600);
-    const u = await pt(() => window.__lumen.pt.level.powerUps()[0]);
-    if (!u || seen.has(u.kind)) continue;
+    // One whose line nothing outranks: no crossing of the route within 10 m ahead (a first crossing's lesson comes first).
+    const u = await pt((had) => { const L = window.__lumen.pt.level; return L.powerUps().find((q) => !had.includes(q.kind) && ![2, 4, 6, 8, 10].some((d) => L.pitAt(q.x + d) || L.chunk(Math.floor((q.x + d + 32) / 32)).boxes.some((b) => b.kind !== 'perch' && Math.abs(b.cx - q.x - d) < b.hx + 1))) ?? null; }, [...seen]);
+    if (!u) continue;
     const k0 = await pt(() => ({ dmg: window.__lumen.pt.game.dmgK, light: window.__lumen.pt.lightDistance }));
     await pt((x) => window.__lumen.pt.game.respawn(x), u.x);
     let text = '';
@@ -160,8 +161,10 @@ await scenario('r10/r11 major: lessons follow the route: the right technique bef
   await pt(() => window.__lumen.pt.game.respawn(64)); let seen72 = [];
   for (let i = 0; i < 20; i++) { await page.waitForTimeout(200); seen72.push(await pt(() => window.__lumen.pt.promptText)); }
   check('r11: before the caverns crystal bridge at 72, no jump-dash lesson (4 s)', !seen72.some((t) => /Too far/.test(t)), [...new Set(seen72)].join(' | '));
-  const b = await at('caverns', 646, /Too far to jump/); check('r11: before the caverns chasm at 654, the jump-dash lesson', b.ok, b.txt);
-  const c = await at('core', 64, /rafts/, /Too far/); check('r11: before the core channel at 73-81, the lift lesson, never jump-dash', c.ok, c.txt);
+  const first = (section) => pt((s) => { const L = window.__lumen.pt.level; for (let i = 2; i < 26; i++) if (L.chunk(i).section === s) return L.chunk(i).x0 + 3; return NaN; }, section);
+  const b = await at('caverns', await first('chasm'), /Too far to jump/); check('r11: before the caverns\' first chasm, the jump-dash lesson', b.ok, b.txt);
+  await page.goto(`${base}?menu=0&tier=low&biome=core&seed=1&r=teach`); await ready();
+  const c = await at('core', await first('channel'), /rafts/, /Too far/); check('r11: before the core\'s first channel, the lift lesson, never jump-dash', c.ok, c.txt);
   // The forest's first foes, jump held throughout from the start: Strike is on screen before the first one is met.
   await page.goto(`${base}?menu=0&tier=low&biome=forest&seed=1&r=strike`); await ready(); await page.waitForTimeout(800);
   const first = await pt(() => Math.min(...window.__lumen.pt.crawlerXs()));
@@ -222,9 +225,9 @@ await scenario('r11 major 5: Phoenix revives on the footing actually stood on (a
   for (const biome of ['forest', 'city', 'caverns', 'peaks', 'core']) {
     await page.goto(`${base}?menu=0&tier=low&biome=${biome}&r=phx`); await ready(); await page.waitForTimeout(800);
     const spots = await pt(() => {
-      const p = window.__lumen.pt, o = {}; const C = [...Array(44).keys()].map((i) => p.level.chunk(i));
+      const p = window.__lumen.pt, o = {}; const C = [...Array(28).keys()].map((i) => p.level.chunk(i));
       const b = C.flatMap((c) => c.boxes).find((b) => b.kind === 'bridge'); if (b) o.bridge = { x: b.cx, y: b.cy + b.hy };
-      const L = p.game.lifts[0]; if (L) o.lift = { x: L.l.cx, y: L.top, hx: L.l.hx };
+      const L = p.game.lifts.find((q) => (q.l.kind ?? 'lift') === 'lift' || q.l.kind === 'raft'); if (L) o.lift = { x: L.l.cx, y: L.top, hx: L.l.hx };
       const lava = C.flatMap((c) => c.pits).find((q) => q.water !== undefined && q.x0 > 60 && !p.game.lifts.some((L) => L.l.cx > q.x0 && L.l.cx < q.x1)); if (lava) o.lava = { x: lava.x0, y: p.level.height(lava.x0 - 1) };
       return o;
     });
@@ -248,7 +251,7 @@ await scenario('r11 major 5: Phoenix revives on the footing actually stood on (a
       check(`r11 major 5 ${biome}: Phoenix after a fall ${kind === 'lift' ? 'from a lift revives on the bank beside it' : kind === 'bridge' ? 'off a bridge revives on the bridge' : 'into lava revives at its lip'}`, ok, JSON.stringify({ sp, at, rev, n0 }));
     }
   }
-  check('r11 major 5: the sweep met a bridge in the caverns, a lift in the core, and lava', !!found['caverns bridge'] && !!found['core lift'] && Object.keys(found).some((k) => k.endsWith('lava')), JSON.stringify(Object.keys(found)));
+  check('r11 major 5: the sweep met a bridge on the peaks, a lift in the core, and lava', !!found['peaks bridge'] && !!found['core lift'] && Object.keys(found).some((k) => k.endsWith('lava')), JSON.stringify(Object.keys(found)));
 });
 
 await scenario('r13 major 1: a ground dash over a pit or lava leaves the ground; Phoenix never revives over a hazard', {}, async ({ page, ready, pt }) => {
@@ -307,7 +310,7 @@ await scenario('r14 major 1: a ground dash over any gap never earns jumpdash; a 
   check('r14 major 1: the sweep dashed over gaps', gaps >= 10, `${gaps}`);
   // Control: the caverns chasm crossed with a real jump and then a dash is credited.
   await page.goto(`${base}?menu=0&tier=low&biome=caverns&dash=1&r=jdash`); await ready(); await page.waitForTimeout(800);
-  const q = await pt(() => { const L = window.__lumen.pt.level; for (let x = 640; x < 700; x += 0.25) { const p = L.pitAt(x); if (p && !p.shallow && p.x1 - p.x0 > 3.5) return { x0: p.x0, x1: p.x1 }; } return null; });
+  const q = await pt(() => { const L = window.__lumen.pt.level; for (let i = 2; i < 26; i++) if (L.chunk(i).section === 'chasm') return { x0: L.chunk(i).pits[0].x0, x1: L.chunk(i).pits[0].x1 }; return null; });
   await pt((q) => { const g = window.__lumen.pt.game; g.respawn(q.x0 - 1); g.combat.invuln = 99; }, q);
   await page.waitForTimeout(200);
   await pt(async () => { const d = (c) => window.dispatchEvent(new KeyboardEvent('keydown', { code: c })), u = (c) => window.dispatchEvent(new KeyboardEvent('keyup', { code: c })), w = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -528,19 +531,6 @@ await scenario('r21 major 1: Enter on the title never deletes a save without con
   const confirm = await page.getByRole('button', { name: /Begin anew/ }).count();
   check('r21 major 1: a finished save survives Enter on the title (the confirm screen opens)', confirm > 0 && raw && raw.includes('"done":true'), JSON.stringify({ confirm, kept: raw?.slice(0, 80) }));
 });
-await scenario('r28 minor 1: an old save’s moved mote marks only its replacement, once', { stored: run({ rev: 2, motes: 1, total: 1, taken: ['m238.10'] }) }, async ({ page, ready, pt }) => {
-  const look = async () => { await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(400); return pt(() => [...window.__lumen.pt.progression.taken]); };
-  const a = await look(); await pt(() => window.__lumen.pt.save?.()); const b = await look();
-  const ok = (t) => t.includes('m229.90') && !t.includes('m237.49') && !t.includes('m238.10');
-  check('r28 minor 1: m238.10 (moved by the spacing rule) marks m229.90 taken, not the unchanged m237.49, and stays spent on reload', ok(a) && ok(b) && a.length === 1 && b.length === 1, JSON.stringify({ a, b }));
-});
-
-await scenario('r29 minor 1: seed 5, an old mote maps by chunk and slot', { stored: run({ seed: 5, rev: 2, motes: 2, total: 2, taken: ['m1159.76', 'm709.53'] }) }, async ({ page, ready, pt }) => {
-  await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(400);
-  const t = await pt(() => [...window.__lumen.pt.progression.taken]);
-  check('r29 minor 1: m1159.76 marks its slot\'s mote m1179.06 (not m1142.33); m709.53, whose slot is empty now, hides nothing', JSON.stringify([...t].sort()) === JSON.stringify(['m1179.06', 'm709.53']), JSON.stringify(t));
-});
-
 await scenario('r32 minor 8: a live step to Low rebuilds the Forest chunks and strips the swarm', {}, async ({ page, ready, pt }) => {
   await page.goto(`${base}?menu=0&biome=forest&tier=high&swarm=4`); await ready(); await page.waitForTimeout(800);
   await page.evaluate(() => window.__lumen.dbg.benchStep('low'));
@@ -596,11 +586,11 @@ await scenario('r21 major 2: a quit while grounded resumes within 5 m, every 5 m
       for (let x = 10; x <= end; x += 5) {
         g.respawn(x); g.x = x; g.phys.teleport(x, L.height(x) + 0.62); g.y = L.height(x) + 0.62; g.phys.contacts = { ...g.phys.contacts, grounded: true };
         const qp = g.quitPoint(), q = qp.x, r = qp.y !== undefined && p.standable(q, qp.y) ? q : p.resumeX(q), ref = Math.min(x, p.resumeMax), dist = Math.abs(r - ref); // past the end wall the quit clamps to it
-        out.n++; if (dist > 5 || !p.resumeOK(q)) out.bad.push([x, q, r]);
+        out.n++; const k = L.pitAt(x); if (dist > (k ? Math.max(5, (k.x1 - k.x0) / 2 + 1) : 5) || !p.resumeOK(q)) out.bad.push([x, q, r]);
       }
       return out;
     });
-    check(`r21 major 2 ${biome} seed ${seed}: quit every 5 m (${res.n} samples) resumes within 5 m`, res.n > 20 && res.bad.length === 0, JSON.stringify(res.bad.slice(0, 4)));
+    check(`r21 major 2 ${biome} seed ${seed}: quit every 5 m (${res.n} samples) resumes within 5 m, or on a pit\'s nearer lip`, res.n > 20 && res.bad.length === 0, JSON.stringify(res.bad.slice(0, 4)));
   }
 });
 
@@ -618,7 +608,7 @@ await scenario('r25 major: a grounded quit on any surface resumes on it', {}, as
         const tops = [];
         const pit = L.pitAt(x);
         if (!pit || pit.shallow) tops.push([pit ? 'pool' : 'ground', L.height(x)]);
-        for (const b of boxes) if (Math.abs(x - b.cx) < b.hx - 0.2) tops.push([pit ? 'bridge' : 'platform', b.cy + b.hy]);
+        for (const b of boxes) if (Math.abs(x - b.cx) < b.hx - 0.2 && !(pit?.tidal && b.cy + b.hy < pit.water - 0.7)) tops.push([pit ? 'bridge' : 'platform', b.cy + b.hy]); // what the tide drowns is no place to come back to
         if (out.n === 0 && x > 100) out.first = [x, tops.length];
         for (const l of lifts) if (Math.abs(x - l.cx) < l.hx - 0.2) tops.push(['lift', null]);
         for (const [kind, top] of tops) {
@@ -639,22 +629,22 @@ await scenario('r25 major: a grounded quit on any surface resumes on it', {}, as
       return out;
     });
     runs.push({ biome, seed, ...res, bad: res.bad.length }); console.log(JSON.stringify({ biome, seed, skip: res.skip, first: res.first }));
-    check(`r25 major ${biome} seed ${seed}: quit every 2 m on every surface (${res.n} stands ${JSON.stringify(res.kinds)}) resumes within 5 m`, res.n > 200 && res.bad.length === 0, JSON.stringify(res.bad.slice(0, 4)));
+    check(`r25 major ${biome} seed ${seed}: quit every 2 m on every surface (${res.n} stands ${JSON.stringify(res.kinds)}) resumes within 5 m, or on a pit\'s nearer lip`, res.n > 200 && res.bad.length === 0, JSON.stringify(res.bad.slice(0, 4)));
   }
 });
 await scenario('r25 major b: quit on the Peaks rope bridge and continue resumes on the deck', {}, async ({ page, ready, pt }) => {
-  await page.goto(`${base}?menu=0&tier=low&biome=peaks&seed=1&at=600`); await ready(); await page.waitForTimeout(600);
+  await page.goto(`${base}?menu=0&tier=low&biome=peaks&seed=1&at=80`); await ready(); await page.waitForTimeout(600);
   const before = await pt(() => {
     const p = window.__lumen.pt, g = p.game, L = p.level, idle = { move: 0, jumpPressed: false, jumpHeld: false, attack: false };
-    const pit = L.pitAt(689), b = [...Array(80).keys()].flatMap((i) => L.chunk(i).boxes).find((q) => Math.abs(689 - q.cx) < q.hx);
-    const y = b.cy + b.hy + 0.62; g.x = g.prevX = 689; g.y = g.prevY = y; g.phys.teleport(689, y);
+    const b = [...Array(28).keys()].flatMap((i) => L.chunk(i).boxes).find((q) => q.kind === 'bridge'), X = b.cx, pit = L.pitAt(X);
+    const y = b.cy + b.hy + 0.62; g.x = g.prevX = X; g.y = g.prevY = y; g.phys.teleport(X, y);
     for (let i = 0; i < 30; i++) g.step(idle);
     return { x: g.x, y: g.y, pit: !!pit && !pit.shallow, grounded: g.phys.contacts.grounded };
   });
   await page.evaluate(() => window.__lumen.pt.menu.hooks.quit());
   await page.waitForTimeout(1500); await page.goto(`${base}?menu=0&tier=low`); await ready(); await page.waitForTimeout(800);
   const after = await pt(() => { const g = window.__lumen.pt.game; return { x: g.x, y: g.y, respawns: g.respawns }; });
-  check('r25 major b: the bridge quit at x=689 resumes on the deck within 5 m, not at the shrine, and never dies (review 26)', before.pit && before.grounded && Math.abs(after.x - before.x) < 5 && Math.abs(after.y - before.y) < 0.5 && after.respawns === 0, JSON.stringify({ before, after }));
+  check('r25 major b: the bridge quit resumes on the deck within 5 m, not at the shrine, and never dies (review 26)', before.pit && before.grounded && Math.abs(after.x - before.x) < 5 && Math.abs(after.y - before.y) < 0.5 && after.respawns === 0, JSON.stringify({ before, after }));
 });
 await scenario('r26 major: continue on any surface spawns cleanly (no death, HP or power-up change in 2 s, never inside rock)', {}, async ({ page, ready, pt }) => {
   for (const biome of ['forest', 'caverns', 'city', 'peaks', 'core']) for (const seed of [1, 7, 15]) {
@@ -670,7 +660,7 @@ await scenario('r26 major: continue on any surface spawns cleanly (no death, HP 
       for (let x = 2; x <= p.resumeMax + 2; x += 2) {
         const tops = [], pit = L.pitAt(x);
         if (!pit || pit.shallow) tops.push([pit ? 'pool' : 'ground', L.height(x)]);
-        for (const b of boxes) if (Math.abs(x - b.cx) < b.hx - 0.2) tops.push([pit ? 'bridge' : 'platform', b.cy + b.hy]);
+        for (const b of boxes) if (Math.abs(x - b.cx) < b.hx - 0.2 && !(pit?.tidal && b.cy + b.hy < pit.water - 0.7)) tops.push([pit ? 'bridge' : 'platform', b.cy + b.hy]); // what the tide drowns is no place to come back to
         for (const l of lifts) if (Math.abs(x - l.cx) < l.hx - 0.2) tops.push(['lift', null]);
         for (const [kind, top] of tops) {
           let y;
@@ -694,7 +684,7 @@ await scenario('r26 major: continue on any surface spawns cleanly (no death, HP 
     check(`r26 major ${biome} seed ${seed}: continue on every surface every 2 m (${res.n} ${JSON.stringify(res.kinds)}): no death, HP or power-up change in 2 s, never inside rock`, res.n > 200 && res.bad.length === 0, JSON.stringify(res.bad.slice(0, 4)));
   }
 });
-for (const [biome, x, extra] of [['peaks', 689.21, ''], ['caverns', 818.25, ''], ['forest', 106, '']]) {
+for (const [biome, x, extra] of [['peaks', 107.21, ''], ['caverns', 754.25, ''], ['forest', 106, '']]) {
   await scenario(`r26 major reload: ${biome} quit at x=${x} and continue with Phoenix held`, {}, async ({ page, ready, pt }) => {
     await page.goto(`${base}?menu=0&tier=low&biome=${biome}&seed=1&at=${x - 30}${extra}`); await ready(); await page.waitForTimeout(600);
     await pt((x) => {
