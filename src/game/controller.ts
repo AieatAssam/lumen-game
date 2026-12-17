@@ -21,7 +21,7 @@ export interface MoveState {
 export interface Events { jump: boolean; wallJump: boolean; land: boolean }
 
 export const TUNING = {
-  maxSpeed: 4.3,
+  maxSpeed: 5.0, // jump reach, and every generator limit, follow from it (envelope.ts)
   accelGround: 17, decelGround: 40,
   accelAir: 28, decelAir: 12,
   gravity: 36, fallMul: 1.85, lowJumpMul: 2.6, // snappy: falls faster than it rises

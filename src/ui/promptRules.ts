@@ -5,6 +5,7 @@ import type { Device } from '../game/input.ts';
 import { LIGHT } from '../game/combat.ts';
 import { LEVEL } from '../world/levelgen.ts';
 import type { Tech } from '../world/route.ts';
+import { LevelData } from '../world/levelgen.ts';
 
 export interface PromptCtx {
   x: number; vx: number; grounded: boolean; y: number; device: Device;
@@ -34,6 +35,8 @@ export interface PromptCtx {
   gustNear?: boolean;
   /** The core: a gravity zone ahead, light or heavy (motes rise in a light one, cinders fall in a heavy one). */
   gravNear?: 'light' | 'heavy' | null;
+  /** The area's own mechanic just ahead (mechNear). */
+  mech?: Mech | null;
   /** The nearest crossing ahead on the level's route (world/route.ts) whose technique the player has not yet made
    * such a crossing with: taught on approach. */
   ahead?: Tech | null;
@@ -46,6 +49,22 @@ export interface PromptCtx {
   /** A boss opening is up: a line giving way goes at once (the Strike/Arc line is never covered by a fade). */
   snap?: boolean;
 }
+export type Mech = 'bough' | 'raft' | 'lume' | 'draught';
+/** The signature mechanic within 9 m ahead: its first meeting is taught. */
+export function mechNear(level: LevelData, x: number): Mech | null {
+  const c = level.chunk(LevelData.indexAt(x + 4)), near = (a: number, b: number) => b > x && a - x < 9;
+  if (level.biome === 'peaks') return c.gravity.some(([a, b]) => near(a, b)) ? 'draught' : null;
+  if (c.keys.some((k) => near(k.x, k.x + 4))) return 'lume';
+  const l = c.lifts.find((m) => (m.kind === 'bough' || m.kind === 'raft') && near(m.cx - m.hx, m.cx + m.hx));
+  return (l?.kind as Mech | undefined) ?? null;
+}
+const MECH: Record<Mech, (d: Device) => string> = {
+  bough: () => 'Charred boughs crumble underfoot: keep moving, they grow back',
+  raft: () => 'The tide lifts the rafts, and bares the sunken causeway when it falls',
+  lume: (d) => d === 'touch' ? 'Strike the crystal: its light holds the platforms for a few breaths' : `${actionKeys('attack', d)}   strike the crystal: its light holds the platforms for a few breaths`,
+  draught: () => 'Where the snow rises, the wind carries a jump: hold it, and soar',
+};
+
 export interface PromptTrigger {
   id: string;
   when: (c: PromptCtx) => boolean;
@@ -91,6 +110,8 @@ export const PROMPTS: PromptTrigger[] = [
   // One rule for what comes next: a foe within a few metres first (Strike, before the fight), then the nearest crossing
   // ahead whose technique has not yet been used to make such a crossing (the route's own classification of it).
   { id: 'cross', when: (c) => !!c.ahead && (c.ahead !== 'jumpdash' || c.dashUnlocked), done: 'cross-never', text: (d, c) => CROSS[c.ahead!](d) },
+  // The area's own mechanic, for as long as it is first in reach (main.ts retires it once passed).
+  ...(Object.keys(MECH) as Mech[]).map((m): PromptTrigger => ({ id: `mech-${m}`, when: (c) => c.mech === m, done: `mech-${m}`, text: (d) => MECH[m](d) })),
   { id: 'slide', when: (c) => nearWall(c) && !c.seen.has('wallSlide'), done: 'wallSlide', text: () => 'Fall against the wall to slide down it' },
   { id: 'walljump', when: (c) => nearWall(c) && c.seen.has('wallSlide') && !c.seen.has('wallJump'), done: 'wallJump', text: (d) => `${actionKeys('jump', d)} on the wall to kick off it, no direction needed` },
   { id: 'ledge', when: (c) => nearLedge(c) && c.seen.has('wallJump') && !c.seen.has('ledge'), done: 'ledge', text: () => 'Jump up onto the ledge' },

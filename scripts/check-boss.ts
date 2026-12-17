@@ -301,7 +301,7 @@ for (const [name, patch] of mutants) {
   assert.ok(nn.won && nn.time <= 240, `the prompted kit without Nova must out-shine the Heart within 240 s (${say(nn)})`); assert.ok(!sw.won || sw.time > fightH(1, all).time * 1.5, 'swings alone may win (the ratchet: every hit is kept in part), but far slower than the full kit');
   console.log(`check-boss: Dimming Heart without Nova: ${say(nn)}; swings alone: ${say(sw)}`);
   const savedH = structuredClone(Ht.HEART);
-  for (const [name, patch] of [['a wave taller than the jump', { waveH: 3.0 }], ['cinders leaving no gap', { rainN: [12, 12, 12], rainGap: 1.4 }], ['a heart that never opens', { open: [0, 0, 0], wellReach: -1 }]] as [string, Partial<typeof Ht.HEART>][]) {
+  for (const [name, patch] of [['a wave taller than the jump', { waveH: 3.0 }], ['cinders leaving no gap', { rainN: [18, 18, 18], rainGap: 1.0 }], ['a heart that never opens', { open: [0, 0, 0], wellReach: -1 }]] as [string, Partial<typeof Ht.HEART>][]) {
     Object.assign(Ht.HEART, patch);
     const r = fightH(1, all, 200);
     Object.assign(Ht.HEART, structuredClone(savedH));

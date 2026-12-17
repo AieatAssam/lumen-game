@@ -384,6 +384,8 @@ export function peaksFx(fx: Particles, world: Peaks, stream: LevelStream, clock:
   const drift = [0, 1, 2].map(() => fx.emitter('snow', spawnParams({ bx: 0.6, by: 0.1, bz: 1.2, vx: -7, vy: 1.4, velSpread: 1.2, brightness: 0.7, life: 1.6, size: 0.008 }), 90 * amount, 3));
   const wisps = fx.emitter('smoke', spawnParams({ bx: 30, by: 4, z: -22, bz: 10, vx: -4, velSpread: 0.4, brightness: 1, life: 12, size: 3.5 }), 4 * amount);
   // Gust zones: a sheet of snow streaming low across the zone while its warning shows, a full blizzard when it blows.
+  // Updraughts: snow rising in a column, always, so the way up reads from afar.
+  const draughts = [0, 1].map(() => fx.emitter('snow', spawnParams({ by: 0.3, z: 0, bz: 1.6, vy: 5.5, velSpread: 0.4, brightness: 1.3, life: 1.3, size: 0.012 }), 0, 4));
   const streams = [0, 1].map(() => fx.emitter('snow', spawnParams({ bx: 6, by: 1.4, z: 0, bz: 2.5, vx: -14, vy: 0.4, velSpread: 1.5, brightness: 0.9, life: 1.2, size: 0.01 }), 0, 4));
   const out = { update: (camX: number, camY: number) => place(camX, camY), gust: 0 };
   const key = world.moon.intensity, keyC = world.moon.color.clone(), hemiI = world.hemi.intensity, white = new THREE.Color(0.85, 0.9, 1);
@@ -404,6 +406,13 @@ export function peaksFx(fx: Particles, world: Peaks, stream: LevelStream, clock:
     }
     // Gusts near the camera: their streams, and the gale itself rising with the strongest.
     let gk = 0, si = 0;
+    let di = 0;
+    for (let i = LevelData.indexAt(camX - 20); i <= LevelData.indexAt(camX + 20); i++) for (const [a, b] of world.level.chunk(i).gravity) {
+      const e = b > camX - 20 && a < camX + 20 ? draughts[di] : undefined; if (!e) continue;
+      const x = (a + b) / 2, h = world.ground.height(a + 0.3); di++;
+      Object.assign(e.p, { x, bx: (b - a) / 2, y: h - 0.3 }); e.rate = 420 * amount; e.active = true;
+    }
+    for (; di < draughts.length; di++) draughts[di].active = false;
     for (let i = LevelData.indexAt(camX - 24); i <= LevelData.indexAt(camX + 24); i++) for (const [a, b] of world.level.chunk(i).gusts) {
       if (b < camX - 24 || a > camX + 24) continue;
       const g = gustAt(clock(), a), k = g.warn ? 0.35 : g.k;

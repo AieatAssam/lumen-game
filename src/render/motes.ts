@@ -6,9 +6,10 @@ import { spawnParams } from './particles';
 
 const POOL = 32;
 const ATTRACT = 2.4; // m: pulled toward the player inside this
+const ATTRACT_SIDE = 1.2;
 const COLLECT = 0.45; // m: collected inside this
 
-interface Slot { live: boolean; id: string | null; x: number; y: number; vx: number; vy: number; age: number; phase: number; emitter: Emitter }
+interface Slot { live: boolean; id: string | null; x: number; y: number; vx: number; vy: number; age: number; phase: number; emitter: Emitter; /** On a side path: pulled in only from close by, never from the path below it. */ side?: boolean }
 
 export class Motes {
   private readonly slots: Slot[] = [];
@@ -44,11 +45,11 @@ export class Motes {
   }
 
   /** Puts a level mote (stable id) at x, y if a slot is free and the id is not already live. */
-  spawnLevel(id: string, x: number, y: number): boolean {
+  spawnLevel(id: string, x: number, y: number, side = false): boolean {
     if (this.has(id)) return true;
     const s = this.free();
     if (!s) return false;
-    Object.assign(s, { live: true, id, x, y, vx: 0, vy: 0, age: 0 });
+    Object.assign(s, { live: true, id, x, y, vx: 0, vy: 0, age: 0, side });
     return true;
   }
 
@@ -59,7 +60,7 @@ export class Motes {
       const s = this.free();
       if (!s) return n - i;
       const a = Math.PI * (0.25 + 0.5 * Math.random());
-      Object.assign(s, { live: true, id: null, x, y: y + 0.3, vx: Math.cos(a) * 2.2 * (i % 2 ? -1 : 1), vy: Math.sin(a) * 3.5, age: 0 });
+      Object.assign(s, { live: true, id: null, side: false, x, y: y + 0.3, vx: Math.cos(a) * 2.2 * (i % 2 ? -1 : 1), vy: Math.sin(a) * 3.5, age: 0 });
     }
     return 0;
   }
@@ -94,8 +95,9 @@ export class Motes {
       s.age += dt;
       const dx = px - s.x, dy = py + 0.6 - s.y, d = Math.hypot(dx, dy);
       if (d < COLLECT) { s.live = false; onCollect(s.id); continue; }
-      if (d < attract) {
-        const sp = 3 + 9 * (1 - d / attract) + (attract > ATTRACT ? 8 : 0); // pulled harder as it closes
+      const pull = s.side && attract === ATTRACT ? ATTRACT_SIDE : attract;
+      if (d < pull) {
+        const sp = 3 + 9 * (1 - d / pull) + (attract > ATTRACT ? 8 : 0); // pulled harder as it closes
         const k = Math.min(d, sp * dt) / d;
         s.x += dx * k; s.y += dy * k;
         s.vx = 0; s.vy = 0;

@@ -216,6 +216,10 @@ export function* chunkBlocksGeometry(boxes: Box[], groundY: (x: number, z: numbe
         for (const r of boulderRocks(b, boxes, feet, rng)) { const g = lump(r.x, r.y, r.z, r.s, r.flat, seed + r.k); onRock?.(b, g); parts.push(g); } // onRock: checks see the built rocks
       }
     }
+    if (b.kind === 'perch') { // a ledge on a bent trunk of rock or wood, standing behind the play plane
+      const px = b.cx + (rng() - 0.5) * b.hx * 0.6, pz = -2.3;
+      parts.push(strand(px + (rng() - 0.5) * 0.8, feet(px, pz) - 0.6, pz - 0.2, px, y0 + 0.15, pz, 0.34, 0.2, (rng() - 0.5) * 0.4, seed + 5));
+    }
     if (b.kind === 'ceiling' || b.kind === 'overhang') {
       // Roots hanging from the underside, behind the figure's plane.
       const under = y0 - 0.05, nr = Math.round(b.hx * 2 * (b.kind === 'ceiling' ? 1.4 : 0.9));

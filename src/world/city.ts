@@ -222,6 +222,8 @@ function props(): Record<string, THREE.BufferGeometry> {
 export interface City extends World {
   /** Water meshes (the flood behind the streets and each flooded pit), drawn by the WaterPass. */
   water: THREE.Mesh[];
+  /** The channels' sheets that rise and fall with the tide (built at high water). */
+  tidal: THREE.Mesh[];
   /** Real sodium lights, assigned each frame to the nearest lit lamps. */
   lampLights: THREE.PointLight[];
 }
@@ -283,7 +285,7 @@ export function buildCity(seed: number): City {
 
   // The flood: one sheet of water behind the streets, from the embankment to the horizon.
   const mid = (LEVEL_X0 + LEVEL_X1) / 2;
-  const water: THREE.Mesh[] = [];
+  const water: THREE.Mesh[] = [], tidal: THREE.Mesh[] = [];
   {
     const zs: number[] = [];
     for (let z = -24; z > -2600; z -= 0.6 + (-24 - z) * 0.04) zs.push(z);
@@ -320,7 +322,7 @@ export function buildCity(seed: number): City {
     g.setIndex(idx);
     const m = new THREE.Mesh(g, streetWater);
     m.receiveShadow = true;
-    water.push(m);
+    water.push(m); if (p.tidal) tidal.push(m);
   }
   for (const w of water) scene.add(w);
 
@@ -482,7 +484,7 @@ export function buildCity(seed: number): City {
   const player = new Player(seed, ground);
   player.updateMatrices();
   scene.add(player.group);
-  return { scene, camera, moon, player, ground, level, dressing, stone: concrete, water, lampLights };
+  return { scene, camera, moon, player, ground, level, dressing, stone: concrete, water, tidal, lampLights };
 }
 
 // The renderer used to prefilter the environment: the page's own (main.ts creates it before the world).
@@ -507,6 +509,11 @@ function* cityBlocks(boxes: Box[], groundY: (x: number, z: number) => number): G
       // Columns at the ends.
       for (const x of [x0 + 0.25, x1 - 0.25]) parts.push(boxAt(x - 0.22, x + 0.22, groundY(x, -1.5) - 0.5, y0, -2.2, -1.75));
     } else {
+      if (b.kind === 'perch') { // a balcony slab on two posts, all behind the figure but its walkable edge
+        parts.push(boxAt(x0, x1, y0, y1, -2.4, 0.55));
+        for (const x of [x0 + 0.2, x1 - 0.2]) parts.push(boxAt(x - 0.09, x + 0.09, groundY(x, -2.2) - 0.5, y0, -2.35, -2.15));
+        yield; continue;
+      }
       const front = 0.7, back = b.kind === 'end' ? -12 : -6;
       parts.push(boxAt(x0, x1, y0, y1, back, front));
       // A cornice on the back part of the roof only (the front edge stays exact), and a parapet at the back.

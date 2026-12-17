@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { Player } from '../render/player';
 import { LEVEL, type Ground } from '../world/terrain';
 import { GUST, gustAt, newMoveState, stepController, TUNING, tuningFor, type Events, type Input, type MoveState } from './controller';
-import { LEVEL_CHUNKS, LIFT_THICK, liftTop, resumeInLevel, RESUME_MIN, RESUME_MAX, type Lift } from '../world/levelgen';
+import { LEVEL_CHUNKS, LIFT_THICK, resumeInLevel, RESUME_MIN, RESUME_MAX, tideAt } from '../world/levelgen';
+import { newMover, stepMover, strikeKeys, type Key, type Mover, type MoverEvent } from './movers';
 import { CHAR_FOOT, CHAR_HALF_HEIGHT, CHAR_RADIUS, moveBody, Physics } from './physics';
 import type { RawInput } from './input';
 import { PRESSURE, LIGHT, COMBAT, canDash, dashMotion, newCombatState, resetCombat, takeDamage, tickCombat, tryAttack, tryDash, type CombatState } from './combat';
@@ -216,7 +217,10 @@ export class Game {
     // Rest spots, and the boss arena's own checkpoint just inside its entrance.
     this.rests = [...ground.level.restSpots(), ground.level.arena.x0 + 2].sort((a, b) => a - b);
     ground.lifts = this.lifts;
-    for (let i = 0; i < LEVEL_CHUNKS; i++) for (const l of ground.level.chunk(i).lifts) { const top = liftTop(l, 0); this.lifts.push({ l, top, prevTop: top, body: this.phys.addLift(l.cx, top - LIFT_THICK / 2, l.hx, LIFT_THICK / 2) }); }
+    for (let i = 0; i < LEVEL_CHUNKS; i++) {
+      for (const l of ground.level.chunk(i).lifts) { const m = newMover(l), body = this.phys.addLift(l.cx, (m.on ? m.top : l.y1) - LIFT_THICK / 2, l.hx, LIFT_THICK / 2); body.setEnabled(m.on); this.lifts.push({ ...m, body }); }
+      for (const k of ground.level.chunk(i).keys) this.keys.push({ k, lit: 0 });
+    }
     poseAt(player, ground, startX, y0);
     this.x = this.prevX = startX;
     this.y = this.prevY = y0;
@@ -225,8 +229,12 @@ export class Game {
     this.camFeetY = y0 - CHAR_FOOT;
   }
 
-  /** The core's lifts: their tops now and last tick (rendering interpolates), and their kinematic bodies. */
-  readonly lifts: { l: Lift; top: number; prevTop: number; body: ReturnType<Physics['addLift']> }[] = [];
+  /** The level's moving solids (movers.ts): their tops now and last tick (rendering interpolates), and their bodies. */
+  readonly lifts: (Mover & { body: ReturnType<Physics['addLift']> })[] = [];
+  /** The caverns' crystals and the seconds each stays lit. */
+  readonly keys: Key[] = [];
+  onMover?: (ev: Exclude<MoverEvent, null> | 'key', x: number, y: number) => void;
+  private lightKeys(xa: number, xb: number, y: number): void { for (const q of strikeKeys(this.keys, xa, xb, y)) this.onMover?.('key', q.k.x, q.k.y); }
   /** Gravity factor over the body now (the core's zones; 1 elsewhere). */
   gravityK = 1;
   /** The gust over the body now (storm peaks): strength 0..1, its warning, and the zone's start (NaN: none). */
@@ -302,6 +310,7 @@ export class Game {
     if (!this.struck && COMBAT.attackTime - this.combat.attackT >= COMBAT.attackStrike) {
       this.struck = true; this.strikeChecks++;
       const f = this.facing, sx = this.x + f * 0.2, ex = this.x + f * COMBAT.attackRange;
+      this.lightKeys(sx, ex, this.y);
       for (const dy of prismBeams(this.ups.has('prism'))) { // Prism: two more beams, above and below (one strike id: each foe once)
         const y = this.y + 0.2 + dy; // needs.ts SWING_Y: the same height above the feet
         const n = (this.enemies?.strike(sx, ex, y, COMBAT.attackDamage, f, this.swingId, this.onMeleeHit) ?? 0)
@@ -315,11 +324,21 @@ export class Game {
     if (gz === gz) { const g = gustAt(this.worldTime, gz); this.gust.k = g.k; this.gust.warn = g.warn; } else { this.gust.k = 0; this.gust.warn = false; }
     this.gust.zone = gz;
     const drift = this.move.grounded || dashing ? 0 : -GUST.drift * this.gust.k;
-    // Lifts rise and sink on the world clock; a body standing on one rides it.
+    // The moving solids step on the world clock; a body standing on one rides it.
+    const lvl = this.ground.level, mdt = DT * this.worldScale;
+    if (lvl.biome === 'city') lvl.tide = tideAt(this.worldTime);
+    for (const q of this.keys) q.lit = Math.max(0, q.lit - mdt);
     for (const L of this.lifts) {
-      L.prevTop = L.top; L.top = liftTop(L.l, this.worldTime);
-      const feet = this.y - CHAR_FOOT;
-      if (this.move.grounded && Math.abs(this.x - L.l.cx) < L.l.hx + 0.15 && Math.abs(feet - L.prevTop) < 0.12) { this.y += L.top - L.prevTop; this.phys.teleport(this.x, this.y); }
+      const feet = this.y - CHAR_FOOT, over = Math.abs(this.x - L.l.cx), was = L.on;
+      const on = L.on && this.move.grounded && over < L.l.hx + 0.15 && Math.abs(feet - L.top) < 0.12;
+      const blocked = over < L.l.hx + CHAR_RADIUS + 0.05 && feet < L.l.y1 && feet + 2 * CHAR_FOOT > L.l.y1 - LIFT_THICK;
+      const ev = stepMover(L, this.worldTime, mdt, on, blocked, L.l.kind === 'lume' ? this.keys.find((q) => q.k.group === L.l.group)?.lit ?? 0 : 0);
+      if (L.on !== was) L.body.setEnabled(L.on);
+      if (ev) this.onMover?.(ev, L.l.cx, L.l.y1);
+      if (!L.on) continue;
+      // Carried up, and held a hair clear of the slab: Rapier pins a body pressed against a kinematic one, so walking on
+      // a platform that stood still or sank stopped dead. Going down, the snap to ground follows it.
+      if (on) { this.y += Math.max(0, L.top - L.prevTop) + 0.002; this.phys.teleport(this.x, this.y); }
       L.body.setNextKinematicTranslation({ x: L.l.cx, y: L.top - LIFT_THICK / 2 });
     }
     const r = moveBody(this.phys, this.x, this.y, this.move, kx + drift, DT);
@@ -332,6 +351,7 @@ export class Game {
     // Crossed, on the ground or not (a jump-dash spends a whole checkpoint window in the air): the checkpoint holds,
     // and where it puts the figure back is resolved to safe ground.
     for (const rx of this.rests) if (rx > this.restPassed && rx > this.checkpoint && this.x >= rx - 1.5) { this.restPassed = rx; this.checkpoint = this.safeAt?.(rx) ?? rx; this.checkpointY = undefined; this.onCheckpoint?.(this.checkpoint); }
+    if (dashing && this.combat.dashLen - this.combat.dashT >= COMBAT.dashWindup) this.lightKeys(this.prevX, this.x, this.y);
     if (dashing && this.combat.dashLen - this.combat.dashT >= COMBAT.dashWindup)
       for (const dy of prismBeams(this.ups.has('prism'))) { // Prism splits the dash's streak too (one id: each foe once)
         const y = this.y + 0.2 + dy;

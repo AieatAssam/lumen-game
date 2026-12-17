@@ -4,13 +4,15 @@
 import { CHAR_FOOT, CHAR_RADIUS, GUST, newMoveState, stepController, TUNING, tuningFor, type MoveState } from '../game/controller.ts';
 import { COMBAT, dashMotion } from '../game/combat.ts';
 import { ENVELOPE, SIM_DT } from './envelope.ts';
-import { LEVEL_CHUNKS, LEVEL_X0, LevelData, LIFT_THICK, SAMPLES, START_X, STEP, type Box } from './levelgen.ts';
+import { LEVEL_CHUNKS, LEVEL_X0, LevelData, LIFT_THICK, MOVER, SAMPLES, START_X, STEP, type Box } from './levelgen.ts';
 
 /** How a crossing is made: the simplest technique on the route's edge. */
 export type Tech = 'walk' | 'jump' | 'hold' | 'walljump' | 'lift' | 'jumpdash';
 /** Strongly separated costs: the route uses a harder technique only where nothing simpler crosses. */
 export const TECH_COST: Record<Tech, number> = { walk: 1, jump: 3, hold: 9, walljump: 400, lift: 400, jumpdash: 160000 };
-export interface Edge { tech: Tech; x0: number; x1: number }
+/** x0, x1: where it launches and lands; y0: the soles' height at its start. The input that makes it (plan.ts plays it back): move held, the jump's hold in
+ * ticks (0: none), run: launched at full speed, dash: the tick it dashes (-1: never). drop: a footing giving way. */
+export interface Edge { tech: Tech; x0: number; x1: number; y0: number; move: number; hold: number; run: boolean; dash: number; drop: boolean; slow: boolean }
 export const BW = CHAR_RADIUS + 0.02;  // body half width, widened
 export const FOOT = CHAR_FOOT;          // centre to soles, and to the top of the head
 export const CLEAR = 2 * FOOT + 0.06;   // headroom a standing body needs
@@ -19,11 +21,12 @@ export const STEP_UP = 0.28;            // largest rise the body walks up betwee
 export interface Surface { x0: number; x1: number; y: (x: number) => number; box: number }
 interface Policy { v0: number; move: number; hold: number }
 
-export function searchLevel(lv: LevelData, dash = lv.biome !== 'forest', gust = false, lift = 0) {
+export function searchLevel(lv: LevelData, dash = lv.biome !== 'forest', gust = false, lift = 1, sunk = 0, cost: (e: Edge, to: Surface | null) => number = (e) => TECH_COST[e.tech]) {
   const seed = lv.seed;
   const N = LEVEL_CHUNKS * SAMPLES + 1;
   const H = new Float64Array(N), KILL = new Float64Array(N);
-  const boxes: Box[] = [], liftBox = new Set<number>();
+  const boxes: Box[] = [], liftBox = new Set<number>(), vanishes = new Set<number>();
+  const tide = lv.tide; lv.tide = lift; // lift: the share of their travel the lifts (the core) and the tide with its rafts (the city) are frozen at
   const zones: [number, number][] = [];
   const driftAt = (x: number) => zones.some(([a, b]) => x >= a && x <= b) ? -GUST.drift : 0;
   for (let i = 0; i < LEVEL_CHUNKS; i++) {
@@ -31,9 +34,15 @@ export function searchLevel(lv: LevelData, dash = lv.biome !== 'forest', gust = 
     if (i > 0 && c.heights[0] !== lv.chunk(i - 1).heights[SAMPLES]) throw new Error(`seed ${seed}: seam at chunk ${i} does not meet`);
     for (let k = 0; k <= SAMPLES; k++) { H[i * SAMPLES + k] = c.heights[k]; KILL[i * SAMPLES + k] = lv.killY(c.x0 + k * STEP); }
     boxes.push(...c.boxes);
-    for (const l of c.lifts) { const top = l.y0 + (l.y1 - l.y0) * lift; liftBox.add(boxes.length); boxes.push({ cx: l.cx, cy: top - LIFT_THICK / 2, hx: l.hx, hy: LIFT_THICK / 2, kind: 'step' }); }
+    for (const l of c.lifts) {
+      // Each kind where it stands at its worst: debris as deep as a pause on it sinks it (sunk = 1); a bough or a lit
+      // platform whole, but dropping the body through from any point of it (the drop edges in expand).
+      const k = l.kind ?? 'lift', top = l.y0 + (l.y1 - l.y0) * lift - (k === 'debris' ? MOVER.sink * MOVER.dwell * sunk : 0);
+      if (k === 'lift') liftBox.add(boxes.length); else if (k === 'bough' || k === 'lume') vanishes.add(boxes.length); boxes.push({ cx: l.cx, cy: top - LIFT_THICK / 2, hx: l.hx, hy: LIFT_THICK / 2, kind: 'step' });
+    }
     if (gust) zones.push(...c.gusts);
   }
+  lv.tide = tide;
   const grav: [number, number, number][] = [];
   for (let i = 0; i < LEVEL_CHUNKS; i++) grav.push(...lv.chunk(i).gravity);
   const tuningAt = (x: number) => { for (const [a, b, k] of grav) if (x >= a && x <= b) return tuningFor(k); return TUNING; };
@@ -117,6 +126,7 @@ export function searchLevel(lv: LevelData, dash = lv.biome !== 'forest', gust = 
     return [sup, sb];
   };
   const land = (x: number, sup: number, sb: number): number => {
+    if (sup < killAt(x)) return -1; // a footing under the water drowns
     if (sb >= 0 && Math.abs(x - boxes[sb].cx) > boxes[sb].hx + 0.02) return -1; // centre beyond the edge: slips off
     if (tMax(x - BW, x + BW) > sup + STEP_UP) return -1;                       // straddling a terrain face
     return surfaceAt(x, sup, sb);
@@ -168,13 +178,15 @@ export function searchLevel(lv: LevelData, dash = lv.biome !== 'forest', gust = 
   const edges: number[][] = [];
   /** Per node: the simplest technique reaching each neighbour, with where it launched and landed. */
   const via: Map<number, Edge>[] = [];
-  let T: Tech = 'walk', X0 = 0;
+  let T: Tech = 'walk', X0 = 0, I = { move: 0, hold: 0, run: false, dash: -1, drop: false, slow: false };
+  const by = (move: number, hold = 0, run = false, dash = -1, drop = false, slow = false) => { I = { move, hold, run, dash, drop, slow }; };
   function expand(n: number): number[] {
     const out = new Set<number>(), v = new Map<number, Edge>(); via[n] = v;
     const add = (m: number, xl = X0) => {
       if (m < 0 || m === n) return; out.add(m);
       const e = v.get(m), t = liftBox.has(m < surfaces.length ? surfaces[m].box : -1) || liftBox.has(n < surfaces.length ? surfaces[n].box : -1) ? (TECH_COST[T] > TECH_COST.lift ? T : 'lift') : T;
-      if (!e || TECH_COST[t] < TECH_COST[e.tech]) v.set(m, { tech: t, x0: X0, x1: xl });
+      const to = m < surfaces.length ? surfaces[m] : null, n1: Edge = { tech: t, x0: X0, x1: xl, y0: n < surfaces.length ? surfaces[n].y(X0) : wallInfo[n - surfaces.length].y - FOOT, ...I };
+      if (!e || cost(n1, to) < cost(e, to)) v.set(m, n1);
     };
     if (n < surfaces.length) {
       const sf = surfaces[n];
@@ -192,31 +204,39 @@ export function searchLevel(lv: LevelData, dash = lv.biome !== 'forest', gust = 
             for (const p of pols) {
               const s = newMoveState(); s.vx = p.v0;
               s.vy = TUNING.jumpV; s.jumping = true; // the jump tick itself (stepController's ground jump)
-              T = hold > 12 ? 'hold' : 'jump'; X0 = x;
+              T = hold > 12 ? 'hold' : 'jump'; X0 = x; by(p.move, hold, p.v0 !== 0);
               fly(x, y, s, (t) => ({ move: p.move, press: false, held: t + 1 < p.hold }), 0, add);
               // Dash cooldown (review 3, A12): dashes launch only here, from a standing surface, never from a wall node or
               // mid-chain, and one per flight: a player can always stand on the surface out the 0.6 s cooldown first, so
               // no state needs carrying. The live replay (check-replay.ts) runs the real cooldown.
               if (dash && p.hold > 5 && p.move !== 0) for (const at of [4, 14, 26]) {
                 const s2 = newMoveState(); s2.vx = p.v0; s2.vy = TUNING.jumpV; s2.jumping = true;
-                T = 'jumpdash'; X0 = x;
+                T = 'jumpdash'; X0 = x; by(p.move, hold, p.v0 !== 0, at);
                 fly(x, y, s2, (t) => ({ move: p.move, press: false, held: t + 1 < p.hold }), 0, add, at, d);
               }
             }
           }
         }
+        // A bough crumbles, a crystal's light goes out: straight down from anywhere on it.
+        if (sf.box >= 0 && vanishes.has(sf.box) && d > 0) for (const x of pts) {
+          const y = boxes[sf.box].cy - boxes[sf.box].hy - FOOT - 0.05;
+          if (overlap(x - BW, x + BW, y - FOOT, y + FOOT) >= 0) continue;
+          T = 'walk'; X0 = x; by(0, 0, false, -1, true); fly(x, y, newMoveState(), () => ({ move: 0, press: false, held: false }), 0, add);
+        }
         // Walking off the end.
         for (const [v, m] of [[TUNING.maxSpeed, d], [TUNING.maxSpeed, 0], [1.2, d]] as const) {
           const s = newMoveState(); s.vx = v * d;
-          T = 'walk'; X0 = end;
-          fly(end + d * 0.02, sf.y(end) + FOOT, s, () => ({ move: m, press: false, held: false }), 0, add);
+          T = 'walk'; X0 = end; by(m, 0, true, -1, false, v < 2);
+          // Off a block: from where the body hangs clear of its edge.
+          const bx = sf.box >= 0 ? boxes[sf.box] : null, edge = bx ? bx.cx + d * bx.hx : NaN;
+          fly(bx && Math.abs(edge - end) < 0.1 ? edge + d * (BW + 0.01) : end + d * 0.02, sf.y(end) + FOOT, s, () => ({ move: m, press: false, held: false }), 0, add);
         }
       }
     } else {
       const { b, side, y } = wallInfo[n - surfaces.length], bx = boxes[b];
       const x = side > 0 ? bx.cx - bx.hx - BW - 1e-4 : bx.cx + bx.hx + BW + 1e-4;
       // Slide a step down the face, or fall off its bottom.
-      const ny = y - 0.25; T = 'walk'; X0 = x;
+      const ny = y - 0.25; T = 'walk'; X0 = x; by(0);
       const [sup, sb] = support(x, y);
       if (ny - FOOT <= sup) add(land(x, sup, sb));
       else if (ny - FOOT < killAt(x)) { /* slid under the water */ }
@@ -225,7 +245,7 @@ export function searchLevel(lv: LevelData, dash = lv.biome !== 'forest', gust = 
       // Wall jumps: away, neutral, or steering back; held throughout or short.
       for (const m of [-side, 0, side]) for (const hold of [1e9, 8]) {
         const s = newMoveState(); s.vy = -1;
-        T = 'walljump'; X0 = x;
+        T = 'walljump'; X0 = x; by(m, hold);
         fly(x, y, s, (t) => ({ move: m, press: t === 0, held: t < hold }), side as -1 | 1, add);
       }
     }
@@ -249,7 +269,7 @@ export interface Crossing { x0: number; x1: number; tech: Tech }
 
 /** The cheapest way through the level by TECH_COST (Dijkstra from the start to the exit), as its crossings in order.
  * Consecutive edges of one technique (a chain of lifts, a wall climbed in jumps) merge into one crossing. */
-export function route(lv: LevelData, lift = 0.5): Crossing[] {
+export function route(lv: LevelData, lift = lv.biome === 'core' ? 0.5 : 1): Crossing[] {
   const g = searchLevel(lv, lv.biome !== 'forest', false, lift);
   const exitX = lv.arena.x1 - 4, goal = (n: number) => n < g.surfaces.length && g.surfaces[n].x1 >= exitX + 0.05;
   const dist = new Map<number, number>([[g.start, 0]]), prev = new Map<number, [number, Edge]>(), done = new Set<number>();

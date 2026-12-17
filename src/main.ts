@@ -9,7 +9,9 @@ import { WaterPass, waterQuality, setWaterSSR, waterMatCount } from './render/wa
 import { QUALITY, DynamicResolution, TARGET_MS, autoTier, setAutoTier, tierSetting, runtime, TIERS } from './render/quality';
 import { route, aheadTech, nearTech, type Crossing, type Tech } from './world/route';
 import { ENVELOPE } from './world/envelope';
-import { LevelData, normalizeSeed, START_X, LEVEL_CHUNKS, LEVEL_X1, resumeInLevel, RESUME_MIN, RESUME_MAX, type Biome } from './world/levelgen';
+import { MoverView } from './render/moverView';
+import { mechNear } from './ui/promptRules';
+import { LevelData, TIDE, normalizeSeed, START_X, LEVEL_CHUNKS, LEVEL_X1, resumeInLevel, RESUME_MIN, RESUME_MAX, type Biome } from './world/levelgen';
 import { fatal, probeCaps } from './render/caps';
 import { TouchControls } from './ui/touch';
 import { logEvent, playtest } from './playtest';
@@ -337,6 +339,7 @@ async function runBiome(): Promise<() => void> {
     demo || fxMode ? [] : q.get('strider') ? [START_X + Number(q.get('at') || 0) + Number(q.get('strider'))] : levelChunks((c) => c.striders), // ?strider=dx for captures
     demo || fxMode ? [] : q.get('swarm') ? Array.from({ length: 22 }, (_, i) => START_X + Number(q.get('at') || 0) + Number(q.get('swarm')) + i * 0.8) : levelChunks((c) => c.swarm));
   game.enemies = crawlers;
+  const moverView = biome === 'core' ? null : new MoverView(scene, game.lifts, game.keys, { bough: biome === 'forest' ? (world as AshForest).assets.bark : undefined, raft: world.stone, debris: world.stone });
   const tele = new Telegraphs(scene); // every damaging zone drawn as geometry, on every tier
   const levelFlyers: number[] = [];
   for (let i = 0; i < LEVEL_CHUNKS; i++) levelFlyers.push(...world.level.chunk(i).flyers);
@@ -523,6 +526,18 @@ async function runBiome(): Promise<() => void> {
   // Gravity Well: its core, debris and light exist only in the caverns (other biomes' light count is unchanged).
   worldUniforms.uLip.value = game.y - CHAR_FOOT; // the spawn's footing from the first frame, the title's included (no jump in the cliff's light as play starts)
   const wellFx = biome === 'caverns' || biome === 'peaks' || biome === 'core' ? new WellFx(scene, game.phys, fx, world.ground, game.lifts) : null;
+  // Boughs, debris and crystals: each change is seen (embers, spray, sparks) and heard.
+  const moverP = spawnParams();
+let lastMech: ReturnType<typeof mechNear> = null, mechX = 0;
+    game.onMover = (ev, x, y) => {
+    if (Math.abs(x - game.x) > 14 && ev !== 'key') return;
+    const o = music.effectsBus(), at = { x, y: y - 0.2, z: 0.1, bx: 0.9, by: 0.12, bz: 0.5, vx: 0, vz: 0 };
+    if (ev === 'crack') { fx.burst('ember', 24, Object.assign(moverP, at, { vy: 0.8, velSpread: 0.8, temperature: 1900, brightness: 24, life: 1, size: 0.01 })); if (o) sfxHit(o); }
+    else if (ev === 'crumble') { fx.burst('ember', 90, Object.assign(moverP, at, { vy: -1.2, velSpread: 1.6, temperature: 1800, brightness: 22, life: 1.6, size: 0.013 })); fx.burst('smoke', 8, Object.assign(moverP, at, { vy: -0.3, velSpread: 0.4, brightness: 0.7, life: 2, size: 0.3 })); if (o) sfxEnemyDeath(o); }
+    else if (ev === 'splash') fx.burst('dust', 30, Object.assign(moverP, at, { vy: 1.6, velSpread: 1.2, brightness: 1.5, life: 0.7, size: 0.012 }));
+    else if (ev === 'key') { fx.burst('spark', 70, Object.assign(moverP, at, { y: y + 0.9, bx: 0.15, by: 0.5, vy: 1.5, velSpread: 3, temperature: 9000, brightness: 40, life: 0.5, size: 0.006 })); if (o) sfxArc(o, 1); }
+    else if (ev === 'lit') fx.burst('mote', 26, Object.assign(moverP, at, { vy: 0.5, velSpread: 0.6, temperature: 8000, brightness: 18, life: 0.9, size: 0.008 }));
+  };
   game.onWell = (kind, x, y) => {
     const o = music.effectsBus();
     if (kind === 'cast') { wellFx?.cast(x, y, game.well!.r); if (o) sfxWellCast(o, WELL.hold); seen.add('well'); return; }
@@ -924,22 +939,9 @@ async function runBiome(): Promise<() => void> {
   if (fresh && q.get('menu') === '0') save(); // the new run has begun: now it replaces the old one
   // Plants stand only on ground that shows: not down a pit (under its lava, water or dark), only on the rims around it.
   const relightFx = new RelightFx(fx, scene, (x) => { const h = world.ground.height(x); return h < world.ground.killY(x) + 0.3 ? NaN : h; }, ({ forest: new THREE.Color(0.3, 0.48, 0.15), city: new THREE.Color(0.28, 0.42, 0.2), caverns: new THREE.Color(0.2, 0.42, 0.5), peaks: new THREE.Color(0.36, 0.44, 0.24), core: new THREE.Color(0.7, 0.36, 0.12) } as const)[biome]); // plants regrow: moss, weeds, glow-fronds, alpine grass, ember flowers
-  const levelMotes: { id: string; x: number; y: number }[] = [];
-  for (let i = 0; i < LEVEL_CHUNKS; i++) for (const x of world.level.chunk(i).motes) levelMotes.push({ id: `${biome === 'forest' ? '' : biome + ':'}m${x.toFixed(2)}`, x, y: world.level.height(x) + 1.1 });
-  // An older save's taken ids from the generator before the one-metre spacing: each chunk's old list is regenerated
-  // (legacyMotes), and an old id maps by chunk and slot to the mote that slot holds now. An old id with no
-  // counterpart (the slot now empty) maps to nothing: its pickup stays counted and no mote is hidden.
-  {
-    const pre = `${biome === 'forest' ? '' : biome + ':'}m`, ids = new Set(levelMotes.map((m) => m.id)), to = new Map<string, string>();
-    for (let i = 0; i < LEVEL_CHUNKS; i++) {
-      const c = world.level.chunk(i);
-      c.legacyMotes.forEach((x, k) => { const o = `${pre}${x.toFixed(2)}`, n = c.motes[k]; if (!ids.has(o) && n !== undefined) to.set(o, `${pre}${n.toFixed(2)}`); });
-    }
-    for (const id of [...progression.taken]) {
-      const n = to.get(id);
-      if (n) { progression.taken.add(n); progression.taken.delete(id); }
-    }
-  }
+  // Ids name this layout ('n'): a save made on an older one keeps its ids, which match nothing here and hide no mote.
+  const levelMotes: { id: string; x: number; y: number; side: boolean }[] = [];
+  for (let i = 0; i < LEVEL_CHUNKS; i++) for (const m of world.level.chunk(i).motes) levelMotes.push({ id: `${biome === 'forest' ? '' : biome + ':'}n${m.x.toFixed(2)}`, ...m });
   let fxNext = 0.4;
   if (fxMode === 'stress') {
     const life = 3;
@@ -1157,6 +1159,7 @@ async function runBiome(): Promise<() => void> {
         else if (game.x < k.x0 - 2) crossing.delete(k);
       }
       if (game.gravityK > 1 && ev.jump) seen.add('heavy');
+      { const m = mechNear(world.level, game.x); if (m !== lastMech) { if (lastMech && game.x > mechX + 4) seen.add(`mech-${lastMech}`); lastMech = m; mechX = game.x; } } // passed it: learned
       if (game.grounded && game.lifts.some((L) => Math.abs(L.l.cx - game.x) < L.l.hx && Math.abs(game.y - 0.62 - L.top) < 0.15)) seen.add('lift');
       if (Math.abs(game.move.vx) > 1) { seen.add('move'); progression.walked = true; }
       if (game.gust.k > 0.5) gustFelt = true; else if (gustFelt && game.gust.zone !== game.gust.zone) seen.add('gust'); // through a zone that gusted on it
@@ -1195,6 +1198,7 @@ async function runBiome(): Promise<() => void> {
       novaUnlocked: game.novaLevel > 0 && biome === 'core',
       dilationUnlocked: game.dilateLevel > 0 && biome === 'peaks' && bossDeadT > 4,
       gustNear: biome === 'peaks' && 'gust' in forestFx && (forestFx as { gust: number }).gust > 0,
+      mech: mechNear(world.level, game.x),
       gravNear: biome === 'core' ? (forestFx as ReturnType<typeof coreFx>).grav : null,
       ahead: aheadTech(crossings, game.x, (t) => seen.has(`tech:${t}`)),
       aheadNear: crossNear = nearTech(crossings, game.x, (t) => seen.has(`tech:${t}`), NEAR_CROSS),
@@ -1221,6 +1225,8 @@ async function runBiome(): Promise<() => void> {
     [flyers.lo, flyers.hi] = [crawlers.lo, crawlers.hi];
     if (biome === 'peaks') { const lt = (world as Peaks).lightning; if (q.get('strike')) lt.forceAt = Number(q.get('strike')); lt.onStrike ??= (dist, bolt) => music.thunder(dist, bolt, game.worldScale); lt.update(worldT); music.setGust(game.gust.k); fogAmbient!.copy(fogAmbient0!).addScalar(lt.flash * 0.006); }
     forestFx.update(camera.position.x, camera.position.y);
+    moverView?.update(camera.position.x, alpha, worldT);
+    if (biome === 'city') for (const w of (world as City).tidal) w.position.y = -(TIDE.lo - TIDE.hi) * (1 - world.level.tide);
     if (biome === 'core') { // the lifts where the simulation has them (interpolated)
       const lm = (world as Core).liftMesh, m4 = tmpM4;
       game.lifts.forEach((L, i) => { m4.makeScale(L.l.hx * 2, 1, 1).setPosition(L.l.cx, L.prevTop + (L.top - L.prevTop) * alpha, 0); lm.setMatrixAt(i, m4); });
@@ -1286,7 +1292,7 @@ async function runBiome(): Promise<() => void> {
       { dash: game.dashReady, arc: game.arcCd === 0, well: game.wellCd === 0 && !game.well, time: game.dilation.cd === 0, nova: game.nova.cd === 0 });
     trail.p.x = game.x; trail.p.y = game.y; trail.p.z = 0;
     if (running) {
-      for (const m of levelMotes) if (Math.abs(m.x - game.x) < 36 && !progression.taken.has(m.id)) motes.spawnLevel(m.id, m.x, m.y);
+      for (const m of levelMotes) if (Math.abs(m.x - game.x) < 36 && !progression.taken.has(m.id)) motes.spawnLevel(m.id, m.x, m.y, m.side);
       progression.collect(motes.despawnFar(game.x, 60)); // drops left behind are banked, not lost
     }
     motes.draw(t);
