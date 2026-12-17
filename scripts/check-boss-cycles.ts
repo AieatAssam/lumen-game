@@ -31,6 +31,9 @@ const HORIZON = 240; // seconds of boss time simulated per boss
 const cycles: string[] = [], short: string[] = [];
 for (const b of BOSSES) {
   const a = new LevelData(1, b.biome).arena, s = b.make(a.x0 + 24, 1), px = a.x0 + 20;
+  // The phases whose gates only show past two-thirds of a boss's health (the Geode's high heart, the Tempest's soar): start
+  // them there, so the sim reaches the gate. (Their openings are then driven by that phase, not by a stationary player.)
+  if (b.name === 'Geode' || b.name === 'Tempest') { s.hp = 1; s.phase = 2; }
   // Openings that need a gate power (needs.ts): the boss state's own rising edges, per power.
   const starts: Record<string, number[]> = { arc: [], well: [], nova: [] }, open: number[] = [];
   let was: Record<string, boolean> = {}, wasOpen = false;
