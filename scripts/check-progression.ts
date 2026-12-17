@@ -13,16 +13,17 @@ assert.ok(luminanceFor(LUM_MOTES * 0.25) < 0.25, 'slow at first: a quarter of th
 // Collect, spend, and the prerequisites of the dash evolutions.
 {
   const p = new Progression();
-  p.collect(5);
-  assert.equal(p.motes, 5); assert.equal(p.total, 5);
-  assert.equal(p.buy('damage'), true, 'first damage level costs 3');
-  assert.equal(p.motes, 2); assert.equal(p.total, 5, 'spending does not lower total');
+  p.collect(100);
+  assert.equal(p.motes, 100); assert.equal(p.total, 100);
+  assert.equal(p.buy('damage'), true, 'first damage level costs 85');
+  assert.equal(p.motes, 15); assert.equal(p.total, 100, 'spending does not lower total');
   assert.equal(p.buy('damage'), false, 'cannot afford the next level');
   assert.equal(p.buy('dashChain'), false, 'chain needs the longer dash first');
-  p.collect(100);
+  p.collect(200);
   assert.equal(p.buy('dashLong'), false, 'dash upgrades wait for the boss to unlock the dash');
   p.powers.add('dash');
   assert.equal(p.buy('dashLong'), true);
+  p.collect(200);
   assert.equal(p.buy('dashChain'), true, 'chain after longer');
   assert.equal(p.buy('dashChain'), false, 'owned: max level');
 }
@@ -30,7 +31,7 @@ assert.ok(luminanceFor(LUM_MOTES * 0.25) < 0.25, 'slow at first: a quarter of th
 // Round trip through JSON, including upgrades, powers and relit ids.
 {
   const p = new Progression();
-  p.collect(40); p.buy('radius'); p.relit.add('brazier-7'); p.taken.add('m12.50'); p.powers.add('arc');
+  p.collect(100); p.buy('radius'); p.relit.add('brazier-7'); p.taken.add('m12.50'); p.powers.add('arc');
   const back = Progression.fromJSON(JSON.parse(JSON.stringify(p)));
   assert.deepEqual(back.toJSON(), p.toJSON());
   assert.equal(back.level('radius'), 1);
@@ -50,7 +51,7 @@ import { applyUpgrades, shrineRows } from '../src/game/upgrades.ts';
   const base = { damage: COMBAT.attackDamage, cd: COMBAT.attackCooldown, hp: COMBAT.maxHealth };
   const p = new Progression();
   p.collect(500);
-  p.buy('damage'); p.buy('cooldown'); p.buy('energy'); p.buy('radius');
+  p.collect(2000); p.buy('damage'); p.buy('cooldown'); p.buy('energy'); p.buy('radius');
   assert.equal(applyUpgrades(p), 1.2, 'radius +20 % at level 1');
   assert.equal(COMBAT.attackDamage, base.damage + 1);
   assert.equal(COMBAT.maxHealth, base.hp + 1);
@@ -61,7 +62,7 @@ import { applyUpgrades, shrineRows } from '../src/game/upgrades.ts';
 
   // Chain: three dashes, the third ends the chain with the full cooldown.
   p.powers.add('dash'); // the boss's reward
-  p.buy('dashLong'); p.buy('dashChain'); applyUpgrades(p);
+  p.collect(2000); p.buy('dashLong'); p.buy('dashChain'); applyUpgrades(p);
   assert.equal(COMBAT.dashChain, 3);
   const s = newCombatState();
   assert.equal(tryDash(s, true), true, 'first dash');
@@ -79,7 +80,7 @@ import { applyUpgrades, shrineRows } from '../src/game/upgrades.ts';
 // Arc survives the save: the Undertow's death adds it, JSON keeps it, with its evolutions.
 {
   const { Progression: P } = await import('../src/game/progression.ts');
-  const p = new P(); p.enterCity(); p.powers.add('arc'); p.collect(40); assert.ok(p.buy('arcChain') && p.buy('arcFork'));
+  const p = new P(); p.enterCity(); p.powers.add('arc'); p.collect(300); assert.ok(p.buy('arcChain') && p.buy('arcFork'));
   const r = P.fromJSON(JSON.parse(JSON.stringify(p.toJSON())));
   assert.ok(r.powers.has('arc') && r.powers.has('dash') && r.level('arcFork') === 1 && r.biome === 'city', 'Arc and its forks survive the save');
   console.log('check-progression: Arc and its evolutions survive the save round trip');
@@ -96,7 +97,7 @@ import { applyUpgrades, shrineRows } from '../src/game/upgrades.ts';
   p.collect(200); assert.ok(p.buy('damage') && p.buy('radius'));
   const steps: [() => void, string, string][] = [[() => p.enterCity(), 'city', 'dash'], [() => p.enterCaverns(), 'caverns', 'arc'], [() => p.enterPeaks(), 'peaks', 'well'], [() => p.enterCore(), 'core', 'dilation']];
   for (const [go, b, power] of steps) { go(); p = rt(p); assert.ok(p.biome === b && p.powers.has(power), `entered ${b} holding ${power}`); }
-  p.powers.add('nova'); assert.ok(p.buy('novaFast'), 'Nova evolutions buyable in the core'); p = rt(p);
+  p.collect(300); p.powers.add('nova'); assert.ok(p.buy('novaFast'), 'Nova evolutions buyable in the core'); p = rt(p);
   assert.ok(!p.done, 'no ending before the heart');
   p.done = true; p = rt(p);
   assert.ok(p.done && p.biome === 'core', 'the ending survives the save');

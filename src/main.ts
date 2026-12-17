@@ -30,7 +30,7 @@ import { sfxArc, sfxAttack, sfxDash, sfxEnemyDeath, sfxHit, sfxMote, sfxPlayerHu
 import { WellFx } from './render/well';
 import { Progression, SAVE_KEY, type ProgressionJSON } from './game/progression';
 import { Motes } from './render/motes';
-import { abilityRows, applyUpgrades, POWER_INFO, shrineRows } from './game/upgrades';
+import { abilityRows, applyUpgrades, POWER_INFO, powerCardLines, shrineRows } from './game/upgrades';
 import { UPGRADES } from './game/progression';
 import { buildShrine } from './render/shrine';
 import { MoteCounter } from './ui/moteCounter';
@@ -52,7 +52,7 @@ import { tempestAgent, type TempestState } from './game/tempest';
 import { undertowAgent, type UndertowState } from './game/undertow';
 import type { BossState } from './game/boss';
 import { ArcBolts } from './render/arc';
-import { LIGHT, BOON, type PowerUp, arcLevel, DILATION, dilationLevel, novaCharge, novaLevel, WELL, wellLevel, wellRadius } from './game/combat';
+import { KILL_MOTES, LIGHT, BOON, type PowerUp, arcLevel, DILATION, dilationLevel, novaCharge, novaLevel, WELL, wellLevel, wellRadius } from './game/combat';
 import { bossAgent } from './game/bossAgent';
 import { RelightFx, firePoint } from './render/relight';
 
@@ -394,7 +394,7 @@ async function runBiome(): Promise<() => void> {
   const drop = (x: number, y: number, n: number) => { const over = motes.spawnDrop(x, y, n); if (over) progression.collect(over); };
   const onMote = (id: string | null) => {
     progression.collect(1);
-    game.addLight(LIGHT.mote);
+    game.addLight(id ? LIGHT.mote : LIGHT.dropMote); // dropped motes (kills, relights) are currency, worth little light: powers cannot pay for themselves
     seen.add('mote');
     if (id) progression.taken.add(id);
     const o = music.effectsBus(); if (o) sfxMote(o);
@@ -714,7 +714,7 @@ async function runBiome(): Promise<() => void> {
   const promptHUD = new PromptHUD(ft, biome === 'city' ? 'The city drowned in the dark. Light its lamps again.' : biome === 'caverns' ? 'Deep under the city the crystals sleep. Wake them.' : biome === 'peaks' ? 'Above the clouds the beacons are cold. Light them through the storm.' : biome === 'core' ? 'Beneath everything, the heart of the world is going out. Outshine it.' : undefined);
   promptHUD.avoid = () => [...document.querySelectorAll('.lt-btn')].filter((e) => !e.classList.contains('hide')).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
   const moteCounter = new MoteCounter(ft);
-  const health = new HealthHUD(ui), powerCard = new PowerCard(ft), cardPowers = new Set(progression.powers); // a power won here shows its card once
+  const health = new HealthHUD(ui), powerCard = new PowerCard(ui), cardPowers = new Set(progression.powers); // a power won here shows its card once
   // ?motes=N: start with N motes banked (debug and demos: a pickup's effect on Luminance is steepest mid-curve).
   if (q.get('motes')) progression.collect(Math.max(0, Number(q.get('motes')) || 0));
   game.dashUnlocked = progression.powers.has('dash') || (!!demo && DEMOS[demo].steps.some((st) => st.dash)); // demos of the dash unlock it
@@ -1104,7 +1104,9 @@ async function runBiome(): Promise<() => void> {
     if (menu.open && !menuWasOpen) game.interrupt();
     menuWasOpen = menu.open;
     const running = started && !menu.open && !leaving; // a transition owns the screen: the world holds still behind the veil
-    const alpha = running ? game.advance(dt, sample) : 1;
+    // The presses of every tick this frame (OR-ed: a press on any tick shows in the meter, not only the last one's).
+    const framePress = { arc: false, well: false, time: false, nova: false };
+    const alpha = running ? game.advance(dt, (t) => { const r = sample(t); framePress.arc ||= !!r.arc; framePress.well ||= !!r.well; framePress.time ||= !!r.time; framePress.nova ||= !!r.nova; return r; }) : 1;
     if (frames % 15 === 0) { const off = music.state !== 'running' && !navigator.webdriver; /* not in automated captures */ if (soundNote.style.display !== (off ? 'block' : 'none')) soundNote.style.display = off ? 'block' : 'none'; }
     // Saved every few seconds of play when something was earned (motes, relights, buys): a killed tab loses little.
     if (running && game.simTime - autoSaveT > 4) {
@@ -1124,7 +1126,7 @@ async function runBiome(): Promise<() => void> {
         game.arcBolts = null;
       }
       // Every impact: sparks, a refraction ring and aberration, and its sound (hit-stop, shake and flash are the game's).
-      game.drainKills((x, y) => drop(x, y, 2));
+      game.drainKills((x, y) => drop(x, y, KILL_MOTES[biome] ?? 2));
       if (game.swarmBolt) { // Swarm: a thread of sparks from the circling motes to what they struck
         const [x0, y0, x1, y1] = game.swarmBolt; game.swarmBolt = null;
         for (let k = 0; k <= 4; k++) fx.burst('spark', 6, Object.assign(hitP, { x: x0 + (x1 - x0) * k / 4, y: y0 + (y1 - y0) * k / 4, z: 0.1, bx: 0.04, by: 0.04, bz: 0.04, vx: 0, vy: 0.5, vz: 0, velSpread: 2, temperature: 6000, brightness: 35, life: 0.25, size: 0.005, resting: false, randomAge: false }));
@@ -1202,8 +1204,9 @@ async function runBiome(): Promise<() => void> {
     }, luminance, window.innerWidth, window.innerHeight, startX, running);
     moteCounter.update(dt, progression.motes, luminance, window.innerWidth, window.innerHeight, started && !menu.open);
     health.update(game.combat.hp, COMBAT.maxHealth, progression.motes, started && !menu.open, live.device === 'touch');
-    for (const p of progression.powers) if (POWER_INFO[p] && !cardPowers.has(p)) { cardPowers.add(p); const info = POWER_INFO[p]; powerCard.show(`${info.name} is yours\n${info.sentence}\n${actionKeys(info.action, live.device)}   use it`, luminance, window.innerWidth, window.innerHeight); }
-    powerCard.update(dt, window.innerWidth, window.innerHeight, started && !menu.open);
+    health.updateLight(dt, { light: game.light, max: game.lightMax, has: { arc: game.arcLevel > 0, well: game.wellLevel > 0, time: game.dilateLevel > 0, nova: game.novaLevel > 0 }, cooling: { arc: game.arcCd > 0, well: game.wellCd > 0, nova: game.nova.cd > 0 || game.nova.t >= 0, time: game.dilation.cd > 0 || game.dilation.t >= 0 }, pressed: framePress }, started && !menu.open, touch);
+    for (const p of progression.powers) if (POWER_INFO[p] && !cardPowers.has(p)) { cardPowers.add(p); const c = powerCardLines(p, actionKeys(POWER_INFO[p].action, live.device)); if (c) powerCard.show(c); }
+    powerCard.update(dt, started && !menu.open, promptHUD.text !== '');
     world.player.updateMatrices();
     // The caverns: the figure's light focused through the crystals, throwing caustics that grow with Luminance.
     if (biome === 'caverns') worldUniforms.uCaustic.value.set(world.player.group.position.x, world.player.group.position.y + 0.9, 0.25, 0.35 + 3.2 * luminance);

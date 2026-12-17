@@ -126,7 +126,7 @@ export class Game {
   /** Seconds the figure has stood still on the ground (PRESSURE). */
   stillT = 0;
   /** The light meter the powers spend (LIGHT in combat.ts). Refilled by motes and landed strikes, capped at lightMax. */
-  light = LIGHT.max;
+  light = LIGHT.start;
   readonly lightMax = LIGHT.max;
   addLight(n: number): void { this.light = Math.min(LIGHT.max, this.light + n); }
   /** Spends n of the light if there is that much: true when it was spent. */
@@ -186,8 +186,9 @@ export class Game {
     this.player.flashAt(x, y + 0.4, 45 * strength);
     if (this.nImpacts < this.impacts.length) Object.assign(this.impacts[this.nImpacts++], { x, y, strength, kind });
   }
+  /** Melee and dash hits refill the light; powers' hits (Arc, Nova, Swarm, echoes, the burn) do not, so they cannot pay for themselves. */
+  private readonly onMeleeHit = (h: CrawlerHit) => { this.addLight(LIGHT.strike); this.onEnemyHit(h); };
   private readonly onEnemyHit = (h: CrawlerHit) => {
-    this.addLight(LIGHT.strike);
     if (h.killed) { (this.kills[this.nKills] ??= { x: 0, y: 0 }).x = h.x; this.kills[this.nKills++].y = h.y; }
     this.impact(h.x, h.y, h.killed ? 1.5 : 1, h.killed ? 'kill' : 'hit');
   };
@@ -303,9 +304,9 @@ export class Game {
       const f = this.facing, sx = this.x + f * 0.2, ex = this.x + f * COMBAT.attackRange;
       for (const dy of prismBeams(this.ups.has('prism'))) { // Prism: two more beams, above and below (one strike id: each foe once)
         const y = this.y + 0.2 + dy; // needs.ts SWING_Y: the same height above the feet
-        const n = (this.enemies?.strike(sx, ex, y, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0)
-          + (this.flyers?.strike(sx, ex, y, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0)
-          + (this.boss?.strike(sx, ex, y, COMBAT.attackDamage, f, this.swingId, this.onEnemyHit) ?? 0);
+        const n = (this.enemies?.strike(sx, ex, y, COMBAT.attackDamage, f, this.swingId, this.onMeleeHit) ?? 0)
+          + (this.flyers?.strike(sx, ex, y, COMBAT.attackDamage, f, this.swingId, this.onMeleeHit) ?? 0)
+          + (this.boss?.strike(sx, ex, y, COMBAT.attackDamage, f, this.swingId, this.onMeleeHit) ?? 0);
         if (!n || dy) this.player.flashAt(this.x + f * 1.0, this.y + 0.5 + dy, 25); // a miss still lights the arc
       }
     }
@@ -334,9 +335,9 @@ export class Game {
     if (dashing && this.combat.dashLen - this.combat.dashT >= COMBAT.dashWindup)
       for (const dy of prismBeams(this.ups.has('prism'))) { // Prism splits the dash's streak too (one id: each foe once)
         const y = this.y + 0.2 + dy;
-        this.enemies?.strike(this.prevX, this.x, y, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit, true);
-        this.flyers?.strike(this.prevX, this.x, y, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit);
-        this.boss?.strike(this.prevX, this.x, y, COMBAT.dashDamage, this.dashDir, this.dashId, this.onEnemyHit);
+        this.enemies?.strike(this.prevX, this.x, y, COMBAT.dashDamage, this.dashDir, this.dashId, this.onMeleeHit, true);
+        this.flyers?.strike(this.prevX, this.x, y, COMBAT.dashDamage, this.dashDir, this.dashId, this.onMeleeHit);
+        this.boss?.strike(this.prevX, this.x, y, COMBAT.dashDamage, this.dashDir, this.dashId, this.onMeleeHit);
       }
     this.arcCd = Math.max(0, this.arcCd - DT);
     if (input.arc && this.arcLevel > 0 && this.arcCd === 0 && this.combat.hp > 0 && this.spendLight(LIGHT.cost.arc)) this.castArc();
@@ -349,7 +350,8 @@ export class Game {
       this.onWell?.('cast', this.well.x, this.well.y);
     }
     this.stepDilation(input.time === true && this.light >= LIGHT.cost.dilation);
-    this.stepNova(input.nova === true && this.light >= LIGHT.cost.nova);
+    this.stepNova(input.nova === true);
+    if (this.light < LIGHT.floor && this.boss && this.combat.hp > 0 && this.boss.s.mode !== 'dormant' && this.boss.s.mode !== 'dead') this.light = Math.min(LIGHT.floor, this.light + LIGHT.trickle * DT); // a boss fight never leaves its gate unpayable
     if (this.ups.has('swarm') && (this.swarmT -= DT) <= 0 && this.light >= LIGHT.cost.swarm) this.swarmStrike();
     const wdt = DT * this.worldScale;
     if (this.burn) this.stepBurn(wdt);
@@ -398,10 +400,13 @@ export class Game {
 
   /** Nova: held, it gathers (movement slowed); let go at full charge, it bursts on everything in reach. */
   private stepNova(held: boolean): void {
-    const ev = tickNova(this.nova, held, DT, this.combat.hp > 0);
+    // The charge is paid for when it starts, so a release (whatever else spends light meanwhile) always bursts.
+    const canStart = this.light >= LIGHT.cost.nova;
+    const ev = tickNova(this.nova, held && (this.nova.t >= 0 || canStart), DT, this.combat.hp > 0);
+    if (ev === 'charge') this.spendLight(LIGHT.cost.nova);
+    if (ev === 'cancel') this.addLight(LIGHT.cost.nova); // let go early: the reserve comes back
     if (ev && ev !== 'burst') this.onNova?.(ev, this.x, this.y);
     if (ev !== 'burst') return;
-    this.spendLight(LIGHT.cost.nova);
     const T: ArcTarget[] = [];
     this.enemies?.arcTargets(T, this.onEnemyHit); this.flyers?.arcTargets(T, this.onEnemyHit); this.boss?.arcTargets(T, this.onEnemyHit);
     const id = ++this.strikeId;
@@ -575,6 +580,7 @@ export class Game {
 
   respawn(at = this.checkpoint, onY: number | undefined = at === this.checkpoint ? this.checkpointY : undefined): void {
     this.respawns++;
+    this.light = LIGHT.start;
     const x = at, y = onY ?? spawnY(this.ground.level, x);
     this.onTeleport?.(x);
     poseAt(this.player, this.ground, x, y);

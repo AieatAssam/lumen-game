@@ -112,7 +112,7 @@ console.log('check-world: arena flat, open and walkable on 200 seeds');
   // The Geode's death gives Gravity Well; it and its upgrades survive the save, and the upgrades wait for the power.
   const { wellLevel } = await import('../src/game/combat.ts');
   assert.equal(back.canBuy('wellRadius'), false, 'Gravity Well upgrades wait for the Geode');
-  back.powers.add('well'); back.collect(60);
+  back.powers.add('well'); back.collect(300);
   assert.ok(back.buy('wellRadius') && !back.canBuy('wellRadius'), 'the radius upgrade buys once');
   assert.ok(back.buy('wellShield'), 'the shield follows the radius');
   const again = Progression.fromJSON(JSON.parse(JSON.stringify(back.toJSON())) as ProgressionJSON);
@@ -136,7 +136,7 @@ console.log('check-world: arena flat, open and walkable on 200 seeds');
     assert.ok(ids.size > 0 && [...ids].every((id) => !others.has(id) && id.includes(':peaks:')), `seed ${seed}: peak landmark ids are their own`);
   }
   // The Tempest's death gives Time Dilation; its upgrades and the power survive the save.
-  back.powers.add('dilation'); back.collect(60);
+  back.powers.add('dilation'); back.collect(700);
   assert.ok(!back.buy('dilateEcho'), 'striking afterimages need the longer dilation first');
   assert.ok(back.buy('dilateLong') && back.buy('dilateEcho'));
   const again = Progression.fromJSON(JSON.parse(JSON.stringify(back.toJSON())) as ProgressionJSON);
