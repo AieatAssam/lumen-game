@@ -49,6 +49,15 @@ const ring = (x: number, y: number, z: number, R: number, half: number, w: numbe
   g.rotateZ(Math.PI / 2 - half); g.translate(x, y - R - w, z); return flat(g);
 };
 
+/** A rock face cut to an outline in the play plane, z0 to z1 deep, its back drawn in a little. */
+const face = (pts: [number, number][], z0: number, z1: number, hole?: [number, number][]): THREE.BufferGeometry => {
+  const v = (q: [number, number][]) => q.map(([x, y]) => new THREE.Vector2(x, y)), s = new THREE.Shape(v(pts)); if (hole) s.holes.push(new THREE.Path(v(hole)));
+  const g = new THREE.ExtrudeGeometry(s, { depth: z1 - z0, bevelEnabled: false, steps: 1 }); g.translate(0, 0, z0); return flat(g);
+};
+
+/** Snow banked along the back of a walkable top, so the top reads from the side. */
+const bank = (x0: number, x1: number, y: number): THREE.BufferGeometry => { const g = bx(x0, x1, y - 0.1, y + 0.34, -2.35, -1.25), p = g.attributes.position; for (let i = 0; i < p.count; i++) if (p.getY(i) > y && p.getZ(i) > -2) p.setY(i, y - 0.02); return flat(g); };
+
 /** The area's shape for a block or a shelf, or null where its rock (or building) does: big masses, walls, roofs. */
 export function shapeOf(b: Box, biome: Biome, feet: Feet, seed: number): THREE.BufferGeometry[] | null {
   if (b.kind !== 'step' && b.kind !== 'perch') return null;
@@ -92,8 +101,16 @@ export function shapeOf(b: Box, biome: Biome, feet: Feet, seed: number): THREE.B
       for (const s of [-1, 1]) { const x = (s > 0 ? x1 : x0) + s * 0.15; if (!over) out.push(column(x, -2.2, 0.2, feet(x, -2.2) - 0.3, ground + high * (0.5 + 0.5 * r()), 6, r(), -s * 0.22)); }
       return out;
     }
-    case 'peaks': { // its slate stays (null below adds it), with a horn of rock leaning out behind it
-      return null;
+    case 'peaks': { // its slate boulder (null), a stack of shale plates, or a split block with a horn behind it
+      const pick = Math.floor(b.cx / 5) % 3; if (over || pick === 0) return null;
+      if (pick === 1) for (let y = y1, i = 0; y > base; i++) { const t = 0.24 + 0.2 * r(), a = i ? 0.22 * r() : 0, c = i ? 0.22 * r() : 0; out.push(face([[x0 + a, y], [x1 - c, y], [x1 - c - 0.1, Math.max(base, y - t)], [x0 + a + 0.12, Math.max(base, y - t)]], -2.9 + 0.4 * r(), FRONT - (i ? 0.15 * r() : 0))); y -= t; }
+      else {
+        const m = x0 + w * (0.35 + 0.3 * r()), s = r() < 0.5 ? -1 : 1, hx = b.cx + s * b.hx * 0.5, top = y1 + 0.9 + 0.8 * r();
+        out.push(face([[x0, y1], [m - 0.04, y1], [m + 0.05, base], [x0 - 0.12, base]], -2.2, FRONT), face([[m + 0.04, y1], [x1, y1], [x1 + 0.15, base], [m + 0.13, base]], -2.4, FRONT - 0.05), bx(x0 + 0.05, x1 - 0.05, y1 - 0.3, y1 - 0.01, -2.2, FRONT - 0.1));
+        out.push(face([[hx - 0.9, base], [hx - 0.45, y1 + 0.2], [hx + s * 0.5, top], [hx + 0.6, y1 - 0.1], [hx + 1, base]], -3.4, -2.3));
+      }
+      out.push(bank(x0 + 0.08, x1 - 0.08, y1));
+      return out;
     }
     case 'core': { // basalt: wide columns, broken off at every height but the one walked
       const n = Math.max(1, Math.round(w / 1.05)), R = w / n / 2 / 0.93;
@@ -142,6 +159,20 @@ export function shapeOf(b: Box, biome: Biome, feet: Feet, seed: number): THREE.B
       return out;
     }
     case 'peaks': { // a wind-cut cornice: a thin lip, the snow's weight curling under it back to a spur
+      const pick = Math.floor(b.cx / 3.75) % 4, sd = r() < 0.5 ? -1 : 1, X = (t: number) => b.cx + sd * t, foot = (x: number) => Math.max(Math.min(feet(x, -2.2), y1 - 1.2), y1 - 12) - 0.3;
+      const cw = (q: [number, number][]) => sd > 0 ? q : q.reverse();
+      if (pick) out.push(face(cw([[X(-b.hx), y1], [X(b.hx), y1], [X(b.hx - 0.05), y1 - 0.45], [X(0.2 * b.hx), y1 - 0.6], [X(-b.hx + 0.1), y1 - 0.28]]), -2.2, FRONT), bank(x0 + 0.05, x1 - 0.05, y1)); // the ledge itself
+      if (pick === 1) { // a ledge on a crag that stands on up behind it
+        const g = foot(X(0)); out.push(face(cw([[X(-b.hx - 0.7), g], [X(-b.hx + 0.1), y1 - 0.4], [X(-0.3 * b.hx), y1 + 0.7], [X(0.3 * b.hx), y1 + 1.9 + r()], [X(0.8 * b.hx), y1 + 1.1], [X(b.hx + 0.35), y1 - 1], [X(b.hx + 1), g]]), -3.6, -2.15)); return out;
+      }
+      if (pick === 2) { // a horn leaning in from one side, the ledge its tip
+        const a = X(b.hx + 1.3), g = foot(a); out.push(face(cw([[X(-0.5 * b.hx), y1 - 0.35], [X(b.hx), y1 - 0.05], [X(b.hx + 0.8), y1 - 1.1], [X(b.hx + 2.1), g], [X(b.hx + 0.5), g], [X(0.6 * b.hx), y1 - 1.5]]), -2.9, -1.3)); return out;
+      }
+      if (pick === 3 && y1 - ground > 2.2) { // a stone arch, worn through
+        const g = Math.max(foot(x0), foot(x1)), H = y1 - 0.3 - g, o = 0.5; const hole: [number, number][] = [[-0.5, 0.02], [-0.62, 0.45], [-0.3, 0.7], [0.15, 0.76], [0.55, 0.5], [0.6, 0.02]].map(([x, y]) => [b.cx + x * b.hx * 1.15, g + y * H]);
+        out.push(face([[x0 - o, g], [x0 - 0.15, y1 - 0.9], [x0 + 0.2, y1 - 0.1], [x1 - 0.1, y1 - 0.1], [x1 + 0.2, y1 - 1.1], [x1 + o, g]], -2.8, -1.2, hole)); return out;
+      }
+      out.length = 0;
       const prof: [number, number][] = [[FRONT, 0], [FRONT + 0.06, -0.14], [FRONT - 0.12, -0.36], [-1.2, -0.5], [-1.8, -0.8], [-2.4, -1.3], [-3.2, -1.7], [-3.4, 0.45], [-2.4, 0.16], [-1.6, 0]];
       const s = new THREE.Shape(prof.map(([z, y]) => new THREE.Vector2(-z, y))), g = new THREE.ExtrudeGeometry(s, { depth: w, bevelEnabled: false, steps: 8 }), p = g.attributes.position, ph = r() * 6;
       g.rotateY(Math.PI / 2); for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), dip = Math.max(0, Math.min(1, (FRONT - 0.3 - z) / 1.4)); const side = Math.sign(ph - 3), k = 1 - 0.62 * Math.min(1, Math.max(0, -y - 0.2) / 1.5); p.setXYZ(i, b.cx + (x - b.hx) * k + side * b.hx * (1 - k) * 0.5, y1 + y * (y < -0.2 ? 1 + 0.3 * dip * Math.sin(x * 2.3 + ph) : 1), z); } // it narrows as it goes under, to one side
