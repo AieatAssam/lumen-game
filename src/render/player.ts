@@ -594,10 +594,10 @@ export class Player {
       if (commit && contact && !L.on && !L.wait) { L.on = true; L.off.set(0, 0, 0); L.w.copy(this.drawn[i] ?? cur.clone().add(delta).applyMatrix4(G)); } // held where it was last drawn
       if (L.on) {
         delta.subVectors(this.held(L.w, cur, d[i] * k + drop, G, Gi), cur);
-        // Let go once the clip lifts the foot, or once the held spot is 50 cm from the clip's foot along the ground in
+        // Let go once the clip lifts the foot, or once the held spot is 60 cm from the clip's foot along the ground in
         // world space (the root frame squeezes depth during a turn).
         const gap = cur.clone().add(delta).applyMatrix4(G).sub(cur.clone().applyMatrix4(G));
-        if (commit && (!contact || Math.hypot(gap.x, gap.z) > 0.5)) letGo[i] = true;
+        if (commit && (!contact || Math.hypot(gap.x, gap.z) > 0.6)) letGo[i] = true;
       }
       if (commit && !L.on) { // height first, so the heel peels with the clip; along the ground only once the clip's foot is in its swing
         const clear = this.onGround ? sstep(f[i].y, this.footRest + 0.08, this.footRest + 0.16) : 1; // in the air it eases out too
@@ -1062,7 +1062,7 @@ export class Player {
     }
     sides.forEach((side, i) => {
       const bone = this.bones[`DEF-foot${side}`], ank = anks[i], off = this.foff[i];
-      if (off.lengthSq() > 1e-8 || this.hipDrop > 1e-4) {
+      if (off.lengthSq() > 1e-8 || this.hipDrop > 1e-4 || this.lock[i].on) { // a planted foot is always aimed: at rest it crept 3 cm as the hips settled
         // Re-solve the leg to the filtered spot (a planted foot to where it was held). A spot past the leg's reach is drawn
         // short; then aim again nearer last frame's, so the miss is not a jump. The offset becomes what was drawn.
         const pd = this.prevDrawn[i], want = this.target(i, ank), now = new THREE.Vector3(), cap = this.capNow[i];
