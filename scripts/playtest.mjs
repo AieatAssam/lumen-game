@@ -93,7 +93,7 @@ async function run(style, seed) {
   for (const e of errors.slice(0, 3)) fail(`console: ${e.slice(0, 160)}`);
   const PACE = 8; // a person stops to look; the replays hold the route itself to 5 s
   for (const l of loads) if (l.pace?.quiet > PACE && style === 'careful') fail(`${l.biome}: ${l.pace.quiet} s with nothing to do at x ${l.pace.at}`);
-  const row = { name, style, seed, ok: !fails.length, fails, wall: Math.round((Date.now() - t0) / 1000), biomes: loads.map((l) => `${l.biome}${l.ng ? '+' : ''}:${l.sim.toFixed(0)}s:${l.events.filter((e) => e.type === 'respawn').length}d${l.pace?.arena ? `(arena ${l.pace.arena}s, quiet ${l.pace.quiet}s@${l.pace.at}, jump lesson x${l.pace.jumps})` : ''}`).join(' ') };
+  const row = { name, style, seed, ok: !fails.length, fails, wall: Math.round((Date.now() - t0) / 1000), biomes: loads.map((l) => `${l.biome}${l.ng ? '+' : ''}:${l.sim.toFixed(0)}s:${l.events.filter((e) => e.type === 'respawn').length}d${l.pace?.arena ? `(arena ${l.pace.arena}s, quiet ${l.pace.quiet}s@${l.pace.at}, walking back ${l.pace.back}s, jump lesson x${l.pace.jumps})` : ''}`).join(' ') };
   console.log(`${row.ok ? 'PASS' : 'FAIL'} ${name} (${row.wall} s) ${row.biomes}${fails.length ? '\n    ' + fails.join('\n    ') : ''}`);
   await ctx.close();
   return row;

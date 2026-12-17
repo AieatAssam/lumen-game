@@ -29,7 +29,9 @@
     P.now += 1 / 60; if (!g.move.grounded || fighting) P.now = 0;
     while (P.met < P.things.length && P.things[P.met] < g.x + 2) { P.met++; P.now = 0; }
     const line = pt.promptText; if (line !== P.line) { P.line = line; if (/^(Space|Press Jump)/.test(line)) P.jumps = (P.jumps ?? 0) + 1; } // the plain jump lesson, each time it comes up
-    if (P.now > P.quiet) { P.quiet = P.now; P.at = g.x; }
+    // Ground walked again after a death has lost its motes and foes: its quiet is kept apart from the level's own.
+    const again = g.x < (P.far ?? -1e9) - 0.5; if (again !== P.again) { P.again = again; P.now = 0; } P.far = Math.max(P.far ?? -1e9, g.x);
+    if (again) P.back = Math.max(P.back ?? 0, P.now); else if (P.now > P.quiet) { P.quiet = P.now; P.at = g.x; }
   }
   const log = (m) => { const l = JSON.parse(sessionStorage.getItem('pt.notes') || '[]'); l.push(m); sessionStorage.setItem('pt.notes', JSON.stringify(l.slice(-50))); };
 
@@ -64,7 +66,7 @@
       A.w = null; A.deaths = deaths; A.bestX = x; A.stallT = 0; } // a respawn restarts the progress mark
     if (x > A.bestX + 0.3) { A.bestX = x; A.stallT = 0; } else A.stallT += 1 / 60;
     if (A.retry && x > (A.lastDeathX ?? 0) + 6) A.retry = 0; // past it: the style's own play comes back
-    window.__lumen.ptAgent = { stallT: A.stallT, bestX: A.bestX, style, pace: A.pace && { arena: A.pace.arena, quiet: +A.pace.quiet.toFixed(1), at: Math.round(A.pace.at), jumps: A.pace.jumps ?? 0 } };
+    window.__lumen.ptAgent = { stallT: A.stallT, bestX: A.bestX, style, pace: A.pace && { arena: A.pace.arena, quiet: +A.pace.quiet.toFixed(1), at: Math.round(A.pace.at), jumps: A.pace.jumps ?? 0, back: +(A.pace.back ?? 0).toFixed(1) } };
     if (!follow) return; // still being fetched
     const arena = pt.arena, inArena = x > arena.x0 - 1 && pt.boss.s.mode !== 'dead' && !pt.progression.bossDown;
     const o = { left: false, right: false, jump: false, attack: false, dash: false, arc: false, well: false, time: false, nova: false };
