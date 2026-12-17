@@ -44,7 +44,7 @@ export class MoverView {
     for (const k of KINDS) {
       if (!movers.some((m) => m.l.kind === k)) continue;
       const mat = mats[k] ?? new THREE.MeshStandardMaterial({ color: 0x0d1a20, roughness: 0.25, metalness: 0.1 });
-      const seam = k === 'bough' ? mergeGeometries([slab(-0.2, -0.17, 0.24, 0.42, 0.028, 0.03, 0.12), slab(0.22, -0.22, 0.24, 0.4, 0.028, 0.03, -0.16), slab(0.02, -0.3, 0.2, 0.3, 0.02, 0.03)])! : slab(0, -0.03, k === 'lume' ? 0.72 : 0.82, 0.98, 0.035, 0.035);
+      const seam = k === 'bough' ? mergeGeometries([slab(0, -0.02, 0.13, 1, 0.05, 0.07) /* its walkable edge, an ember rim read with no light at all */, slab(-0.2, -0.17, 0.24, 0.42, 0.028, 0.03, 0.12), slab(0.22, -0.22, 0.24, 0.4, 0.028, 0.03, -0.16), slab(0.02, -0.3, 0.2, 0.3, 0.02, 0.03)])! : slab(0, -0.03, k === 'lume' ? 0.72 : 0.82, 0.98, 0.035, 0.035);
       const mesh = add(body(k), mat, true); mesh.instanceColor = null; // the body keeps its material's own colour
       this.sets.set(k, { mesh, seam: add(seam, glow) });
     }
@@ -68,7 +68,7 @@ export class MoverView {
         if (k === 'bough') {
           const u = Math.min(1, M.t / MOVER.hold); // cracked: it shudders harder and burns brighter until it goes
           if (M.t > 0) { x += Math.sin(t * 70) * 0.03 * u; y -= 0.06 * u; rz = Math.sin(t * 43) * 0.025 * u; }
-          SEAM.setRGB(1, 0.28, 0.05).multiplyScalar(1.6 + 13 * u * u);
+          SEAM.setRGB(1, 0.28, 0.05).multiplyScalar(2.6 + 13 * u * u);
         } else if (k === 'lume') {
           const left = this.keys.find((c) => c.k.group === M.l.group)?.lit ?? 0, fade = left < 1.8 ? 0.45 + 0.55 * Math.sin(left * 18) ** 2 : 1; // it stammers before it goes
           if (M.on) SEAM.setRGB(0.25, 0.85, 1).multiplyScalar(6 * fade); else { SEAM.setRGB(0.1, 0.35, 0.45).multiplyScalar(0.35 + 0.1 * Math.sin(t * 1.6 + x)); thin = 0; }

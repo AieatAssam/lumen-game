@@ -354,7 +354,7 @@ export function buildCaverns(seed: number, renderer: THREE.WebGLRenderer): Caver
   const dressing: Dressing = {
     ground: cave, blocks: caveBlock, bands, overlay: crystals,
     *blockGeometry(boxes, groundY, chunkSeed, d: ChunkData) {
-      const b = yield* chunkBlocksGeometry(boxes.filter((x) => x.kind !== 'bridge'), groundY, chunkSeed);
+      const b = yield* chunkBlocksGeometry(boxes.filter((x) => x.kind !== 'bridge'), groundY, chunkSeed, false, undefined, 'caverns');
       yield;
       const v = vaultChunk(d.x0, d.x1);
       if (!b) return v;

@@ -8,6 +8,7 @@ import { disposeScene } from '../render/dispose';
 // grid, so their windows (drawn by the facade material in world space) line up. Rain falls as GPU particles that
 // splash where they strike; the flood, wading pools and deep channels are drawn by render/water.ts. Sodium street
 // lamps are the relightable landmarks; a small pool of real lights follows the nearest lit ones.
+import { shapeOf } from './shapes.ts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm2, mulberry32, range, type Rng, valueNoise2D } from '../rng';
@@ -509,6 +510,8 @@ function* cityBlocks(boxes: Box[], groundY: (x: number, z: number) => number): G
       // Columns at the ends.
       for (const x of [x0 + 0.25, x1 - 0.25]) parts.push(boxAt(x - 0.22, x + 0.22, groundY(x, -1.5) - 0.5, y0, -2.2, -1.75));
     } else {
+      const own = shapeOf(b, 'city', groundY, Math.round(b.cx * 100));
+      if (own) { for (const g of own) parts.push(clean(g)); yield; continue; }
       if (b.kind === 'perch') { // a balcony slab on two posts, all behind the figure but its walkable edge
         parts.push(boxAt(x0, x1, y0, y1, -2.4, 0.55));
         for (const x of [x0 + 0.2, x1 - 0.2]) parts.push(boxAt(x - 0.09, x + 0.09, groundY(x, -2.2) - 0.5, y0, -2.35, -2.15));

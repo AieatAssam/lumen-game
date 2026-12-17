@@ -361,7 +361,7 @@ export function buildCore(seed: number): Core {
   const dressing: Dressing = {
     ground: basalt, blocks: basaltBlock, bands,
     *blockGeometry(boxes, groundY, chunkSeed) {
-      return yield* chunkBlocksGeometry(boxes, groundY, chunkSeed);
+      return yield* chunkBlocksGeometry(boxes, groundY, chunkSeed, false, undefined, 'core');
     },
     *near(d, { rng, ground: g, put, blocked }) {
       // Basalt rubble on the strip's edges and in front, out of focus.

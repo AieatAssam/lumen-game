@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm2, mulberry32, valueNoise2D } from '../rng.ts';
 import { LevelData, LEVEL_CHUNKS, type Box } from './levelgen';
+import { shapeOf } from './shapes.ts';
+import type { Biome } from './levelgen.ts';
 import type { Ground } from './terrain';
 export type { Box };
 
@@ -188,13 +190,14 @@ export function boulderRocks(b: Box, boxes: Box[], feet: (x: number, z: number) 
 }
 
 /** Every block of a chunk, with its dressing, as one geometry. groundY: the ground surface at (x, z). */
-export function* chunkBlocksGeometry(boxes: Box[], groundY: (x: number, z: number) => number, chunkSeed: number, boulders = false, onRock?: (host: Box, g: THREE.BufferGeometry) => void): Generator<void, THREE.BufferGeometry | undefined> {
+export function* chunkBlocksGeometry(boxes: Box[], groundY: (x: number, z: number) => number, chunkSeed: number, boulders = false, onRock?: (host: Box, g: THREE.BufferGeometry) => void, biome: Biome = 'forest'): Generator<void, THREE.BufferGeometry | undefined> {
   if (!boxes.length) return undefined;
   const parts: THREE.BufferGeometry[] = [];
   for (let k = 0; k < boxes.length; k++) {
     const b = boxes[k];
     const seed = (chunkSeed * 131 + k * 7919 + Math.round(b.cx * 10)) >>> 0, rng = mulberry32(seed ^ 0xbeef);
-    parts.push(yield* blockGeometry(b, seed));
+    const own = shapeOf(b, biome, groundY, seed); // the area's own shape, or its rock
+    if (own) { parts.push(...own); yield; } else parts.push(yield* blockGeometry(b, seed));
     const x0 = b.cx - b.hx, x1 = b.cx + b.hx, y0 = b.cy - b.hy;
     const feet = (x: number, z: number) => groundY(x, z);
     if (b.kind === 'wall' || b.kind === 'step' || b.kind === 'end') {
@@ -212,11 +215,11 @@ export function* chunkBlocksGeometry(boxes: Box[], groundY: (x: number, z: numbe
       // Boulders (the forest): smaller stones leaning on the foot and one flank, a rubble pile and a slab on top set back
       // behind the walkable edge, so the block reads as a boulder heap against the sky, not a cube. None collide; the
       // collider and the front corners are untouched.
-      if (boulders && b.hy > 0.9) {
+      if (boulders && !own && b.hy > 0.9) {
         for (const r of boulderRocks(b, boxes, feet, rng)) { const g = lump(r.x, r.y, r.z, r.s, r.flat, seed + r.k); onRock?.(b, g); parts.push(g); } // onRock: checks see the built rocks
       }
     }
-    if (b.kind === 'perch') { // a ledge on a bent trunk of rock or wood, standing behind the play plane
+    if (b.kind === 'perch' && !own) { // a ledge on a bent trunk of rock or wood, standing behind the play plane
       const px = b.cx + (rng() - 0.5) * b.hx * 0.6, pz = -2.3;
       parts.push(strand(px + (rng() - 0.5) * 0.8, feet(px, pz) - 0.6, pz - 0.2, px, y0 + 0.15, pz, 0.34, 0.2, (rng() - 0.5) * 0.4, seed + 5));
     }

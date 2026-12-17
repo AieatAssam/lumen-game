@@ -85,7 +85,7 @@ export function follow(plan: Plan, g: Game, lv: LevelData, w: Walker): Steer {
   let n = -1, nd = 0.5;
   for (let i = 0; i < S; i++) {
     const s = G.surfaces[i]; if (x < s.x0 - 0.25 || x > s.x1 + 0.25 || !p.next.has(i) && s.x1 < lv.arena.x0) continue;
-    const mov = s.box >= 0 ? g.lifts.find((L) => L.on && Math.abs(L.l.cx - G.boxes[s.box].cx) < 0.01 && Math.abs(L.l.hx - G.boxes[s.box].hx) < 0.01 && Math.abs(L.top - feet) < 0.3) : undefined;
+    const mov = s.box >= 0 ? g.lifts.find((L) => L.on && Math.abs(L.l.cx - G.boxes[s.box].cx) < 0.01 && Math.abs(L.l.hx - G.boxes[s.box].hx) < 0.01 && Math.abs(L.top - feet) < 0.3 && Math.abs(L.l.y1 - G.boxes[s.box].cy - G.boxes[s.box].hy) < 2.5) : undefined; // not a shelf right above it
     const d = mov ? 0.01 : Math.abs(s.y(Math.min(s.x1, Math.max(s.x0, x))) - feet); if (d < nd) { nd = d; n = i; }
   }
   const nx = n >= 0 ? p.next.get(n) : undefined;

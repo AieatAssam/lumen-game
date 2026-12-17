@@ -290,7 +290,7 @@ export function buildPeaks(seed: number): Peaks {
   const dressing: Dressing = {
     ground: slate, blocks: slateBlock, bands,
     *blockGeometry(boxes, groundY, chunkSeed) {
-      return yield* chunkBlocksGeometry(boxes.filter((x) => x.kind !== 'bridge'), groundY, chunkSeed);
+      return yield* chunkBlocksGeometry(boxes.filter((x) => x.kind !== 'bridge'), groundY, chunkSeed, false, undefined, 'peaks');
     },
     *near(d, { rng, ground: g, put, blocked }) {
       // Rope bridges: planks across, posts at both ends, a hand rope each side sagging between them.
