@@ -161,10 +161,10 @@ await scenario('r10/r11 major: lessons follow the route: the right technique bef
   await pt(() => window.__lumen.pt.game.respawn(64)); let seen72 = [];
   for (let i = 0; i < 20; i++) { await page.waitForTimeout(200); seen72.push(await pt(() => window.__lumen.pt.promptText)); }
   check('r11: before the caverns crystal bridge at 72, no jump-dash lesson (4 s)', !seen72.some((t) => /Too far/.test(t)), [...new Set(seen72)].join(' | '));
-  const first = (section) => pt((s) => { const L = window.__lumen.pt.level; for (let i = 2; i < 26; i++) if (L.chunk(i).section === s) return L.chunk(i).x0 + 3; return NaN; }, section);
-  const b = await at('caverns', await first('chasm'), /Too far to jump/); check('r11: before the caverns\' first chasm, the jump-dash lesson', b.ok, b.txt);
+  const firstOf = (section) => pt((s) => { const L = window.__lumen.pt.level; for (let i = 2; i < 26; i++) if (L.chunk(i).section === s) return L.chunk(i).x0 + 3; return NaN; }, section);
+  const b = await at('caverns', await firstOf('chasm'), /Too far to jump/); check('r11: before the caverns\' first chasm, the jump-dash lesson', b.ok, b.txt);
   await page.goto(`${base}?menu=0&tier=low&biome=core&seed=1&r=teach`); await ready();
-  const c = await at('core', await first('channel'), /rafts/, /Too far/); check('r11: before the core\'s first channel, the lift lesson, never jump-dash', c.ok, c.txt);
+  const c = await at('core', await firstOf('channel'), /rafts/, /Too far/); check('r11: before the core\'s first channel, the lift lesson, never jump-dash', c.ok, c.txt);
   // The forest's first foes, jump held throughout from the start: Strike is on screen before the first one is met.
   await page.goto(`${base}?menu=0&tier=low&biome=forest&seed=1&r=strike`); await ready(); await page.waitForTimeout(800);
   const first = await pt(() => Math.min(...window.__lumen.pt.crawlerXs()));
