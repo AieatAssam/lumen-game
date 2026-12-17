@@ -512,11 +512,6 @@ function* cityBlocks(boxes: Box[], groundY: (x: number, z: number) => number): G
     } else {
       const own = shapeOf(b, 'city', groundY, Math.round(b.cx * 100));
       if (own) { for (const g of own) parts.push(clean(g)); yield; continue; }
-      if (b.kind === 'perch') { // a balcony slab on two posts, all behind the figure but its walkable edge
-        parts.push(boxAt(x0, x1, y0, y1, -2.4, 0.55));
-        for (const x of [x0 + 0.2, x1 - 0.2]) parts.push(boxAt(x - 0.09, x + 0.09, groundY(x, -2.2) - 0.5, y0, -2.35, -2.15));
-        yield; continue;
-      }
       const front = 0.7, back = b.kind === 'end' ? -12 : -6;
       parts.push(boxAt(x0, x1, y0, y1, back, front));
       // A cornice on the back part of the roof only (the front edge stays exact), and a parapet at the back.
